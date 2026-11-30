@@ -582,14 +582,12 @@ equalsContextADT left right = do
   pure (left' `equals_` right')
 
 -----------------------------------------------------------
--- ADT ContextType TO DNF
+-- ADT ContextType TO CNF
 -----------------------------------------------------------
 contextTypetoConjunctiveNormalForm_ :: ADT ContextType -> MP (CNF ContextType)
 contextTypetoConjunctiveNormalForm_ adt = case adt of
-  ST ctxt -> DPROD <<< (map DSUM <<< singleton) <$> (ctxt ###= contextAspectsClosure)
-  -- In the disjunctive normal form we have no UET.
-  -- We have a tree built from EST, ECT, ESUM and EPROD.
-  UET ctxt -> DPROD <<< (map DSUM <<< singleton) <$> (ctxt ###= contextAspectsClosure)
+  ST ctxt -> DPROD <<< map (DSUM <<< singleton) <$> (ctxt ###= contextAspectsClosure)
+  UET ctxt -> DPROD <<< map (DSUM <<< singleton) <$> (ctxt ###= contextAspectsClosure)
   SUM as -> for as contextTypetoConjunctiveNormalForm_ >>= pure <<< unsafePartial distribute
   PROD as -> for as contextTypetoConjunctiveNormalForm_ >>= pure <<< unsafePartial flattenProducts
 

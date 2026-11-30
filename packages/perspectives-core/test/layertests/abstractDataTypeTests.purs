@@ -68,11 +68,13 @@ import Perspectives.Representation.CNF (CNF, DPROD(..), DSUM(..), simplifyCNF, t
 import Perspectives.Representation.Class.Cacheable (cacheEntity, overwriteEntity)
 import Perspectives.Representation.Class.PersistentType (getEnumeratedRole)
 import Perspectives.Representation.Class.Role (completeExpandedType, toConjunctiveNormalForm_)
+import Perspectives.Representation.Context (Context(..), ContextKind(..), defaultContext)
 import Perspectives.Representation.EnumeratedRole (EnumeratedRole(..), defaultEnumeratedRole)
 import Perspectives.Representation.ExpandedADT (ExpandedADT(..), foldMapExpandedADT)
 import Perspectives.Representation.TypeIdentifiers (ContextType(..), EnumeratedRoleType(..))
 import Perspectives.Representation.TypeIdentifiers (RoleKind(..)) as Kind
 import Perspectives.SideCar.PhantomTypedNewtypes (ModelUri(..), Stable)
+import Perspectives.Types.ObjectGetters (contextTypetoConjunctiveNormalForm_, equalsOrGeneralisesContextADT)
 import Simple.JSON (writeJSON)
 import Test.Perspectives.Utils (runP)
 import Test.Unit (TestF, suite, test, testSkip)
@@ -291,6 +293,36 @@ theSuite :: Free TestF Unit
 theSuite = suite "Test.Perspectives.Representation.AbstractDataTypeTests" do
 
   normalisationCacheSuite
+
+  test "Context aspects are conjunctive, including transitive aspects for ST and UET" $ runP do
+    let
+      model = "model://test.example#ContextNormalisation"
+      origin = ArcPosition { line: 0, column: 0 }
+      context name aspects =
+        let
+          Context c = defaultContext (model <> "$" <> name) name Case Nothing origin Nothing
+        in
+          Context c { contextAspects = map (\aspect -> ContextType $ model <> "$" <> aspect) aspects }
+      contexts = [ context "Root" [], context "Base" [ "Root" ], context "Derived" [ "Base" ], context "Unrelated" [] ]
+      base = ContextType $ model <> "$Base"
+      root = ContextType $ model <> "$Root"
+      derived = ContextType $ model <> "$Derived"
+      unrelated = ContextType $ model <> "$Unrelated"
+    void $ storeDomeinFileInCache (ModelUri model) $ DomeinFile defaultDomeinFileRecord
+      { id = ModelUri model
+      , namespace = ModelUri model
+      , contexts = Object.fromFoldable $ map (\c -> Tuple (unwrap (unwrap c).id) c) contexts
+      }
+    for_ [ ST, UET ] \leaf -> do
+      cnf <- contextTypetoConjunctiveNormalForm_ (leaf derived)
+      acceptsDerived <- equalsOrGeneralisesContextADT (leaf base) (leaf derived)
+      acceptsBase <- equalsOrGeneralisesContextADT (leaf derived) (leaf base)
+      acceptsUnrelated <- equalsOrGeneralisesContextADT (leaf base) (leaf unrelated)
+      liftAff do
+        equal (DPROD [ DSUM [ derived ], DSUM [ base ], DSUM [ root ] ]) cnf
+        assert "Base must accept Derived" acceptsDerived
+        assert "Derived must not accept Base" (not acceptsBase)
+        assert "Base must not accept an unrelated context" (not acceptsUnrelated)
 
   -- ─── ExpandedADT ────────────────────────────────────────────────────────────
 
