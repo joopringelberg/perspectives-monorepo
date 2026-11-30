@@ -25,7 +25,7 @@ import Prelude
 
 import Control.Monad.Error.Class (try)
 import Control.Monad.Trans.Class (lift)
-import Data.Array (filter)
+import Data.Array (filter, length)
 import Data.Either (Either(..), isLeft)
 import Data.Maybe (Maybe(..))
 import Data.Newtype (over, unwrap)
@@ -33,7 +33,9 @@ import Data.String (Pattern(..), contains)
 import Data.Tuple (Tuple(..))
 import Data.Foldable (any, for_)
 import Effect (Effect)
+import Effect.Aff (bracket)
 import Effect.Aff.Class (liftAff)
+import Effect.Class (liftEffect)
 import Foreign.Object as Object
 import Partial.Unsafe (unsafePartial)
 import Perspectives.Checking.Authorization (authorizePropertyDelta, hasInstancePropertyPermission, roleHasPerspectiveOnPropertyWithVerb)
@@ -53,7 +55,7 @@ import Perspectives.Persistence.ResourceVersionStore (getResourceVersion)
 import Perspectives.Persistent (getPerspectContext, getPerspectRol)
 import Perspectives.PerspectivesState (getPerspectivesUser)
 import Perspectives.Parsing.Messages (PerspectivesError)
-import Perspectives.Representation.QueryFunction (FunctionName(ComposeF, MeF), QueryFunction(BinaryCombinator, Constant, DataTypeGetter, FilterF, RolGetter))
+import Perspectives.Representation.QueryFunction (FunctionName(ComposeF, MeF, FillerF, ContextF), QueryFunction(BinaryCombinator, Constant, DataTypeGetter, FilterF, RolGetter))
 import Perspectives.Query.QueryTypes (Calculation(..), Domain(..), QueryFunctionDescription(..), RoleInContext(..), range)
 import Perspectives.Query.UnsafeCompiler (compileFunction, withQueryAuthor)
 import Perspectives.Representation.ADT (ADT(..))
@@ -73,7 +75,8 @@ import Perspectives.Representation.TypeIdentifiers (ContextType(..), EnumeratedP
 import Perspectives.Representation.Verbs (PropertyVerb(..))
 import Perspectives.RoleAssignment (filledPointsTo, fillerPointsTo)
 import Perspectives.Sync.SignedDelta (SignedDelta(..))
-import Perspectives.Sync.HandleTransaction (TransactionOutcome(..), executeTransaction, executeTransactionWithOutcome)
+import Perspectives.Sync.HandleTransaction (Delta(..), TransactionOutcome(..), executeDeltas, executeRolePropertyDelta, executeTransaction, executeTransactionWithOutcome)
+import Perspectives.TypesForDeltas (RolePropertyDelta(..), RolePropertyDeltaType(..))
 import Perspectives.Types.ObjectGetters (hasPerspectiveOnPropertyWithVerb, hasPerspectiveOnPropertyWithVerbByImplication)
 import Test.BindingReplacement as Binding
 import Test.VerificationBundles as Verification
@@ -84,8 +87,51 @@ import Test.Unit.Main (runTest)
 main :: Effect Unit
 main = runTest theSuite
 
+foreign import captureLogs :: Effect { read :: Effect (Array String), restore :: Effect Unit }
+
 theSuite :: TestSuite
 theSuite = suite "Instance-aware inherited property authorization" do
+  test "public replay omits provenance warnings but retains authorization and peer warnings" $
+    bracket (liftEffect captureLogs) (liftEffect <<< _.restore) \captured ->
+      Binding.withFixture Binding.localPeer [] [] do
+        lift installInheritance
+        let
+          delta = RolePropertyDelta
+            { id: Binding.visibleId
+            , roleType: Binding.visibleType
+            , property: Binding.visibleProperty
+            , values: [ Value "published" ]
+            , subject: ENR Binding.userType
+            , resourceKey: unwrap Binding.visibleId <> "#" <> unwrap Binding.visibleProperty
+            , resourceVersion: 2
+            , provenance: Nothing
+            , deltaType: SetProperty
+            }
+        executeDeltas [ RPD Binding.visiblePropertyDelta delta ]
+        published <- lift (Binding.visibleId ##= getProperty Binding.visibleProperty)
+        publicLogs <- liftEffect captured.read
+        let forbidden = over RolePropertyDelta (_ { deltaType = RemoveProperty })
+        denied <- try $ executeDeltas [ RPD Binding.visiblePropertyDelta (forbidden delta) ]
+        peer <- try $ executeRolePropertyDelta delta Binding.visiblePropertyDelta
+        let
+          publicAuthorId = "pub:https://perspectives.domains/provenance-test/#peer"
+          publicNamedAuthor = over SignedDelta (_ { author = PerspectivesUser publicAuthorId }) Binding.visiblePropertyDelta
+        lift do
+          PerspectRol author <- getPerspectRol Binding.localPeer
+          void $ cacheEntity (RoleInstance publicAuthorId) $ PerspectRol author
+            { id = RoleInstance publicAuthorId, filledRoles = Object.empty }
+        publicNamedPeer <- try $ executeRolePropertyDelta delta publicNamedAuthor
+        logs <- liftEffect captured.read
+        liftAff do
+          equal [ Value "published" ] published
+          assert "Intentional public replay must not warn about missing provenance"
+            $ not
+            $ any (contains $ Pattern "[WARN] [AUTH]") publicLogs
+          assert "Public replay must still reject unauthorized property verbs" $ isLeft denied
+          assert "The ordinary peer path must still authorize valid writes" $ not $ isLeft peer
+          assert "A public-looking author must not bypass peer authorization" $ isLeft publicNamedPeer
+          equal 2 $ length $ filter (contains $ Pattern "[WARN] [AUTH] Property delta without provenance") logs
+
   test "accepts a concrete multi-hop alternative filler, even outside the permission's state" $
     Binding.withFixture Binding.localPeer [] [] do
       lift installInheritance
@@ -350,6 +396,154 @@ theSuite = suite "Instance-aware inherited property authorization" do
         equal 0 version
         equal [ Value "visible-value" ] values
 
+  test "finds calculated authority through cyclic containment and rejects stale links" $
+    Binding.withFixture Binding.localPeer [] [] do
+      let
+        child = ContextInstance "def:#authority-child"
+        childType = Binding.contextType
+        childExternal = RoleInstance "def:#authority-child$External"
+        cycleRole = RoleInstance "def:#authority-cycle"
+        authorContext = ContextInstance "def:#authority-author-context"
+        authorContextType = ContextType $ Binding.model <> "$AuthorityAuthor"
+        subject = CR Binding.calculatedUserType
+        childDomain = CDOM $ ST childType
+        childExternalDomain = RDOM $ ST $ RoleInContext { context: childType, role: Binding.externalType }
+        visibleDomain = RDOM $ ST $ RoleInContext { context: childType, role: Binding.visibleType }
+      lift do
+        installInheritance
+        Context original <- getContext Binding.contextType
+        for_ [ authorContextType ] \contextType ->
+          cacheInDomeinFile contextType $ Context original
+            { id = contextType, readableName = contextType, contextAspects = [], gebruikerRol = [] }
+        void $ cacheEntity child $ PerspectContext defaultContextRecord
+          { id = child
+          , pspType = childType
+          , buitenRol = childExternal
+          , rolInContext = Object.fromFoldable
+              [ Tuple (unwrap Binding.visibleType) [ Binding.visibleId ]
+              , Tuple (unwrap Binding.hiddenType) [ cycleRole ]
+              ]
+          }
+        PerspectContext parent <- getPerspectContext Binding.contextId
+        void $ cacheEntity Binding.contextId $ PerspectContext parent
+          { rolInContext = Object.delete (unwrap Binding.visibleType) parent.rolInContext }
+        void $ cacheEntity cycleRole $ PerspectRol defaultRolRecord
+          { id = cycleRole, pspType = Binding.hiddenType, context = child, binding = Just Binding.externalId }
+        PerspectRol parentExternal <- getPerspectRol Binding.externalId
+        void $ cacheEntity Binding.externalId $ PerspectRol parentExternal
+          { filledRoles = Object.singleton (unwrap childType) $
+              Object.singleton (unwrap Binding.hiddenType) [ cycleRole ]
+          }
+        void $ cacheEntity authorContext $ PerspectContext defaultContextRecord
+          { id = authorContext, pspType = authorContextType }
+        PerspectRol peer <- getPerspectRol Binding.localPeer
+        void $ cacheEntity Binding.localPeer $ PerspectRol peer { context = authorContext, filledRoles = Object.empty }
+        PerspectRol visible <- getPerspectRol Binding.visibleId
+        void $ cacheEntity Binding.visibleId $ PerspectRol visible { context = child, filledRoles = Object.empty }
+        void $ cacheEntity childExternal $ PerspectRol defaultRolRecord
+          { id = childExternal
+          , pspType = Binding.externalType
+          , context = child
+          , filledRoles = Object.singleton (unwrap Binding.contextType) $
+              Object.singleton (unwrap Binding.hiddenType) [ Binding.hiddenId ]
+          }
+        PerspectRol hidden <- getPerspectRol Binding.hiddenId
+        void $ cacheEntity Binding.hiddenId $ PerspectRol hidden { binding = Just childExternal }
+        EnumeratedRole hiddenType <- getEnumeratedRole Binding.hiddenType
+        cacheInDomeinFile Binding.hiddenType $ EnumeratedRole hiddenType
+          { binding = Just $ ST $ RoleInContext { context: childType, role: Binding.externalType } }
+        CalculatedRole calculated <- getCalculatedRole Binding.calculatedUserType
+        perspectives <- perspectivesOfRoleType (ENR Binding.userType)
+        cacheInDomeinFile Binding.calculatedUserType $ CalculatedRole calculated
+          { calculation = Q $ SQD (CDOM $ ST Binding.contextType) (Constant PString $ unwrap Binding.localPeer)
+              (RDOM $ ST $ RoleInContext { context: authorContextType, role: Binding.userType })
+              True
+              True
+          , perspectives = map
+              ( \(Perspective p) ->
+                  let
+                    external = BQD (CDOM $ ST Binding.contextType) (BinaryCombinator ComposeF)
+                      p.object
+                      (SQD (range p.object) (DataTypeGetter FillerF) childExternalDomain True True)
+                      childExternalDomain
+                      True
+                      True
+                    context = BQD (CDOM $ ST Binding.contextType) (BinaryCombinator ComposeF)
+                      external
+                      (SQD childExternalDomain (DataTypeGetter ContextF) childDomain True True)
+                      childDomain
+                      True
+                      True
+                  in
+                    Perspective p
+                      { roleTypes = [ ENR Binding.visibleType ]
+                      , object = BQD (CDOM $ ST Binding.contextType) (BinaryCombinator ComposeF)
+                          context
+                          (SQD childDomain (RolGetter $ ENR Binding.visibleType) visibleDomain True True)
+                          visibleDomain
+                          True
+                          True
+                      }
+              )
+              perspectives
+          }
+      perspectives <- lift $ perspectivesOfRoleType subject
+      for_ perspectives \(Perspective p) -> do
+        getter <- lift $ compileFunction p.object
+        reached <- lift (unwrap Binding.contextId ##= getter)
+        liftAff $ equal [ unwrap Binding.visibleId ] reached
+      proof <- lift $ findPropertyProvenance Verification.localAuthor subject Binding.visibleId Binding.visibleProperty [ SetPropertyValue ]
+      case proof of
+        Nothing -> liftAff $ assert "The manager's context must be found through the child's external role" false
+        Just provenance -> do
+          checked <- lift $ checkPropertyProvenance Verification.localAuthor subject Binding.visibleId Binding.visibleProperty SetPropertyValue provenance
+          liftAff do
+            equal Binding.contextId provenance.evaluationContext
+            equal Binding.localPeer provenance.subjectInstance
+            assert "The containing-context proof must verify" $ checked == Right unit
+      lift do
+        PerspectRol hidden <- getPerspectRol Binding.hiddenId
+        void $ cacheEntity Binding.hiddenId $ PerspectRol hidden { binding = Nothing }
+      stale <- lift $ findPropertyProvenance Verification.localAuthor subject Binding.visibleId Binding.visibleProperty [ SetPropertyValue ]
+      liftAff $ equal Nothing stale
+
+  test "a calculated role must be explicitly reused in an unrelated context" do
+    for_ [ true, false ] \represented ->
+      Binding.withFixture Binding.localPeer [] [] do
+        let
+          contextType = ContextType $ Binding.model <> "$ReusedSubject"
+          contextId = ContextInstance "def:#reused-subject"
+          subject = CR Binding.calculatedUserType
+        lift do
+          installInheritance
+          Context context <- getContext Binding.contextType
+          cacheInDomeinFile contextType $ Context context
+            { id = contextType
+            , readableName = contextType
+            , contextAspects = []
+            , gebruikerRol = [ ENR Binding.userType ] <> if represented then [ subject ] else []
+            }
+          PerspectContext original <- getPerspectContext Binding.contextId
+          void $ cacheEntity contextId $ PerspectContext original { id = contextId, pspType = contextType }
+          void $ cacheEntity Binding.contextId $ PerspectContext original { rolInContext = Object.empty }
+          for_ [ Binding.userId, Binding.hiddenId, Binding.visibleId, Binding.externalId ] \roleId -> do
+            PerspectRol role <- getPerspectRol roleId
+            void $ cacheEntity roleId $ PerspectRol role { context = contextId }
+          CalculatedRole calculated <- getCalculatedRole Binding.calculatedUserType
+          perspectives <- perspectivesOfRoleType (ENR Binding.userType)
+          cacheInDomeinFile Binding.calculatedUserType $ CalculatedRole calculated { perspectives = perspectives }
+        proof <- lift $ findPropertyProvenance Verification.localAuthor subject Binding.visibleId Binding.visibleProperty [ SetPropertyValue ]
+        case proof of
+          Nothing -> liftAff $ assert "An explicitly reused calculated subject must yield a witness" $ not represented
+          Just provenance -> do
+            checked <- lift $ checkPropertyProvenance Verification.localAuthor subject Binding.visibleId Binding.visibleProperty SetPropertyValue provenance
+            refuted <- lift $ refutedPropertyProvenance subject provenance
+            liftAff do
+              assert "Only an explicitly reused calculated subject is admitted" represented
+              equal contextId provenance.evaluationContext
+              equal (Right unit) checked
+              equal false refuted
+
   test "unsigned peer deltas are rejected" $
     Verification.withSigningFixture true \key -> do
       lift installInheritance
@@ -496,7 +690,8 @@ theSuite = suite "Instance-aware inherited property authorization" do
           let unrelatedContext = ContextType $ Binding.model <> "$Unrelated"
           refuted <- lift do
             Context original <- getContext Binding.contextType
-            cacheInDomeinFile unrelatedContext $ Context original { id = unrelatedContext, readableName = unrelatedContext, contextAspects = [] }
+            cacheInDomeinFile unrelatedContext $ Context original
+              { id = unrelatedContext, readableName = unrelatedContext, contextAspects = [], gebruikerRol = [] }
             refutedPropertyProvenance (ENR Binding.userType) prov { evaluationContextType = unrelatedContext }
           liftAff $ assert "A foreign evaluation context type is a model-deterministic refutation" refuted
 

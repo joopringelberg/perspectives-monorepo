@@ -56,8 +56,8 @@ import Data.Traversable (traverse)
 import Effect.Class (liftEffect)
 import Effect.Ref as Ref
 import Perspectives.Assignment.PropertyBearingRole (RoleProp(..), getPropertyBearingRoleInstance)
-import Perspectives.CoreTypes (MonadPerspectives, (##=))
-import Perspectives.Instances.ObjectGetters (binding_, context_, contextType_, deltaAuthor2ResourceIdentifier, getAllFilledRoles_, roleType_)
+import Perspectives.CoreTypes (MonadPerspectives, (##=), (###=))
+import Perspectives.Instances.ObjectGetters (binding_, context_, contextType_, deltaAuthor2ResourceIdentifier, externalRole, getAllFilledRoles_, roleType_)
 import Perspectives.PerspectivesState (addBinding, withFrame)
 import Perspectives.Persistent (entityExists)
 import Perspectives.Query.UnsafeCompiler (compileFunction, getRoleInstances, withQueryAuthor)
@@ -65,12 +65,12 @@ import Perspectives.Representation.ADT (ADT(..))
 import Perspectives.Representation.Class.Role (contextOfRepresentationOfRole)
 import Perspectives.Representation.InstanceIdentifiers (ContextInstance, PerspectivesUser(..), RoleInstance(..), perspectivesUser2RoleInstance, roleInstance2PerspectivesUser)
 import Perspectives.Representation.Perspective (Perspective(..))
-import Perspectives.Representation.TypeIdentifiers (EnumeratedPropertyType, PropertyType(..), RoleType)
+import Perspectives.Representation.TypeIdentifiers (ContextType, EnumeratedPropertyType, PropertyType(..), RoleType)
 import Perspectives.Representation.Verbs (PropertyVerb)
 import Perspectives.Representation.Verbs as Verbs
 import Perspectives.Sidecar.ToReadable (toReadable)
 import Perspectives.Sidecar.ToStable (toStable)
-import Perspectives.Types.ObjectGetters (equalsOrGeneralisesContextADT, findPerspective, propertiesInPerspective, supportsPropertyForVerb)
+import Perspectives.Types.ObjectGetters (equalsOrGeneralisesContextADT, findPerspective, propertiesInPerspective, supportsPropertyForVerb, userRole)
 import Perspectives.TypesForDeltas (PropertyProvenance, RolePropertyDeltaType(..))
 import Perspectives.UnschemedIdentifiers (unschemePerspectivesUser)
 
@@ -120,11 +120,10 @@ searchWitness
   -> (Witness -> Boolean)
   -> MonadPerspectives (Maybe Witness)
 searchWitness queryAuthor subject storage property verb contexts isAuthorRole acceptWitness = do
-  subjectContexts <- contextOfRepresentationOfRole subject
   compatibleContexts <- filterA
     ( \ctx -> (try $ contextType_ ctx) >>= case _ of
         Left _ -> pure false
-        Right contextType -> equalsOrGeneralisesContextADT subjectContexts (ST contextType)
+        Right contextType -> subjectIsRepresentedInContext subject contextType
     )
     contexts
   if compatibleContexts == [] then pure Nothing
@@ -170,14 +169,15 @@ searchWitness queryAuthor subject storage property verb contexts isAuthorRole ac
     liftEffect $ Ref.read found
 
 -- | Find a witness for the author's write. First looks in the contexts of the storage instance and of the
--- | roles it (transitively) fills, checking authorship by walking the actor's filler chain. Then falls
+-- | roles it (transitively) fills and their containing contexts, checking authorship by walking the actor's filler chain. Then falls
 -- | back to all contexts of the roles transitively filled by the author.
 findWitness :: PerspectivesUser -> RoleType -> RoleInstance -> EnumeratedPropertyType -> PropertyVerb -> MonadPerspectives (Maybe Witness)
 findWitness author subject storage property verb = do
   roots <- authorRoots author
   let queryAuthor = queryAuthorFor author roots
   filledByStorage <- filledRolesClosure [] [ storage ]
-  nearContexts <- nub <<< join <$> traverse context_ filledByStorage
+  storageContexts <- nub <<< join <$> traverse context_ filledByStorage
+  nearContexts <- containingContexts [] storageContexts
   near <- searchWitness queryAuthor subject storage property verb nearContexts (filledFromRoots roots) (const true)
   case near of
     Just w -> pure $ Just w
@@ -260,8 +260,26 @@ checkPropertyProvenance author subject storage property verb prov = do
 -- | by its own provenance.
 refutedPropertyProvenance :: RoleType -> PropertyProvenance -> MonadPerspectives Boolean
 refutedPropertyProvenance subject prov = do
-  subjectContexts <- contextOfRepresentationOfRole subject
-  not <$> equalsOrGeneralisesContextADT subjectContexts (ST prov.evaluationContextType)
+  not <$> subjectIsRepresentedInContext subject prov.evaluationContextType
+
+subjectIsRepresentedInContext :: RoleType -> ContextType -> MonadPerspectives Boolean
+subjectIsRepresentedInContext subject contextType = do
+  representedUsers <- contextType ###= userRole
+  if elem subject representedUsers then pure true
+  else do
+    subjectContexts <- contextOfRepresentationOfRole subject
+    equalsOrGeneralisesContextADT subjectContexts (ST contextType)
+
+containingContexts :: Array ContextInstance -> Array ContextInstance -> MonadPerspectives (Array ContextInstance)
+containingContexts visited remaining = case uncons remaining of
+  Nothing -> pure visited
+  Just { head: context, tail } ->
+    if elem context visited then containingContexts visited tail
+    else do
+      externals <- context ##= externalRole
+      binders <- filledRolesClosure [] externals
+      parents <- nub <<< join <$> traverse context_ binders
+      containingContexts (visited <> [ context ]) (tail <> parents)
 
 -- Returns true iff the object's filler chain contains the storage instance for the given property.
 resolvesToStorage :: RoleInstance -> EnumeratedPropertyType -> RoleInstance -> PropertyType -> MonadPerspectives Boolean

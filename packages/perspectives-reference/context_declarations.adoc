@@ -6,6 +6,10 @@ The most important function of a context type is to provide a scope for role typ
 
 However, a context definition also provides a scope to hold other context definitions. This allows for a hierarchy of context types, which can be convenient to structure a model.
 
+A context that includes an `aspect` has both its own type and the aspect's type, including transitive aspects. These types are simultaneous requirements, not alternatives. Instances of a specialised context can therefore represent inherited roles and provide the evaluation context for their perspectives and property-writing authority. The reverse does not hold: an instance of the aspect alone is not an instance of the specialised context.
+
+An individual imported user role can also be reused with a declaration such as `aspect user sys:Upgrader`. This represents the imported role in the context without making the entire context an instance of that role's declaring context type. The role's perspectives must still select the intended objects there.
+
 A context instance can also 'contain' other context instances. This is done by defining a context role kind and filling its instances with context instances. This is a powerful mechanism to structure data in a model.
 As instances, contexts are merely collections of role instances.
 

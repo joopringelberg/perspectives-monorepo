@@ -84,6 +84,12 @@ Property-provenance `AUTH` warnings render property and subject role types with
 their readable ARC names via `toReadable`. Resource instance identifiers remain
 unchanged so the affected instance can still be identified.
 
+Public publication deliberately removes provenance referring to private instances.
+Its `executeDeltas` replay logs this omission at `Debug`, not `Warn`. Ordinary
+peer execution still warns about missing provenance, even for an author with a
+`pub:` identifier. The explicit replay origin affects diagnostics only: both
+paths retain the same property-authorization checks and failures.
+
 ### 2.3 `LogConfig`
 
 ```purescript

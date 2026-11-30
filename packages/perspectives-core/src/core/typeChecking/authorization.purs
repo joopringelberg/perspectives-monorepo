@@ -114,14 +114,26 @@ hasInstancePropertyPermission author subject storage property verb = do
 -- | Authorize an incoming property delta (Stage 1, delta-ordering.md §6.5).
 -- | With signed provenance, the signed witness is checked directly; if it cannot be established, a witness is
 -- | searched in the author's filled-role closure. The self-declared subject type alone no longer suffices.
--- | Without provenance (the sender found no witness), the legacy check applies: type-level permission of the
--- | self-declared subject, then the instance witness search. This is logged, as it is a gap to close.
+-- | Without provenance, the legacy type-level check and instance witness search still apply.
 authorizePropertyDelta :: PerspectivesUser -> RoleType -> RoleInstance -> EnumeratedPropertyType -> Maybe PropertyProvenance -> PropertyVerb -> MonadPerspectives (Either PerspectivesError Boolean)
-authorizePropertyDelta author subject storage property mprovenance verb = case mprovenance of
+authorizePropertyDelta = authorizePropertyDeltaWithOrigin PeerPropertyDelta
+
+data PropertyDeltaOrigin = PeerPropertyDelta | PublicPropertyReplay
+
+authorizePropertyDeltaWithOrigin :: PropertyDeltaOrigin -> PerspectivesUser -> RoleType -> RoleInstance -> EnumeratedPropertyType -> Maybe PropertyProvenance -> PropertyVerb -> MonadPerspectives (Either PerspectivesError Boolean)
+authorizePropertyDeltaWithOrigin origin author subject storage property mprovenance verb = case mprovenance of
   Nothing -> do
-    logWhen Warn AUTH do
+    let
+      level = case origin of
+        PeerPropertyDelta -> Warn
+        PublicPropertyReplay -> Debug
+    logWhen level AUTH do
       readableProperty <- toReadable property
-      pure $ "Property delta without provenance by " <> unwrap author <> " on " <> unwrap storage <> " for " <> unwrap readableProperty <> "; using the type-level check."
+      let
+        message = case origin of
+          PeerPropertyDelta -> "Property delta without provenance by "
+          PublicPropertyReplay -> "Public property replay with intentionally omitted provenance by "
+      pure $ message <> unwrap author <> " on " <> unwrap storage <> " for " <> unwrap readableProperty <> "; using the type-level check."
     roleHasPerspectiveOnPropertyWithVerb author subject storage property verb
   Just provenance -> checkPropertyProvenance author subject storage property verb provenance >>= case _ of
     Right _ -> pure $ Right true

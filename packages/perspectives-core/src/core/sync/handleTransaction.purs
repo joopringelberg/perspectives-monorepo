@@ -48,7 +48,7 @@ import Partial.Unsafe (unsafePartial)
 import Perspectives.ApiTypes (PropertySerialization(..), RolSerialization(..))
 import Perspectives.Assignment.Update (addProperty, addRoleInstanceToContext, deleteProperty, moveRoleInstanceToAnotherContext, removeProperty, setProperty)
 import Perspectives.Authenticate (deserializeJWK, tryGetPublicKey, verifyDelta, verifyDelta')
-import Perspectives.Checking.Authorization (authorizePropertyDelta, roleHasPerspectiveOnExternalRoleWithVerbs, roleHasPerspectiveOnRoleWithVerb, subjectCannotWriteAnyPropertyWith)
+import Perspectives.Checking.Authorization (PropertyDeltaOrigin(..), authorizePropertyDeltaWithOrigin, roleHasPerspectiveOnExternalRoleWithVerbs, roleHasPerspectiveOnRoleWithVerb, subjectCannotWriteAnyPropertyWith)
 import Perspectives.Checking.PropertyProvenance (refutedPropertyProvenance)
 import Perspectives.ContextAndRole (defaultContextRecord, defaultRolRecord, getNextRolIndex)
 import Perspectives.CoreTypes (MonadPerspectivesTransaction, removeInternally, (###=), (###>>), (##=), (##>), (##>>))
@@ -153,21 +153,24 @@ executeRoleBindingDeltaWith onUnauthorized (RoleBindingDelta { filled, filler, d
 -- | A changed installation nonce does not trigger this: one user may legitimately run several
 -- | installations. A restore from an older backup is repaired by history requests (§10.6).
 executeRolePropertyDelta :: RolePropertyDelta -> SignedDelta -> MonadPerspectivesTransaction Unit
-executeRolePropertyDelta d@(RolePropertyDelta { id, property }) signedDelta =
+executeRolePropertyDelta = executeRolePropertyDeltaWithOrigin PeerPropertyDelta
+
+executeRolePropertyDeltaWithOrigin :: PropertyDeltaOrigin -> RolePropertyDelta -> SignedDelta -> MonadPerspectivesTransaction Unit
+executeRolePropertyDeltaWithOrigin origin d@(RolePropertyDelta { id, property }) signedDelta =
   if unwrap property == perspectivesUsersPublicKey || unwrap property == perspectivesUsersTransportPublicKey then do
     before <- lift (id ##= getProperty property)
-    executeRolePropertyDelta_ d signedDelta
+    executeRolePropertyDelta_ origin d signedDelta
     after <- lift (id ##= getProperty property)
     when (not (null before) && sort before /= sort after)
       (lift $ forgetPeerDeliveryKnowledge (unschemeRoleInstance id))
-  else executeRolePropertyDelta_ d signedDelta
+  else executeRolePropertyDelta_ origin d signedDelta
 
 -- TODO. Wat met SetPropertyValue?
-executeRolePropertyDelta_ :: RolePropertyDelta -> SignedDelta -> MonadPerspectivesTransaction Unit
-executeRolePropertyDelta_ d@(RolePropertyDelta { id, roleType, deltaType, values, property, subject, provenance }) signedDelta = do
+executeRolePropertyDelta_ :: PropertyDeltaOrigin -> RolePropertyDelta -> SignedDelta -> MonadPerspectivesTransaction Unit
+executeRolePropertyDelta_ origin d@(RolePropertyDelta { id, roleType, deltaType, values, property, subject, provenance }) signedDelta = do
   let
     -- With provenance, the signed instance-level witness is checked; without it, the legacy type-level check applies.
-    authorize = authorizePropertyDelta (unwrap signedDelta).author subject id property provenance
+    authorize = authorizePropertyDeltaWithOrigin origin (unwrap signedDelta).author subject id property provenance
     reject e = do
       message <- lift $ renderPerspectivesError e
       throwError $ error message
@@ -1304,7 +1307,7 @@ executeDeltas deltas = do
     URD s d -> executeUniverseRoleDelta d s
     CDD s d -> executeContextDelta d s
     RBD s d -> executeRoleBindingDelta d s
-    RPD s d -> executeRolePropertyDelta d s
+    RPD s d -> executeRolePropertyDeltaWithOrigin PublicPropertyReplay d s
   where
   isFileUpload (RPD _ (RolePropertyDelta { deltaType: UploadFile })) = true
   isFileUpload _ = false
