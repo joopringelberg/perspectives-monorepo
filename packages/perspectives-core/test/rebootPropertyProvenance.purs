@@ -1,0 +1,363 @@
+-- BEGIN LICENSE
+-- Perspectives Distributed Runtime
+-- SPDX-FileCopyrightText: 2026 Joop Ringelberg (joopringelberg@gmail.com), Cor Baars
+-- SPDX-License-Identifier: GPL-3.0-or-later
+-- END LICENSE
+
+module Test.RebootPropertyProvenance where
+
+import Prelude
+
+import Control.Monad.AvarMonadAsk (modify)
+import Control.Monad.Error.Class (throwError)
+import Data.Array (filterA, last, nub)
+import Data.Either (Either(..))
+import Data.Foldable (for_)
+import Data.Maybe (Maybe(..), fromMaybe, isJust)
+import Data.MediaType (MediaType(..))
+import Data.Newtype (unwrap)
+import Data.Tuple (Tuple(..))
+import Data.Traversable (traverse)
+import Effect (Effect)
+import Effect.Aff (error)
+import Data.Time.Duration (Milliseconds(..))
+import Effect.Aff.Class (liftAff)
+import Effect.Class (liftEffect)
+import Effect.Class.Console (log)
+import Foreign.Object as Object
+import Foreign (unsafeToForeign)
+import Node.Encoding (Encoding(..))
+import Node.FS.Aff (readTextFile)
+import Partial.Unsafe (unsafePartial)
+import Perspectives.Checking.PropertyProvenance (checkPropertyProvenance, findPropertyProvenance, refutedPropertyProvenance)
+import Perspectives.CompileAssignment (compileAssignment)
+import Perspectives.ContextAndRole (defaultContextRecord, defaultRolRecord)
+import Perspectives.CoreTypes (MonadPerspectives, (##=), (###=))
+import Perspectives.Cuid2 (cuid2)
+import Perspectives.DomeinFile (DomeinFile(..))
+import Perspectives.DomeinCache (storeDomeinFileInCache)
+import Perspectives.Identifiers (modelUri2LocalName)
+import Perspectives.InstanceRepresentation (PerspectContext(..), PerspectRol(..))
+import Perspectives.Instances.ObjectGetters (getProperty)
+import Perspectives.InvertedQuery.Storable (removeInvertedQueriesContributedByModel, saveInvertedQueries)
+import Perspectives.ModelDependencies as DEP
+import Perspectives.PerspectivesState (clearQueryCache, defaultRuntimeOptions, getPerspectivesUser, setModelUri)
+import Perspectives.Persistent (entitiesDatabaseName, getPerspectContext, getPerspectRol, modelDatabaseName)
+import Perspectives.Persistence.API (addAttachment, addDocument, getDocument, toFile)
+import Perspectives.Query.UnsafeCompiler (compileFunction, getRoleInstances)
+import Perspectives.Query.QueryTypes (Calculation(..))
+import Perspectives.Representation.Class.PersistentType (getState)
+import Perspectives.Representation.Class.Cacheable (cacheEntity)
+import Perspectives.Representation.Class.Role (perspectivesOfRoleType)
+import Perspectives.Representation.Action (Action(..), ActionEffect(..))
+import Perspectives.Representation.Perspective (Perspective(..))
+import Perspectives.Representation.State (State(..))
+import Perspectives.Representation.InstanceIdentifiers (ContextInstance(..), RoleInstance(..), Value(..))
+import Perspectives.Representation.TypeIdentifiers (CalculatedRoleType(..), ContextType(..), EnumeratedPropertyType(..), EnumeratedRoleType(..), IndexedContext(..), RoleType(..), StateIdentifier(..))
+import Perspectives.Representation.Verbs (PropertyVerb(..))
+import Perspectives.ResourceIdentifiers (resourceIdentifier2WriteDocLocator)
+import Perspectives.RunMonadPerspectivesTransaction (doNotShareWithPeers, runMonadPerspectivesTransaction')
+import Perspectives.Sidecar.StableIdMapping (ModelUri(..), fromLocalModels, fromRepository, loadStableMapping)
+import Perspectives.Sidecar.ToStable (toStable)
+import Perspectives.Sidecar.ToReadable (toReadable)
+import Perspectives.TypePersistence.LoadArc (loadAndCompileArcFileWithSidecar_)
+import Perspectives.Types.ObjectGetters (getContextActionFromUnqualifiedName, propertiesInPerspective, roleAspectsClosure, supportsPropertyForVerb)
+import Test.PDRInstance (noBus, pollUntil, settleAndSave, snapshotExists, testPouchdbUser, withPDRCached)
+import Test.PDRInstance.Types (runInPDR)
+import Test.Unit (suite, test)
+import Test.Unit.Assert (assert, equal)
+import Test.Unit.Main (runTest)
+import Simple.JSON (writeJSON)
+
+main :: Effect Unit
+main = runTest $ suite "Big Bang provenance and completion without reboot operations" do
+  test "witnesses setup writes and completes the owning app after reindexing" do
+    exists <- snapshotExists snapshotDirectory
+    unless exists $ throwError $ error $ "Required model snapshot is missing: " <> snapshotDirectory
+    withPDRCached (testPouchdbUser "alice") defaultRuntimeOptions Nothing noBus snapshotDirectory \pdr ->
+      runInPDR pdr do
+        brokerType <- toStable $ ContextType broker
+        compileModel system "model://perspectives.domains#tiodn6tcyc" "7.0" "src/model/systemmodels/perspectivesSysteem@7.0.arc"
+        compileModel broker (unwrap brokerType) "7.0" "src/model/systemmodels/BrokerServices@7.0.arc"
+        compileModel tools "model://joopringelberg.nl#ncr77pkxia" "1.0" "src/model/testmodels/repositoryTools@1.0.arc"
+        toolsApp <- newContext $ tools <> "$TestApp"
+        indexContext (tools <> "$RepositoryToolsApp") toolsApp.context
+        compileModel reboot "model://joopringelberg.nl#p80ohyse8t" "2.0" "src/model/testmodels/rebootUniverse@2.0.arc"
+
+        app <- newContext $ couchdb <> "$CouchdbManagementApp"
+        indexContext (couchdb <> "$MyCouchdbApp") app.context
+        manager <- calculatedSubject $ couchdb <> "$CouchdbManagementApp$Manager"
+        actors <- app.context ##= getRoleInstances manager
+        actor <- case actors of
+          [ authorRole ] -> pure authorRole
+          _ -> throwError $ error "The snapshot must contain exactly one author-linked me role"
+
+        server <- newContext $ couchdb <> "$CouchdbServer"
+        registration <- newRole app.context $ couchdb <> "$CouchdbManagementApp$CouchdbServers"
+        linkRole registration server.external
+        admin <- newRole server.context $ couchdb <> "$CouchdbServer$Admin"
+        linkRole admin actor
+        for_ [ "AuthorizedDomain", "Password", "SpecificUserName" ] \property ->
+          witness manager admin (system <> "$WithCredentials$" <> property) app.context
+        tester <- newTester tools "ManageCouchdb" actor
+        witness tester.subject server.external (couchdb <> "$CouchdbServer$External$Name") tester.context
+
+        for_ [ "CreatePerspectivesDomainsRepository", "CreateJoopringelbergNlRepository" ] \testCase -> do
+          repository <- newRole server.context $ couchdb <> "$CouchdbServer$Repositories"
+          repositoryContext <- newContext $ couchdb <> "$Repository"
+          linkRole repository repositoryContext.external
+          repositoryTester <- newTester tools testCase actor
+          witness repositoryTester.subject repository (couchdb <> "$CouchdbServer$Repositories$NameSpace") repositoryTester.context
+        database <- newContext $ couchdb <> "$BespokeDatabase"
+        databaseRegistration <- newRole server.context $ couchdb <> "$CouchdbServer$BespokeDatabases"
+        linkRole databaseRegistration database.external
+        databaseTester <- newTester tools "CreateBigBangsDatabase" actor
+        witness databaseTester.subject database.external (couchdb <> "$BespokeDatabase$External$Endorsed") databaseTester.context
+
+        upgrader <- calculatedSubject $ system <> "$Upgrader"
+        for_ [ system <> "$PerspectivesSystem", broker <> "$BrokerService", broker <> "$BrokerContract", broker <> "$BrokerService", broker <> "$BrokerContract" ] \contextType -> do
+          upgrading <- newContext contextType
+          bookkeeping <- newRole upgrading.context $ contextType <> "$SystemDataUpgrade"
+          witness upgrader bookkeeping (system <> "$SystemDataUpgrade$LastHandledUpgrade") upgrading.context
+
+        brokers <- newContext $ broker <> "$BrokerServices"
+        indexContext (broker <> "$MyBrokers") brokers.context
+        managed <- newRole brokers.context $ broker <> "$BrokerServices$ManagedBrokers"
+        service <- newContext $ broker <> "$BrokerService"
+        linkRole managed service.external
+        brokerTester <- newTester reboot "ManageBrokerService" actor
+        witness brokerTester.subject managed (broker <> "$BrokerServices$ManagedBrokers$StorageLocation") brokerTester.context
+        for_ [ "Url", "Exchange", "ManagementEndpoint", "SelfRegisterEndpoint", "Name" ] \property ->
+          witness brokerTester.subject service.external (broker <> "$BrokerService$External$" <> property) brokerTester.context
+
+        hypertexts <- newContext $ hypertext <> "$HyperTexts"
+        indexContext (hypertext <> "$HyperTextApp") hypertexts.context
+        collection <- newContext $ hypertext <> "$PublicPageCollection"
+        collectionRegistration <- newRole hypertexts.context $ hypertext <> "$HyperTexts$PublicPageCollections"
+        linkRole collectionRegistration collection.external
+        pageTester <- newTester reboot "Add_public_pages" actor
+        witness pageTester.subject collection.external (hypertext <> "$PublicPageCollection$External$Name") pageTester.context
+        for_ [ 1, 2 ] \_ -> do
+          page <- newContext $ hypertext <> "$PublicPage"
+          pageRegistration <- newRole collection.context $ hypertext <> "$PublicPageCollection$PublicPages"
+          linkRole pageRegistration page.external
+          pageAuthor <- newRole page.context $ hypertext <> "$Page$Author"
+          linkRole pageAuthor actor
+          witness pageTester.subject page.external (hypertext <> "$Page$External$Title") pageTester.context
+          author <- ENR <$> toStable (EnumeratedRoleType $ hypertext <> "$Page$Author")
+          for_ [ 1, 2 ] \_ -> do
+            text <- newRole page.context $ hypertext <> "$Page$TextBlocks"
+            for_ [ "MD", "Condition" ] \property ->
+              witness pageTester.subject text (hypertext <> "$Page$TextBlocks$" <> property) pageTester.context
+            witness author text (hypertext <> "$Page$TextBlocks$CompiledCondition") page.context
+
+        overview <- newContext $ registry <> "$RepositoryOverview"
+        indexContext (registry <> "$MyRepositoryOverview") overview.context
+        publicRegistry <- newContext $ registry <> "$PublicRepositoryOverview"
+        registryRegistration <- newRole overview.context $ registry <> "$RepositoryOverview$TheRegistry"
+        linkRole registryRegistration publicRegistry.external
+        registryTester <- newTester reboot "CreateRepositoryRegistryPublicPage" actor
+        witness registryTester.subject publicRegistry.external (system <> "$RoleWithName$Name") registryTester.context
+        completionAction <- getContextActionFromUnqualifiedName "RunTest" registryTester.subject
+        case completionAction of
+          Just (Action { qfd: ActionEffect action }) -> do
+            rebootApp <- newContext $ reboot <> "$TestApp"
+            indexContext (reboot <> "$RebootUniverseApp") rebootApp.context
+            PerspectContext registryTest <- getPerspectContext registryTester.context
+            registryTestRegistration <- newRole rebootApp.context $ reboot <> "$TestApp$Tests"
+            linkRole registryTestRegistration registryTest.buitenRol
+            bigBang <- newTester reboot "ExecuteBigBang" actor
+            PerspectContext bigBangContext <- getPerspectContext bigBang.context
+            testRegistration <- newRole rebootApp.context $ reboot <> "$TestApp$Tests"
+            linkRole testRegistration bigBangContext.buitenRol
+            -- Reboot republishes/reinstalls its own model; the indexed app may be replaced.
+            replacementApp <- newContext $ reboot <> "$TestApp"
+            indexContext (reboot <> "$RebootUniverseApp") replacementApp.context
+            witness registryTester.subject rebootApp.external (reboot <> "$TestApp$External$BigBangFinished") registryTester.context
+            case last action.stages of
+              Just stage -> do
+                complete <- compileAssignment stage
+                runMonadPerspectivesTransaction' doNotShareWithPeers registryTester.subject $
+                  complete registryTester.context
+                finished <- toStable $ EnumeratedPropertyType $ reboot <> "$TestApp$External$BigBangFinished"
+                succeeded <- toStable $ EnumeratedPropertyType $ tools <> "$Test$External$TestSucceeded"
+                completion <- rebootApp.external ##= getProperty finished
+                replacementCompletion <- replacementApp.external ##= getProperty finished
+                PerspectContext testContext <- getPerspectContext registryTester.context
+                success <- testContext.buitenRol ##= getProperty succeeded
+                stateId <- toStable $ StateIdentifier $ reboot <> "$ExecuteBigBang$External$Success"
+                State state <- getState stateId
+                case state.query of
+                  Q condition -> do
+                    query <- compileFunction condition
+                    values <- unwrap bigBangContext.buitenRol ##= query
+                    liftAff $ equal [ "true" ] values
+                  _ -> throwError $ error "Missing compiled Big Bang state"
+                liftAff do
+                  equal [ Value "true" ] success
+                  equal [ Value "true" ] completion
+                  equal [] replacementCompletion
+                liftAff $ pollUntil 100 (Milliseconds 20.0) "Big Bang TestSucceeded" $
+                  runInPDR pdr do
+                    values <- bigBangContext.buitenRol ##= getProperty succeeded
+                    pure $ if values == [ Value "true" ] then Just unit else Nothing
+                liftAff $ settleAndSave pdr
+                db <- entitiesDatabaseName
+                { documentName: testDocument } <- resourceIdentifier2WriteDocLocator (unwrap bigBangContext.buitenRol)
+                PerspectRol storedBigBang <- getDocument db testDocument
+                liftAff $ equal (Just [ Value "true" ]) (Object.lookup (unwrap succeeded) storedBigBang.properties)
+              Nothing -> throwError $ error "Missing registry completion stage"
+          Nothing -> throwError $ error "Missing registry completion action"
+        log "Confirmed 35 property witnesses, owning-app completion and persisted Big Bang TestSucceeded."
+
+-- Store types and sidecars without installation, which would run model entry actions.
+compileModel :: String -> String -> String -> String -> MonadPerspectives Unit
+compileModel readable stable version sourcePath = do
+  source <- liftAff $ readTextFile UTF8 sourcePath
+  local <- loadStableMapping (ModelUri stable) fromLocalModels
+  mapping <- case local of
+    Just existing -> pure $ Just existing
+    Nothing -> loadStableMapping (ModelUri $ stable <> "@" <> version) fromRepository
+  unless (isJust mapping) $ throwError $ error $ "Required stable mapping is missing for " <> readable
+  result <- runMonadPerspectivesTransaction' doNotShareWithPeers (ENR $ EnumeratedRoleType DEP.sysUser) $
+    loadAndCompileArcFileWithSidecar_ (ModelUri stable) source false mapping
+      (unsafePartial modelUri2LocalName stable)
+      (readable <> "@" <> version)
+      (Just version)
+  case result of
+    Left errors -> throwError $ error $ "Provenance fixture compilation failed for " <> readable <> ": " <> show errors
+    Right (Tuple (DomeinFile record) (Tuple queries compiledMapping)) -> do
+      { documentName } <- resourceIdentifier2WriteDocLocator (unwrap record.id)
+      let model = DomeinFile record { _id = documentName }
+      db <- modelDatabaseName
+      revision <- addDocument db model documentName
+      mappingFile <- liftEffect $ toFile "stableIdMapping.json" "application/json" (unsafeToForeign $ writeJSON compiledMapping)
+      void $ addAttachment db documentName revision "stableIdMapping.json" mappingFile (MediaType "application/json")
+      void $ storeDomeinFileInCache record.id model
+      setModelUri record.namespace record.id
+      removeInvertedQueriesContributedByModel record.id
+      saveInvertedQueries queries
+      clearQueryCache
+      log $ "Compiled " <> readable
+
+type FixtureContext = { context :: ContextInstance, external :: RoleInstance }
+
+newContext :: String -> MonadPerspectives FixtureContext
+newContext readable = do
+  contextType <- toStable $ ContextType readable
+  externalType <- toStable $ EnumeratedRoleType $ readable <> "$External"
+  allTypes <- externalType ###= roleAspectsClosure
+  id <- liftEffect $ cuid2 "provenance-context"
+  let
+    context = ContextInstance $ "def:#" <> id
+    external = RoleInstance $ "def:#" <> id <> "$External"
+  void $ cacheEntity context $ PerspectContext defaultContextRecord
+    { _id = id, id = context, pspType = contextType, buitenRol = external }
+  void $ cacheEntity external $ PerspectRol defaultRolRecord
+    { _id = id <> "$External"
+    , id = external
+    , pspType = externalType
+    , context = context
+    , allTypes = allTypes
+    , states = StateIdentifier <<< unwrap <$> allTypes
+    }
+  pure { context, external }
+
+newRole :: ContextInstance -> String -> MonadPerspectives RoleInstance
+newRole context readable = do
+  roleType <- toStable $ EnumeratedRoleType readable
+  id <- liftEffect $ cuid2 "provenance-role"
+  let role = RoleInstance $ "def:#" <> id
+  void $ cacheEntity role $ PerspectRol defaultRolRecord { _id = id, id = role, pspType = roleType, context = context }
+  PerspectContext parent <- getPerspectContext context
+  let roles = fromMaybe [] $ Object.lookup (unwrap roleType) parent.rolInContext
+  void $ cacheEntity context $ PerspectContext parent
+    { rolInContext = Object.insert (unwrap roleType) (roles <> [ role ]) parent.rolInContext }
+  pure role
+
+linkRole :: RoleInstance -> RoleInstance -> MonadPerspectives Unit
+linkRole role filler = do
+  PerspectRol bound <- getPerspectRol role
+  PerspectContext parent <- getPerspectContext bound.context
+  PerspectRol filling <- getPerspectRol filler
+  let
+    filledInContext = fromMaybe Object.empty $ Object.lookup (unwrap parent.pspType) filling.filledRoles
+    filledOfType = fromMaybe [] $ Object.lookup (unwrap bound.pspType) filledInContext
+  void $ cacheEntity role $ PerspectRol bound { binding = Just filler }
+  void $ cacheEntity filler $ PerspectRol filling
+    { filledRoles = Object.insert (unwrap parent.pspType)
+        (Object.insert (unwrap bound.pspType) (nub $ filledOfType <> [ role ]) filledInContext)
+        filling.filledRoles
+    }
+
+indexContext :: String -> ContextInstance -> MonadPerspectives Unit
+indexContext readable context = do
+  indexed <- toStable $ IndexedContext readable
+  modify \state -> state { indexedContexts = Object.insert (unwrap indexed) context state.indexedContexts }
+
+newTester :: String -> String -> RoleInstance -> MonadPerspectives { subject :: RoleType, context :: ContextInstance }
+newTester model testCase actor = do
+  context <- newContext $ model <> "$" <> testCase
+  let readable = model <> "$" <> testCase <> "$Tester"
+  role <- newRole context.context readable
+  linkRole role actor
+  PerspectRol tester <- getPerspectRol role
+  void $ cacheEntity role $ PerspectRol tester { isMe = true }
+  PerspectContext parent <- getPerspectContext context.context
+  void $ cacheEntity context.context $ PerspectContext parent { me = Just role }
+  subject <- ENR <$> toStable (EnumeratedRoleType readable)
+  pure { subject, context: context.context }
+
+calculatedSubject :: String -> MonadPerspectives RoleType
+calculatedSubject readable = CR <$> toStable (CalculatedRoleType readable)
+
+witness :: RoleType -> RoleInstance -> String -> ContextInstance -> MonadPerspectives Unit
+witness subject storage readableProperty expectedContext = do
+  author <- getPerspectivesUser
+  property <- toStable $ EnumeratedPropertyType readableProperty
+  proof <- findPropertyProvenance author subject storage property [ SetPropertyValue ]
+  case proof of
+    Nothing -> do
+      perspectives <- perspectivesOfRoleType subject
+      diagnostics <- traverse
+        ( \perspective@(Perspective p) -> do
+            properties <- propertiesInPerspective perspective
+            writable <- filterA (\prop -> toReadable prop >>= \readable -> supportsPropertyForVerb perspective readable SetPropertyValue) properties
+            getter <- compileFunction p.object
+            objects <- unwrap expectedContext ##= getter
+            names <- traverse toReadable writable
+            pure { properties: names, objects }
+        )
+        perspectives
+      throwError $ error $ "No outgoing witness for " <> readableProperty <> " by " <> show subject <> ": " <> show diagnostics
+    Just provenance -> do
+      checked <- checkPropertyProvenance author subject storage property SetPropertyValue provenance
+      refuted <- refutedPropertyProvenance subject provenance
+      liftAff do
+        equal expectedContext provenance.evaluationContext
+        assert ("The receiver must confirm " <> readableProperty <> ": " <> show checked) $ checked == Right unit
+        assert ("The receiver must not refute " <> readableProperty) $ not refuted
+
+snapshotDirectory :: String
+snapshotDirectory = "test/pdr-snapshot/universe/alice"
+
+system :: String
+system = "model://perspectives.domains#System"
+
+couchdb :: String
+couchdb = "model://perspectives.domains#CouchdbManagement"
+
+broker :: String
+broker = "model://perspectives.domains#BrokerServices"
+
+tools :: String
+tools = "model://joopringelberg.nl#RepositoryTools"
+
+reboot :: String
+reboot = "model://joopringelberg.nl#RebootUniverse"
+
+hypertext :: String
+hypertext = "model://perspectives.domains#HyperContext"
+
+registry :: String
+registry = "model://perspectives.domains#RepositoryRegistry"

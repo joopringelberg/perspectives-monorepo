@@ -230,6 +230,7 @@ domain model://perspectives.domains#BrokerServices@7.0
       
     -----------------
     ---- DATA UPGRADE
+    aspect user sys:Upgrader
     user Upgrader = me
       perspective on SystemDataUpgrade
         only (Create, Fill)
@@ -486,6 +487,7 @@ domain model://perspectives.domains#BrokerServices@7.0
               
     -----------------
     ---- DATA UPGRADE
+    aspect user sys:Upgrader
     user Upgrader = me
       perspective on SystemDataUpgrade
         only (Create, Fill)

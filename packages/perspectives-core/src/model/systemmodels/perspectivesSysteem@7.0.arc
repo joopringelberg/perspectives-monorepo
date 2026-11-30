@@ -345,6 +345,8 @@ domain model://perspectives.domains#System@7.0
           bind sys:MySocialEnvironment >> extern to SocialEnvironment
 
     -- TODO: User is niet beschikbaar als PerspectivesSystem wordt opgestart. Controleer of deze on entry acties wel worden uitgevoerd.
+    aspect user sys:Upgrader
+
     on entry
       do for User
         create role RecoveryPoint

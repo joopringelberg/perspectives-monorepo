@@ -42,6 +42,73 @@ node dist/test.bindingReplacement.node.js
 
 ---
 
+## Isolated RepositoryTools publication
+
+```bash
+pnpm run test:publicationProvenance
+```
+
+This requires local routing for `perspectives.domains` and `joopringelberg.nl`,
+the local CouchDB services and model databases, and an existing Alice snapshot
+at `test/pdr-snapshot/universe/alice`. The snapshot is restored into process-local
+memory databases; its files are not rewritten.
+
+The runner compiles the current `repositoryTools@1.0.arc` source and
+`publicationProvenance@1.0.arc`, renaming the latter uniquely on every run. It
+executes `ManageCouchdb` and `PublishProbe`, then checks the actual published
+DomeinFile, five concrete property-writing witnesses, and stored provenance for
+the four shared writes. `TestSucceeded` is local-only in this fixture: the runner
+checks that it has no recipients rather than requiring stored provenance.
+
+Before constructing `PublishProbe`, Node setup creates a fresh repository
+context and gives its Admin role to the newly created server's Admin. It settles
+the binding and `NameSpace_` before setting the server registration's namespace,
+so normal repository-creation states do not replace the isolated context with
+a named repository. Setup uses the server Admin, not the publication Tester.
+The existing model databases are reused.
+
+Runs leave new server registrations, manifests, versioned manifests and probe
+models in local CouchDB. Normal public publication can also update public
+identity records. The runner never executes `Cleanup`, resets the universe,
+deletes existing databases, or republishes an existing production model.
+
+For a browser run, rebuild the core runtime and install the repaired
+RepositoryTools model in the running PDR first. Compile and install
+`src/model/testmodels/publicationProvenance@1.0.arc`; its entry action adds
+**Publication provenance tests** to StartContexts. With a registered server whose
+URL is `https://perspectives.domains/` and a `joopringelberg.nl` repository in which
+you are Admin or Author, create a `PublishProbe` case in its Tests table and
+execute `RunTest` as Tester. It publishes the test model itself.
+This browser fixture is one-shot; do not rerun a completed case or reset only
+`StartTest`. Prefer the uniquely renamed Node runner for repeat executions.
+
+## Reboot provenance and completion without reboot operations
+
+```bash
+pnpm run test:rebootPropertyProvenance
+```
+
+This requires local routing, the existing Alice snapshot at
+`test/pdr-snapshot/universe/alice`, and the affected models' stable mappings.
+The runner compiles the current System, BrokerServices, RepositoryTools and
+RebootUniverse sources, storing their types, stable-mapping sidecars and inverted
+queries in process-local databases. It registers fixture app contexts without
+installing models or executing their installation entry actions.
+
+Thirty-five concrete witnesses cover credentials, server names, repository
+namespaces, database endorsement, upgrade bookkeeping, broker configuration,
+public pages and compiled conditions, the repository-registry name and the
+owning app's completion flag. Each
+witness must also be confirmed and not refuted by the receiver.
+The runner executes only the final registry action's completion stage, not its
+public-resource creation. It replaces the indexed app before completion and
+checks that the original containing app receives `BigBangFinished`, the replacement
+remains untouched, and the original Big Bang row's reactive `TestSucceeded` is
+persisted. Completion must follow the test's `TestApp$Tests` binder, not a mutable
+global app index.
+The runner does not execute a full `RunTest`, Cleanup or Big Bang, publish models,
+delete databases, or rewrite the snapshot.
+
 ## Broker-service lifecycle tests
 
 Run `pnpm run test:brokerServiceSignup` with `perspectives.domains` served locally.
