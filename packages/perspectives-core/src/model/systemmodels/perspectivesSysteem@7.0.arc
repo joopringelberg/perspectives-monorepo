@@ -453,13 +453,13 @@ domain model://perspectives.domains#System@7.0
         in
           bind me to Inviter in invitation >> binding >> context
       perspective on External
-        props (ShowLibraries, CurrentLanguage, PreviousLanguage, ShowSystemApps, OnStartup, Restart, MaxHistoryLength) verbs (Consult, SetPropertyValue)
+        props (ShowLibraries, CurrentLanguage, PreviousLanguage, ShowSystemApps, OnStartup, Restart, MaxHistoryLength, ConnectedToAMQPBroker) verbs (Consult, SetPropertyValue)
         props (MyContextsVersion, PDRVersion, CurrentDate, CurrentHour) verbs (Consult)
       -- Notice that these roles are filled with the public version of VersionedModelManifest$External.
       -- We can actually only show properties that are in that perspective.
       perspective on ModelsInUse
         only (Create, CreateAndFill, Fill, RemoveFiller, Remove)
-        props (ModelName, Description, Version, Patch, Build, ShouldNotBeRemoved, ModelToRemove) verbs (Consult)
+        props (ModelName, Description, Version, Patch, Build, ShouldNotBeRemoved, ModelToRemove, VersionName) verbs (Consult)
         props (InstalledPatch, InstalledBuild, UpdateOnBuild, DetachedFiller, ModelToRemove) verbs (SetPropertyValue)
         in object state Filled
           action Detach
