@@ -87,7 +87,7 @@ import Perspectives.Query.Interpreter.Dependencies (Dependency(..))
 import Perspectives.Sync.DeltaInTransaction (DeltaInTransaction(..))
 import Perspectives.Sync.HandleTransaction (Delta(..), TransactionOutcome(..), executeDeltas, executeTransaction, executeTransactionWithOutcome, executeUniverseRoleDelta)
 import Perspectives.Sync.PropertyHistory (conflictPrecedence)
-import Perspectives.Sync.PendingTransactions (DrainMode(..), drainPendingTransactions, settleIncomingTransaction)
+import Perspectives.Sync.PendingTransactions (DrainMode(..), discardPendingTransactionById, drainPendingTransactions, escalationDelay, isEscalated, pendingTransactionSummaries, restartPendingTransactionById, settleIncomingTransaction)
 import Perspectives.Sync.SignedDelta (SignedDelta(..))
 import Perspectives.Sync.Transaction (Transaction(..), createTransaction)
 import Perspectives.Sync.TransactionForPeer (TransactionForPeer(..), currentTransactionForPeer, withoutPredefinedContextScaffolding)
@@ -522,6 +522,95 @@ theSuite = suite "Causal role deletion and coordinated cutover" do
       liftAff do
         assert "An executed transaction is handled" executed
         equal 0 (length remaining)
+
+  test "a cross-author chain of blocked transactions drains completely (§10.8 test 3)" $
+    withSigningFixture true \key -> do
+      prepare key
+      fourth <- propertyChange "local" 4 $ stamp "local" 2 [ dot "local" 1, dot "remote-old" 1 ]
+      third <- propertyChange "remote-old" 3 $ stamp "remote-old" 1 [ dot "local" 1 ]
+      receive [ fourth ]
+      receive [ third ]
+      blocked <- lift getAllPendingTransactions
+      liftAff $ equal 2 (length blocked)
+      second <- propertyChange "local" 2 $ stamp "local" 1 []
+      receive [ second ]
+      lift $ drainPendingTransactions AfterIncoming
+      remaining <- lift getAllPendingTransactions
+      version <- lift $ getResourceVersion History.propertyKey
+      liftAff do
+        equal 0 (length remaining)
+        equal 4 version
+
+  test "escalation is derived from a pending record's status, gaps and age (§10.7)" $
+    withSigningFixture true \key -> do
+      prepare key
+      third <- propertyChange "remote-old" 3 $ stamp "remote-old" 2 [ dot "remote-old" 1 ]
+      receive [ third ]
+      blocked <- lift getAllPendingTransactions
+      liftAff case blocked of
+        [ record@(PendingTransactionRecord r) ] -> case r.blockedSince of
+          Nothing -> assert "A blocked record must remember when it was first stored" false
+          Just since -> do
+            assert "A recently blocked record is not escalated" $ not $ isEscalated since record
+            assert "A record blocked for a day is escalated" $ isEscalated (since + escalationDelay) record
+            assert "A blocked record without known gaps is not escalated"
+              $ not
+              $ isEscalated (since + escalationDelay) (PendingTransactionRecord r { missingDeltas = [] })
+            assert "A failed record is escalated immediately" $ isEscalated since (PendingTransactionRecord r { status = failedStatus })
+        _ -> assert "Expected exactly one pending record" false
+      summaries <- lift pendingTransactionSummaries
+      liftAff case summaries of
+        [ summary ] -> do
+          equal blockedStatus summary.status
+          assert "A fresh blocked record is not reported as escalated" $ not summary.escalated
+          assert "The summary lists the missing deltas" $ not $ null summary.missingDeltas
+        _ -> assert "Expected exactly one summary" false
+
+  test "a user retry restarts a failed record so that the next drain retries it (§10.7)" $
+    withSigningFixture true \key -> do
+      prepare key
+      second <- propertyChange "remote-old" 2 $ stamp "remote-old" 1 []
+      incoming <- packet [ second ]
+      for_ (1 .. maxFailedAttempts) \_ -> lift $ recordFailedTransaction incoming "simulated failure"
+      failed <- lift getAllPendingTransactions
+      docId <- case failed of
+        [ PendingTransactionRecord r ] -> pure r._id
+        _ -> throwError $ error "Expected exactly one pending record"
+      unknown <- lift $ restartPendingTransactionById "no-such-record"
+      restarted <- lift $ restartPendingTransactionById docId
+      records <- lift getAllPendingTransactions
+      liftAff do
+        assert "Restarting an unknown record reports false" $ not unknown
+        assert "Restarting a known record reports true" restarted
+        case records of
+          [ PendingTransactionRecord r ] -> do
+            equal blockedStatus r.status
+            equal 0 r.attempts
+            assert "A restart resets the escalation clock" $ isJust r.blockedSince
+            equal 0 r.historyRequests
+          _ -> assert "Expected exactly one pending record" false
+      lift $ drainPendingTransactions AfterIncoming
+      remaining <- lift getAllPendingTransactions
+      version <- lift $ getResourceVersion History.propertyKey
+      liftAff do
+        equal 0 (length remaining)
+        equal 2 version
+
+  test "a user discard removes a pending record (§10.7)" $
+    withSigningFixture true \key -> do
+      prepare key
+      third <- propertyChange "remote-old" 3 $ stamp "remote-old" 2 [ dot "remote-old" 1 ]
+      receive [ third ]
+      blocked <- lift getAllPendingTransactions
+      docId <- case blocked of
+        [ PendingTransactionRecord r ] -> pure r._id
+        _ -> throwError $ error "Expected exactly one pending record"
+      lift $ discardPendingTransactionById docId
+      remaining <- lift getAllPendingTransactions
+      version <- lift $ getResourceVersion History.propertyKey
+      liftAff do
+        equal 0 (length remaining)
+        equal 1 version
 
   test "membership alone cannot establish a high-version construction baseline" $
     withSigningFixture true \key -> do

@@ -240,7 +240,8 @@ escalationNotice language transactions peers =
   if take 2 language == "nl" then
     show transactions <> (if transactions == 1 then " transactie" else " transacties") <> " van "
       <> show peers
-      <> (if peers == 1 then " peer wacht" else " peers wachten")
+      <> (if peers == 1 then " peer" else " peers")
+      <> (if transactions == 1 then " wacht" else " wachten")
       <> " op ontbrekende gegevens"
   else
     show transactions <> (if transactions == 1 then " transaction" else " transactions") <> " from "
@@ -309,8 +310,9 @@ restartPendingTransactionById docId = do
   case mrecord of
     Nothing -> pure false
     Just record -> do
-      void $ requestHistoryNow record
-      refreshEscalation
+      -- Neither a failing history request nor a failing notice undoes the restart.
+      void $ try $ requestHistoryNow record
+      void $ try refreshEscalation
       pure true
 
 -- | The user accepts the loss of a pending transaction: remove its record.
@@ -319,7 +321,7 @@ discardPendingTransactionById :: String -> MonadPerspectives Unit
 discardPendingTransactionById docId = do
   warnSync $ "Discarding pending transaction " <> docId <> " on the user's request"
   removePendingTransactionById docId
-  refreshEscalation
+  void $ try refreshEscalation
 
 currentMillis :: MonadPerspectives Number
 currentMillis = liftEffect $ unwrap <<< unInstant <$> now

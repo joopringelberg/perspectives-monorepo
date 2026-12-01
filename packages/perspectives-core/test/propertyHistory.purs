@@ -35,7 +35,7 @@ import Perspectives.Persistence.DeltaStore (deltaStoreDocId, getDelta, getDeltas
 import Perspectives.Persistence.DeltaStoreTypes (DeltaStoreRecord(..))
 import Perspectives.Persistence.CausalStore (CausalRoleDoc(..), getCausalRole)
 import Perspectives.Persistence.PropertyHistoryStore (storeIncomingDeltaWithHistory, storeLocalDeltaWithHistory)
-import Perspectives.Persistence.PendingTransactionStore (getPendingTransactionsForResource, pendingTransactionDocId)
+import Perspectives.Persistence.PendingTransactionStore (getAllPendingTransactions, getPendingTransactionsForResource, pendingTransactionDocId)
 import Perspectives.Persistence.ResourceVersionStore (getResourceVersion)
 import Perspectives.PerspectivesState (getPerspectivesUser)
 import Perspectives.Persistent (getPerspectRol)
@@ -51,6 +51,7 @@ import Perspectives.Representation.Verbs (PropertyVerb(..))
 import Perspectives.ResourceIdentifiers (takeGuid)
 import Perspectives.Sync.HandleTransaction (executeTransaction, restorePropertyHistories)
 import Perspectives.Sync.Causal (covers, currentCausalEpoch)
+import Perspectives.Sync.PendingTransactions (DrainMode(..), drainPendingTransactions)
 import Perspectives.Sync.PropertyHistory (checkpoint, isCheckpoint, propertyHistory, readPropertyChange)
 import Perspectives.Sync.SignedDelta (SignedDelta(..))
 import Perspectives.Sync.Transaction (Transaction(..))
@@ -247,6 +248,55 @@ theSuite = suite "Checkpointed property history" do
         executeTransaction incoming
         replayed <- lift $ getDeltasForResource propertyKey
         liftAff $ equal 11 (length replayed)
+
+  test "a checkpoint arriving in a later transaction unblocks a pending tail (§10.8 test 6)" do
+    captured <- liftEffect $ Ref.new Nothing
+    withSigningFixture true \key -> do
+      author <- lift getPerspectivesUser
+      for_ (range 2 30) \version -> do
+        signed <- signedChange version
+        lift $ storeLocalDeltaWithHistory signed
+      records <- lift $ getDeltasForResource propertyKey
+      liftEffect $ Ref.write (Just { key, author, records }) captured
+    saved <- liftEffect $ Ref.read captured
+    case saved of
+      Nothing -> assert "Sender history was not captured" false
+      Just snapshot -> withSigningFixture true \_ -> do
+        grantOriginalWriter
+        installAuthor snapshot.author snapshot.key
+        installAuthor (PerspectivesUser "local") snapshot.key
+        Transaction tr <- AA.get
+        let
+          keys = EM.fromFoldable
+            [ Tuple snapshot.author { key: snapshot.key, transportKey: "unused", deltas: [] }
+            , Tuple (PerspectivesUser "local") { key: snapshot.key, transportKey: "unused", deltas: [] }
+            ]
+          deltasOf p = map (\(DeltaStoreRecord r) -> r.signedDelta) $ filter (\(DeltaStoreRecord r) -> p (isCheckpoint (unwrap r.signedDelta).encryptedDelta)) snapshot.records
+          forPeer deltas = currentTransactionForPeer
+            { author: snapshot.author
+            , perspectivesSystem: Binding.contextId
+            , timeStamp: tr.timeStamp
+            , publicKeys: keys
+            , deltas
+            }
+          tail = forPeer (deltasOf not)
+          baseline = forPeer (deltasOf identity)
+        liftAff $ equal 1 (length (unwrap baseline).deltas)
+        executeTransaction tail
+        blockedVersion <- lift $ getResourceVersion propertyKey
+        blocked <- lift getAllPendingTransactions
+        liftAff do
+          equal 0 blockedVersion
+          equal 1 (length blocked)
+        executeTransaction baseline
+        lift $ drainPendingTransactions AfterIncoming
+        actual <- lift (Binding.visibleId ##= getProperty Binding.visibleProperty)
+        version <- lift $ getResourceVersion propertyKey
+        remaining <- lift getAllPendingTransactions
+        liftAff do
+          equal [ Value "30" ] actual
+          equal 30 version
+          equal 0 (length remaining)
 
 propertyKey :: String
 propertyKey = unwrap Binding.visibleId <> "#" <> unwrap Binding.visibleProperty

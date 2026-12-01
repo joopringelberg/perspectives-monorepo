@@ -24,7 +24,7 @@
 This document started as a design and has been extended as features were
 added. It was reviewed against the code in November 2026 (issue #572) and
 restructured: §§1–9 describe **what the code does now**, §10 is the **design
-for unblocking** (phases 1–3 implemented, see §10.9), §11 lists **known issues
+for unblocking** (all four phases implemented, see §10.9), §11 lists **known issues
 and gaps**.
 Where earlier versions described intended behaviour as if it existed, that has
 been corrected.
@@ -37,7 +37,9 @@ been corrected.
 | Persisting blocked transactions (pending store) | Implemented (§3.3, §7.3) |
 | **Unblocking** blocked transactions | Implemented: drain after each incoming transaction and at startup (§10.3, §10.4) |
 | Keeping transactions whose execution failed | Implemented: stored as pending and retried (§10.5) |
-| **Timeout** for blocked transactions | **Not implemented** — replaced by escalation design in §10.7 |
+| **Timeout** for blocked transactions | Deliberately not implemented; replaced by escalation to the user (§10.7) |
+| Escalation, pending-transactions API, user retry/discard | Implemented (§10.7) |
+| Late AMQP acknowledgement (after durable settlement) | Implemented (§4.1; I-10) |
 | Property history retention and signed checkpoints | Implemented |
 | Construction baselines for (re)constructed roles and contexts | Implemented |
 | Peer delivery knowledge (suppress re-forwarding) | Implemented, with a contiguous watermark for checkpoints and a reset on key change (§3.4, §8.3) |
@@ -288,11 +290,12 @@ are described in §9.
 
 `executeTransaction` is called from:
 
-- the AMQP consumer (`amqpTransport/incomingPost.purs`): **current-epoch
-  messages are acknowledged before execution**; legacy-epoch messages only
-  after they have been quarantined;
+- the AMQP consumer (`amqpTransport/incomingPost.purs`): a message is
+  acknowledged **only after its transaction has been durably settled** —
+  executed, quarantined, or stored as a pending record (see below);
 - the post-database path (`sync/incomingPost.purs`, via
-  `runIncomingTransaction`): the source document is deleted after handling;
+  `runIncomingTransaction`): the source document is deleted only after the
+  transaction has been executed or stored as pending;
 - `ImportTransaction` in `perspectivesAPI.purs`, and the transaction import in
   `couchdbExternalFunctions.purs`.
 
@@ -306,12 +309,31 @@ Both transport entry points call `executeTransactionWithOutcome`, catch
 exceptions, and hand the result to `settleIncomingTransaction`
 (`sync/pendingTransactions.purs`): an exception stores the transaction as a
 pending record (§10.5), an executed or quarantined transaction removes any
-pending record for it. After each message they run the drain (§10.4). Because
-current-epoch AMQP messages are acknowledged early, the pending store is the
-**only durable copy** of a blocked or failed transaction. Only a failure to
-write that pending record itself still loses the transaction (and stops the
-consumer, as before). Decryption failures happen before this point and are not
-stored.
+pending record for it. After each message they run the drain (§10.4).
+
+Acknowledgement rules of the AMQP consumer (I-10):
+
+- The STOMP subscription uses `client-individual` acknowledgement. With
+  `client`, an acknowledgement is cumulative and would also acknowledge earlier
+  messages that are still unsettled.
+- A transaction is acknowledged after `settleIncomingTransaction` returns. From
+  then on the pending store is the durable copy of a blocked or failed
+  transaction. If settling itself throws (the pending record cannot be
+  written), the message is **not** acknowledged: the broker redelivers it after
+  the next reconnect. Handling a redelivery is idempotent (deterministic
+  pending IDs, `deltaId` duplicate detection).
+- A message that cannot be read now, because the transport private key is not
+  yet available, is not acknowledged either.
+- Messages that can never be read — not addressed to this installation (no
+  wrapped key), undecryptable, or undecodable — are logged and acknowledged;
+  redelivering them would never succeed.
+- History requests (§10.6) are acknowledged after they have been answered, or
+  after answering has failed: the requester repeats its request.
+- Messages are never negatively acknowledged (`nack`): that would cause a hot
+  redelivery loop. The consumer catches every exception per message, so a
+  single bad message no longer stops it.
+- An acknowledgement on a dead connection is caught and logged; the broker
+  requeues the message and the redelivery is handled idempotently.
 
 ### 4.2 Processing sequence
 
@@ -883,8 +905,8 @@ is where the design is weak:
   transactions in a loop until no progress is made (§10.3).
 - **Knowledge is belief, not fact.** Delivery knowledge records "queued", not
   "applied". Whenever the receiver did not apply the queued delta — it was
-  quarantined, rejected for missing authorisation (§6.4), lost by an exception
-  after the early AMQP acknowledgement, or lost because the peer was restored
+  quarantined, rejected for missing authorisation (§6.4), discarded by the user
+  (§10.7), or lost because the peer was restored
   from backup or reinstalled — the sender will not forward it or a covering
   checkpoint again on the knowledge-based paths (state-dependent perspectives,
   perspective assumptions in `collectAffectedContexts.purs`). Without repair
@@ -1065,10 +1087,11 @@ ignoring the new fields.
 
 ### 10.2 Store changes
 
-> **Implemented** (phase 1): deterministic ID, upsert, enumeration, removal,
-> and the fields `status`, `attempts` and `lastError` (§3.3). Not yet
-> implemented: `firstBlockedAt`, `lastAttemptAt`, `historyRequestedAt`, the
-> `Escalated` status and the in-memory index; they belong to phases 3–4.
+> **Implemented**: deterministic ID, upsert, enumeration, removal, and the
+> fields `status`, `attempts`, `lastError` (phase 1), `blockedSince` (the
+> design's `firstBlockedAt`), `historyRequestedAt` and `historyRequests`
+> (phase 3, §3.3). Not implemented: `lastAttemptAt`, the in-memory index, and
+> an `Escalated` status — escalation is derived instead (§10.7).
 
 ```purescript
 newtype PendingTransactionRecord = PendingTransactionRecord
@@ -1233,8 +1256,8 @@ property deltas (§5.1, issue I-4), not by unblocking.
 > **Implemented** (`settleIncomingTransaction`, `recordFailedTransaction`).
 
 A transaction whose execution throws (for example a property rejected for
-missing instance authorisation, §6.4) used to be lost after the early AMQP
-acknowledgement, and the exception stopped the AMQP consumer. The entry points
+missing instance authorisation, §6.4) used to be lost after the (then early)
+AMQP acknowledgement, and the exception stopped the AMQP consumer. The entry points
 now catch such exceptions and store the transaction with `status = "Blocked"`,
 `missingDeltas = []`, `attempts + 1` and `lastError`.
 The next drain retries it; if the authorisation evidence has arrived in the
@@ -1345,14 +1368,56 @@ only when the history is complete). Instead:
    Forcing execution across a gap is not offered as a default; if it is ever
    added, it must re-derive each affected property from history afterwards.
 
+> **Implemented** in `Perspectives.Sync.PendingTransactions`, with these
+> deviations from the design above:
+>
+> - **Escalation is derived, not stored.** `isEscalated now record` holds when
+>   the record is `Failed`, or `Blocked` with known gaps (`missingDeltas`
+>   non-empty) and `blockedSince` at least `escalationDelay` (24 hours) ago.
+>   No `Escalated` status is written, so nothing has to be reset when a record
+>   recovers, and an escalated record keeps being retried by drains and keeps
+>   receiving history requests (with back-off, §10.6). A blocked record without
+>   known gaps is a failed execution on its way to `Failed`; it escalates when
+>   it gets there.
+> - **Notice.** After every drain, `refreshEscalation` counts escalated records
+>   and their distinct authors, keeps the counts in the drain guard, and shows
+>   "N transactions from M peers are waiting for missing data" (English or Dutch) through
+>   `pushSystemMessage`. MyContexts has one navbar message slot: the
+>   "working on N incoming messages" notice of the AMQP consumer takes
+>   priority, and the escalation notice returns when that count drops to zero
+>   (`showEscalationNotice`). The notice is removed only when the last escalated
+>   record has gone, so a notice of another kind is left alone.
+> - **API.** Three requests, not transaction-inducing:
+>   - `GetPendingTransactions` returns one JSON `PendingTransactionSummary` per
+>     record, oldest first: `id`, `author`, `timeStamp`, `status`, `attempts`,
+>     `lastError`, `blockedSince`, `historyRequestedAt`, `historyRequests`,
+>     `missingDeltas`, `resourceKeys` and `escalated`.
+>   - `RetryPendingTransaction` (subject: record id) is **request again**: it
+>     restarts the record (`restartPendingTransaction`: status `Blocked`,
+>     attempts 0, `blockedSince` now, history-request bookkeeping cleared, gaps
+>     kept), sends a history request immediately, ignoring grace and back-off
+>     (`requestHistoryNow`), and forks a drain. A `Failed` record therefore
+>     becomes eligible for `AfterIncoming` drains again, and the escalation
+>     clock restarts. Responds `"true"`, or `"false"` for an unknown id.
+>   - `DiscardPendingTransaction` (subject: record id) removes the record. Its
+>     deltas may still arrive later, by redelivery or in a history answer.
+>
+>   The proxy exposes `getPendingTransactions()`, `retryPendingTransaction(id)`
+>   and `discardPendingTransaction(id)` and the type `PendingTransactionSummary`.
+>   A diagnostic screen in MyContexts that uses them has not been built yet.
+
 ### 10.8 Tests
 
-`test/causalSync.purs` covers tests 1, 2, 4 and 7 and the startup drain of
+`test/causalSync.purs` covers tests 1, 2, 3, 4 and 7 and the startup drain of
 test 5 (with a record written in the same process, not across a restart), plus
-storing an exception as a pending record. `test/peerDelivery.purs` covers the
-contiguous watermark, the checkpoint rule of I-9, forgetting and lowering
-knowledge, rejection of unsigned history requests, and the pure parts of
-§10.6 (ranges, back-off, selection). Tests 3, 6 and 8 remain to be written.
+storing an exception as a pending record and the escalation derivation, user
+retry and user discard of §10.7. `test/propertyHistory.purs` covers test 6.
+`test/peerDelivery.purs` covers the contiguous watermark, the checkpoint rule
+of I-9, forgetting and lowering knowledge, rejection of unsigned history
+requests, and the pure parts of §10.6 (ranges, back-off, selection).
+`test/stompTransport.test.mjs` covers the STOMP wrapper. Test 8 (two PDRs)
+and an end-to-end test of late acknowledgement against a broker remain to be
+written.
 The original list:
 
 1. `T2` (v2) blocked; `T1` (v1) arrives → `T2` executes after `T1` settles and
@@ -1375,7 +1440,9 @@ The original list:
 2. **Done.** Failed executions as pending records (§10.5), test 7.
 3. **Done.** History requests and knowledge reset (§10.6); the two-PDR test 8
    remains.
-4. Escalation UI (§10.7).
+4. **Done** in the PDR and proxy: escalation, notice, pending-transactions API
+   with user retry and discard (§10.7); late AMQP acknowledgement (I-10). A
+   MyContexts diagnostic screen remains.
 
 ---
 
@@ -1388,7 +1455,7 @@ can cause wrong intermediate state or lost work under plausible conditions;
 | # | Sev | Issue | Where | Suggested fix |
 |---|---|---|---|---|
 | I-1 | H | **Fixed** (§10.3, §10.4). Blocked transactions were never retried: `getAllPendingTransactions` returns `[]` and nothing calls it. Every gap is permanent; later transactions of the same peer touching the same keys block as well. | `pendingTransactionStore.purs` | §10.2–§10.4 |
-| I-2 | M | No timeout or escalation; the user cannot see waiting data. | — | §10.7 |
+| I-2 | M | **Fixed** in the PDR (§10.7): escalation notice, `GetPendingTransactions`, user retry and discard. Remaining: a MyContexts screen that uses the API. No timeout or escalation; the user cannot see waiting data. | `sync/pendingTransactions.purs` | §10.7 |
 | I-3 | M | **Fixed** (§3.3). Pending doc ID was `pending_<author>_<timeStamp>` and stored without `_rev`: redelivery of a blocked transaction (or any future re-store) conflicts and throws after the AMQP ack. | `storePendingTransaction` | Deterministic ID with content hash, upsert (§10.2) |
 | I-4 | H | **Fixed** (§5.1, `reconsiderLateProperty`, disposition `LateWinner`). A late property delta that wins at its version (or fills an unknown version above the checkpoint) re-derives the property from history. Below the checkpoint it remains `Outdated`; non-property deltas remain `Outdated` (absolute operations). **`Outdated` is not the same as stale.** A delta with `resourceVersion < localVersion` may be the *winner* of a conflict at its version that arrived late. Example: A and B write v4 concurrently, A > B; B then writes v5 = `AddProperty z`. At B, A's v4 arrives at local v5: `Outdated`, discarded. At A, B's v4 loses and B's v5 is applied on A's v4. For relative operations A ends with {x, z}, B with {y, z}. The same happens when a third peer's gap is "closed" by the losing v4, or by a local write on an awaited key. Absolute operations (set, bindings, role lifecycle) converge in their final state. | `executeDeltaWithVersionTracking`, outdated branch | For property operations: persist, and if the incoming delta would win at its version (or no record exists there and it is above the checkpoint), re-derive the property with `restorePropertyFromHistory`, exactly as the conflict-winner branch already does. |
 | I-5 | M | **Mitigated** (§6.1 invariant): with I-4 and I-13 fixed, every installation computes the same version-ordered fold of winners, so properties converge. Remaining: a v(n+1) built on a losing v(n) is rebased on the winner rather than merged by intent; this is the documented semantics. Resolving conflicts from causal stamps remains an option, not a correctness requirement. Version counters carry no causality. A v(n+1) built on a losing v(n) is applied as normal; per-role causal stamps exist but are not used for same-key conflicts. Combined with I-4 this is the root of property divergence. | §6.1, §7 | Short term: I-4's re-derivation. Long term: resolve property conflicts from the causal stamps (I-4 then becomes a special case). |
@@ -1396,7 +1463,7 @@ can cause wrong intermediate state or lost work under plausible conditions;
 | I-7 | H | **Fixed** (§3.4, §10.6): knowledge is lowered per key on a history request, and forgotten for a peer when its signing or transport key changes (`executeRolePropertyDelta`). The installation nonce is deliberately not a trigger: one user may run several installations; a restore from backup keeps keys and is repaired by history requests. Peer delivery knowledge means "queued", never reset. A peer that lost or rejected a delta (restore from backup, reinstall, quarantine, rejected authorisation, exception after early ack) never receives it or a covering checkpoint again on knowledge-based paths → permanent gap. | `peerDeliveryStore.purs`, `addStoredDeltas` | Reset on history request (§10.6); also reset all knowledge for a peer when its installation nonce or key changes. |
 | I-8 | M | **Mitigated** (§10.6): history answers carry the retained binding history from the missing version. Binding, context and role-membership keys have no checkpoint. A single missed binding delta can only be repaired by resending exactly that delta. Baselines lift only the role key; property and binding gaps in the same transaction still block it. | §8.4 | Answering history requests with full binding history (§10.6) suffices; a binding checkpoint is optional. |
 | I-9 | M | **Fixed** for stored-history paths (§8.3): a checkpoint is withheld only from peers whose contiguous watermark reaches it. `addStoredDeltas` always receives the full retained history, so no other part of a range is skipped. Live `addDelta` paths still ship v(n+k) without v(n..); the resulting gap is repaired by a history request (§10.6). Non-initial shipping paths (state-dependent or filtered perspectives, perspective assumptions in `collectAffectedContexts.purs`) can send version n+k to a peer that never received n..n+k-1, relying on knowledge (I-7). | `collectAffectedContexts.purs`, `serialiseAsDeltas.purs` | Same as I-7; optionally ship a checkpoint whenever knowledge's `maxVersion` is below the first shipped version - 1. |
-| I-10 | H | **Fixed** for execution failures (§10.5); the early acknowledgement remains, so a failure to *write* the pending record, or to decrypt, still loses the message. Current-epoch AMQP messages are acknowledged before execution. If `storePendingTransaction` fails (I-3) or execution throws (§5.4, §6.4), the transaction is gone; only the sender's knowledge remains, which says "delivered". | `amqpTransport/incomingPost.purs` | Store failed executions as pending (§10.5); alternatively acknowledge only after execution or pending storage. |
+| I-10 | H | **Fixed** (§4.1, §10.5): execution failures become pending records, and AMQP messages are acknowledged (individually) only after durable settlement; the CouchDB post path deletes its document only after storage. Messages that can never be read are still acknowledged and dropped (logged). Current-epoch AMQP messages are acknowledged before execution. If `storePendingTransaction` fails (I-3) or execution throws (§5.4, §6.4), the transaction is gone; only the sender's knowledge remains, which says "delivered". | `amqpTransport/incomingPost.purs` | Store failed executions as pending (§10.5); alternatively acknowledge only after execution or pending storage. |
 | I-11 | L | **Fixed** (§2.2): `setResourceVersion` is monotonic; `resetResourceVersion` is used only by the data upgrade and tests. `setResourceVersion` was unconditional; most callers guard with `max`, some rely on the branch condition. A future caller can lower a counter and reopen applied versions. | `resourceVersionStore.purs` | Make `setResourceVersion` monotonic (`max`) and add an explicit `resetResourceVersion` if ever needed. |
 | I-12 | M | **Fixed** on the version-tracked path (§5.4): non-property errors and authorisation failures propagate, so the transaction stays pending and is retried (after 5 attempts it is `Failed`). Key deltas, restoration and public-role publishing stay tolerant. Unauthorised non-property deltas are not quarantined; a permanently unauthorised one ends as a failed pending record. Non-property execution errors are swallowed: the delta is stored as `Applied` and the counter advanced although nothing happened. The peer silently diverges and later deltas build on a state that does not exist. | `executeDelta` | Treat like property errors: propagate, and rely on §10.5 for retry. |
 | I-13 | L | **Fixed** (§6.1, `conflictPrecedence`): signed content is the secondary tiebreak, shared by arrival-time resolution and history reconstruction. `hasAuthorGreaterOrEqual` used `>=`, so the same author at the same version counts as a winner over itself. Duplicates are normally caught by `deltaId`; of two *different* deltas of one author at one version (only possible after counter loss, e.g. restore from backup) the later arrival always loses, so the outcome depends on arrival order. | `executeDeltaWithVersionTracking` | Compare `deltaId` as a secondary tiebreak. |
@@ -1413,7 +1480,9 @@ can cause wrong intermediate state or lost work under plausible conditions;
 3. ~~I-7, I-9 (history requests): repair after data loss~~ — done; the
    two-PDR test remains.
 4. ~~I-6, I-11, I-12: correctness of replay within a transaction~~ — done.
-5. The rest.
+5. ~~I-2, I-10: escalation and late acknowledgement (unblocking phase 4)~~ —
+   done in the PDR; the MyContexts screen remains.
+6. The rest.
 
 ---
 
@@ -1428,6 +1497,7 @@ can cause wrong intermediate state or lost work under plausible conditions;
 | Persistence | PouchDB (survives restarts) | In-memory only |
 | History bound | Signed property checkpoints + ten versions; baselines for construction | Full history everywhere |
 | Unblocking | Drain after settlement, full re-verification, loop until no progress (§10) | Re-check saved `MissingDelta` snapshots only |
-| Long-blocked transactions | History request (§10.6), then escalation to the user (§10.7, *planned*) | Execute anyway after 24 hours |
+| Long-blocked transactions | History request (§10.6), then escalation to the user (§10.7) | Execute anyway after 24 hours |
+| AMQP acknowledgement | Individually, after durable settlement; never `nack` | Acknowledge on receipt (loses messages on failure); `nack` (hot redelivery loop) |
 | History-request authorisation | Bounded by what was queued to the requester before (`maxVersion`) | Perspective evaluation per requested key |
 | Checkpoint redundancy | Contiguous delivery watermark | Highest queued version |
