@@ -387,6 +387,34 @@ theSuite = suite "Durable incremental peer delivery" do
         equal Nothing forgotten.maxVersion
         assert "A forgotten peer knows nothing" $ Set.isEmpty forgotten.knownIds
 
+  test "a lost retained delta is repaired when delivery knowledge is claimed and a history request is answered" $
+    Binding.withFixture Binding.newRemotePeer [] [] do
+      let
+        missing = propertyChange 2 "SetProperty" "missing" (PerspectivesUser "remote-new")
+        later = propertyChange 5 "SetProperty" "later" (PerspectivesUser "remote-new")
+        checkpoint = checkpointChange missing
+      lift $ storeDeltaFromSignedDelta missing
+      lift $ storeDeltaFromSignedDelta later
+      encrypted <- packet
+      lift $ savePeerTransactionInOutgoingPost destination "claimed-lost-delta" encrypted [ missing, later ]
+      lift $ lowerPeerDeliveryKnowledge destination propertyKey 2
+      knowledge <- lift $ peerDeliveryKnowledge destination propertyKey
+      missingId <- lift $ signedDeltaDeliveryId missing
+      loweredMissing <- lift $ unknownToPeer destination propertyKey missingId
+      lift $ pruneDeltasThrough propertyKey 1
+      records <- lift $ getDeltasForResource propertyKey
+      liftAff do
+        assert "The author keeps the delivery bound after lowering" $ knowledge.maxVersion == Just 5
+        assert "The missing record is no longer claimed by peer delivery knowledge" loweredMissing
+      let
+        selected = map (\(DeltaStoreRecord r) -> r.signedDelta) $
+          selectHistory 2 5 records
+      liftAff do
+        assert "The history answer supplies the missing delta or a covering checkpoint" $
+          elem missing selected || elem checkpoint selected
+        assert "The answer does not include versions above the delivery bound" $
+          not $ elem (propertyChange 6 "SetProperty" "above-bound" (PerspectivesUser "remote-new")) selected
+
   test "history requests: missing ranges, back-off and selection" $
     Binding.withFixture Binding.newRemotePeer [] [] do
       Transaction { timeStamp } <- AA.get

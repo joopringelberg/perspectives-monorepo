@@ -1007,9 +1007,8 @@ reservation or incoming transaction. There is no separate activation switch.
    installations. Keep them online until traffic has settled.
 2. Ensure outgoing messages have been **received and processed** by their
    destinations, not merely sent or acknowledged by the broker. Drain incoming
-   queues and resolve pending version-gap transactions as well. *(With
-   unblocking unimplemented, pending transactions can only be resolved by
-   inspecting the pending database by hand.)*
+   queues and resolve pending version-gap transactions as well. The runtime
+   drains pending records after incoming settlement and at startup.
 3. Stop all old runtimes, back up their data, then upgrade all participants
    before resuming activity. Do not run mixed old/new writers.
 
@@ -1457,7 +1456,8 @@ storing an exception as a pending record and the escalation derivation, user
 retry and user discard of §10.7. `test/propertyHistory.purs` covers test 6.
 `test/peerDelivery.purs` covers the contiguous watermark, the checkpoint rule
 of I-9, forgetting and lowering knowledge, rejection of unsigned history
-requests, and the pure parts of §10.6 (ranges, back-off, selection).
+requests, and the pure and in-fixture parts of §10.6 (ranges, back-off,
+selection, lost-record repair).
 `test/stompTransport.test.mjs` covers the STOMP wrapper. Test 8 (two PDRs)
 and an end-to-end test of late acknowledgement against a broker remain to be
 written.
@@ -1510,7 +1510,7 @@ can cause wrong intermediate state or lost work under plausible conditions;
 | I-11 | L | **Fixed** (§2.2): `setResourceVersion` is monotonic; `resetResourceVersion` is used only by the data upgrade and tests. `setResourceVersion` was unconditional; most callers guard with `max`, some rely on the branch condition. A future caller can lower a counter and reopen applied versions. | `resourceVersionStore.purs` | Make `setResourceVersion` monotonic (`max`) and add an explicit `resetResourceVersion` if ever needed. |
 | I-12 | M | **Fixed** on the version-tracked path (§5.4): the dispatcher propagates non-property errors and authorisation failures. Binding replay preflights the filled role and new filler, preventing tolerant local helpers from accepting a binding that could not apply. The failed delta is not stored as `Applied` and its counter does not advance; the transaction stays pending and is retried (after 5 attempts it is `Failed`). Key deltas, restoration and public-role publishing stay tolerant. Unauthorised non-property deltas are not quarantined; a permanently unauthorised one ends as a failed pending record. | `applyDelta`, `executeDeltaWith` | Propagate errors, preflight binding resources, and rely on §10.5 for retry. |
 | I-13 | L | **Fixed** (§6.1, `conflictPrecedence`): signed content is the secondary tiebreak, shared by arrival-time resolution and history reconstruction. `hasAuthorGreaterOrEqual` used `>=`, so the same author at the same version counts as a winner over itself. Duplicates are normally caught by `deltaId`; of two *different* deltas of one author at one version (only possible after counter loss, e.g. restore from backup) the later arrival always loses, so the outcome depends on arrival order. | `executeDeltaWithVersionTracking` | Compare `deltaId` as a secondary tiebreak. |
-| I-14 | L | Concurrent version-0 constructors by different authors for the same deterministic identifier: the first is executed as "fresh", the second resolved by author tiebreak; context constructors carry no causal stamp. Constructors are idempotent so state converges, but the recorded winner may differ between peers. | §5.3 | Accept; document that constructor winners are not significant. |
+| I-14 | L | **Documented.** Concurrent version-0 constructors by different authors for the same deterministic identifier: the first is executed as "fresh", the second resolved by author tiebreak; context constructors carry no causal stamp. Constructors are idempotent so state converges, but the recorded winner may differ between peers. Constructor identity has no conflict significance. | §5.3 | Accept as the documented semantics. |
 | I-15 | L | **Partly mitigated**: what a restored peer lost is repaired by history requests (§10.6). Counter reuse remains. Restoring a peer from backup reuses its counters for new writes (resource versions and causal counters), creating same-author same-version deltas at its peers. The doc warns against two live copies, but not against restore-then-continue. | §9.3 | Rotate the installation nonce on restore and announce it, which triggers a knowledge reset (I-7). |
 | I-17 | M | Inherited-property authorisation (§6.4) needs the author's filled-role chain up to the subject role at the receiver. | `authorizePropertyDelta`, `shipPropertyDelta` | **Largely mitigated** (Stages 0 and 1, §6.4): unsigned deltas are rejected; proven-unauthorised and refuted-provenance deltas are quarantined; property deltas carry signed provenance and an authority bundle with the subject and object chains. Remaining: provenance is optional (absent provenance falls back to the type-level check that trusts the self-declared subject), and missing evidence is not yet requested with a targeted history request (§10.6). |
 | I-16 | L | The previous version of this document claimed every mutation increments the version, linked a non-existent `docs/transaction-execution.md`, omitted the `deltaId`/`disposition`/`contextKey` fields, and presented §6.4/§6.5 as existing behaviour. | this file | Corrected in this revision. |

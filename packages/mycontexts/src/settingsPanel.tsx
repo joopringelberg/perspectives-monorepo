@@ -4,6 +4,7 @@ import { Tab, Tabs } from 'react-bootstrap';
 import NotificationsSettings from './notificationsSettings';
 import {i18next} from 'perspectives-react';
 import { ModelSettings } from './modelSettings';
+import PendingTransactions from './pendingTransactions';
 
 interface SettingsProps {
 }
@@ -16,6 +17,9 @@ const Settings: React.FC<SettingsProps> = () => {
       </Tab>
       <Tab eventKey="model" title={i18next.t('settings_model', { ns: 'mycontexts' })}>
         <ModelSettings/>
+      </Tab>
+      <Tab eventKey="pending" title="Synchronization">
+        <PendingTransactions />
       </Tab>
     </Tabs>
   )
