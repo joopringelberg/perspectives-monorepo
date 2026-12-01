@@ -48,13 +48,16 @@ module Perspectives.AMQP.Stomp
 
 import Prelude
 
-import Control.Coroutine (Producer, transform, ($~))
+import Control.Coroutine (Producer, Transform(..), Transformer, ($~))
 import Control.Coroutine.Aff (Emitter, Step(..), produce')
 import Control.Monad.Except (runExcept)
+import Control.Monad.Free.Trans (liftFreeT)
 import Control.Monad.Rec.Class (forever)
-import Data.Either (Either(..))
+import Control.Monad.Trans.Class (lift)
+import Data.Either (Either(..), isRight)
 import Data.List.NonEmpty (cons, singleton)
 import Data.Maybe (Maybe, fromJust, isJust)
+import Data.Tuple (Tuple(..))
 import Data.String.Regex.Flags (noFlags)
 import Data.String.Regex.Unsafe (unsafeRegex)
 import Effect (Effect)
@@ -165,8 +168,20 @@ type StructuredMessage f =
   }
 
 messageProducer :: forall t f p. ReadForeign t => StompClient -> ConnectAndSubscriptionParameters p -> Producer (Either MultipleErrors (StructuredMessage t)) (MonadPouchdb f) Unit
-messageProducer stompClient params = (messageProducer' stompClient params) $~ (forever (transform decodeMessage))
+messageProducer stompClient params = (messageProducer' stompClient params) $~ (forever decodeAndAcknowledgeUndecodable)
   where
+  -- A message from the broker that cannot be decoded will never be handled: acknowledge it,
+  -- so that the broker does not redeliver it after every reconnection. Internal messages
+  -- (connection state, receipts) are always recognised and have a no-op acknowledgement.
+  decodeAndAcknowledgeUndecodable :: Transformer Message (Either MultipleErrors (StructuredMessage t)) (MonadPouchdb f) Unit
+  decodeAndAcknowledgeUndecodable = do
+    Tuple decoded message <- liftFreeT $ Transform \m -> let d = decodeMessage m in Tuple d (Tuple d m)
+    if isRight decoded || recognised message.body then pure unit
+    else lift $ liftEffect $ runEffectFn1 message.ack {}
+
+  recognised :: String -> Boolean
+  recognised body = body == "noConnection" || body == "connection" || isAReceipt body
+
   decodeMessage :: Message -> Either MultipleErrors (StructuredMessage t)
   decodeMessage { body, messageId, ack, markHandled: markHandledFn, pendingCount } = case runExcept $ readJSON' body of
     Left e -> case body of

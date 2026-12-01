@@ -40,6 +40,7 @@ module Perspectives.Sync.HistoryRequest
   , historyRequestBackoff
   , selectHistory
   , requestMissingHistory
+  , requestHistoryNow
   , sendHistoryRequest
   , answerHistoryRequest
   , maxRangesPerRequest
@@ -226,6 +227,25 @@ requestMissingHistory = do
     case result of
       Left e -> warnSync $ "Could not request history from " <> show author <> ": " <> show e
       Right sent -> when sent $ for_ entries \{ docId } -> recordHistoryRequest docId time
+
+-- | Ask the author of this pending record for the versions it misses right away, regardless
+-- | of grace period and backoff (a user's request to retry, §10.7). Returns true iff a request
+-- | was sent. Nothing is sent for a record without gaps, or for our own transactions.
+requestHistoryNow :: PendingTransactionRecord -> MonadPerspectives Boolean
+requestHistoryNow record@(PendingTransactionRecord r) = do
+  me <- unschemePerspectivesUser <$> getPerspectivesUser
+  let author = unschemePerspectivesUser (unwrap r.transaction).author
+  if null r.missingDeltas || author == me then pure false
+  else do
+    time <- currentMillis
+    result <- try $ sendHistoryRequest author (take maxRangesPerRequest $ historyRanges record)
+    case result of
+      Left e -> do
+        warnSync $ "Could not request history from " <> show author <> ": " <> show e
+        pure false
+      Right sent -> do
+        when sent $ recordHistoryRequest r._id time
+        pure sent
 
 -- | Sign and send a history request to a peer. Returns false if the peer has no transport key.
 sendHistoryRequest :: UnschemedResourceIdentifier -> Array HistoryRange -> MonadPerspectives Boolean

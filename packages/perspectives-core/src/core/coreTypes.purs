@@ -63,6 +63,7 @@ module Perspectives.CoreTypes
   , OrderedDelta(..)
   , PendingSettledStack
   , PendingDrainGuard(..)
+  , PendingDrainState
   , PerspectivesExtraState
   , PerspectivesState
   , PropertyValueGetter
@@ -498,11 +499,15 @@ popPendingSettledFrame (PendingSettledStack ref) = do
 -----------------------------------------------------------
 -- | `draining` is true while a drain of the PendingTransactionStore is running; `dirty` is set
 -- | when another drain is requested meanwhile, so that the running drain makes another pass.
-newtype PendingDrainGuard = PendingDrainGuard (Ref { draining :: Boolean, dirty :: Boolean })
+-- | `escalated` and `escalatedPeers` count the pending transactions that have been escalated to
+-- | the user (delta-ordering.md §10.7) and their distinct authors, as of the end of the last drain.
+newtype PendingDrainGuard = PendingDrainGuard (Ref PendingDrainState)
+
+type PendingDrainState = { draining :: Boolean, dirty :: Boolean, escalated :: Int, escalatedPeers :: Int }
 
 -- | Creates a new guard. Takes a dummy argument to prevent the CAF from being shared.
 newPendingDrainGuard :: Unit -> PendingDrainGuard
-newPendingDrainGuard _ = unsafePerformEffect (PendingDrainGuard <$> Ref.new { draining: false, dirty: false })
+newPendingDrainGuard _ = unsafePerformEffect (PendingDrainGuard <$> Ref.new { draining: false, dirty: false, escalated: 0, escalatedPeers: 0 })
 
 data JustInTimeModelLoad = LoadModel (ModelUri Stable) | ModelLoaded | LoadingFailed String | Stop | HotLine (AVar JustInTimeModelLoad)
 

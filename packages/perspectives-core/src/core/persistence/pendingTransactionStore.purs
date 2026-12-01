@@ -43,6 +43,7 @@ module Perspectives.Persistence.PendingTransactionStore
   , failedStatus
   , maxFailedAttempts
   , recordHistoryRequest
+  , restartPendingTransaction
   ) where
 
 import Prelude
@@ -183,6 +184,29 @@ recordHistoryRequest docId time = do
     Just (PendingTransactionRecord r) -> void $ addDocument_ dbName
       (PendingTransactionRecord r { historyRequestedAt = Just time, historyRequests = r.historyRequests + 1 })
       docId
+
+-- | Give the pending record with this document id a fresh start, on the user's request
+-- | (delta-ordering.md §10.7): it is blocked again, without failed attempts or history
+-- | requests, and blocked since `time`. This makes a failed record eligible for automatic
+-- | retries again and restarts its escalation clock. Its recorded gaps are kept: the
+-- | retry recomputes them. Returns the updated record, or Nothing if there is no such record.
+restartPendingTransaction :: forall f. String -> Number -> MonadPouchdb f (Maybe PendingTransactionRecord)
+restartPendingTransaction docId time = do
+  dbName <- pendingTransactionDatabaseName
+  existing <- tryGetDocument_ dbName docId
+  case existing of
+    Nothing -> pure Nothing
+    Just (PendingTransactionRecord r) -> do
+      let
+        restarted = r
+          { status = blockedStatus
+          , attempts = 0
+          , blockedSince = Just time
+          , historyRequestedAt = Nothing
+          , historyRequests = 0
+          }
+      rev <- addDocument_ dbName (PendingTransactionRecord restarted) docId
+      pure $ Just $ PendingTransactionRecord restarted { _rev = rev }
 
 -- | Remove a pending transaction after it has been executed.
 removePendingTransaction :: forall f. String -> Revision_ -> MonadPouchdb f Unit

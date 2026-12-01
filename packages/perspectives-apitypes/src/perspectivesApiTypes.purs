@@ -133,6 +133,11 @@ data RequestType
   | EvaluateRoleInstance
   | RestoreContextForUser
 
+  -- Pending incoming transactions (delta-ordering.md §10.7)
+  | GetPendingTransactions
+  | RetryPendingTransaction
+  | DiscardPendingTransaction
+
 derive instance genericRequestType :: Generic RequestType _
 
 instance decodeRequestType :: ReadForeign RequestType where
@@ -216,6 +221,9 @@ instance decodeRequestType :: ReadForeign RequestType where
     "Save" -> Save
     "EvaluateRoleInstance" -> EvaluateRoleInstance
     "RestoreContextForUser" -> RestoreContextForUser
+    "GetPendingTransactions" -> GetPendingTransactions
+    "RetryPendingTransaction" -> RetryPendingTransaction
+    "DiscardPendingTransaction" -> DiscardPendingTransaction
     _ -> WrongRequest
 
 instance showRequestType :: Show RequestType where

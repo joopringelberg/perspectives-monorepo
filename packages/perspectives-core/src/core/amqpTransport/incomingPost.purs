@@ -26,7 +26,7 @@ module Perspectives.AMQP.IncomingPost
   ) where
 
 import Control.Coroutine (Consumer, Producer, await, runProcess, ($$))
-import Control.Monad.Error.Class (throwError, try)
+import Control.Monad.Error.Class (try)
 import Control.Monad.Rec.Class (forever)
 import Control.Monad.Trans.Class (lift)
 import Data.Array (length, nub, sort)
@@ -40,7 +40,6 @@ import Data.String (take)
 import Data.Traversable (for, traverse)
 import Effect.Aff.Class (liftAff)
 import Effect.Class (liftEffect)
-import Effect.Exception (error)
 import Foreign (ForeignError(..), MultipleErrors)
 import Perspectives.AMQP.Stomp (StructuredMessage, acknowledge, markHandled, messageProducer, sendToTopic)
 import Perspectives.Assignment.Update (setProperty)
@@ -55,7 +54,7 @@ import Perspectives.Names (getMySystem, lookupIndexedContext)
 import Perspectives.Persistence.API (cleanupDeletedDocs, deleteDocument, documentsInDatabase, excludeDocs, getDocument_)
 import Perspectives.Performance (ProfileSession, captureSession, countDecrypted, countEncrypted, profile, sessionEnabled, timed, traceTiming)
 import Perspectives.Persistent (postDatabaseName)
-import Perspectives.PerspectivesState (getBrokerService, getCurrentLanguage, getPerspectivesUser, getStompClientFactory, pushMessage, pushSystemMessage, removeMessage, removeSystemMessage, setBrokerService, setStompClient, stompClient, transactionLevel, withTransactionPriority)
+import Perspectives.PerspectivesState (getBrokerService, getCurrentLanguage, getPerspectivesUser, getStompClientFactory, pushMessage, pushSystemMessage, removeMessage, setBrokerService, setStompClient, stompClient, transactionLevel, withTransactionPriority)
 import Perspectives.Query.UnsafeCompiler (getPropertyFunction, getRoleInstances)
 import Perspectives.Representation.InstanceIdentifiers (RoleInstance(..), Value(..))
 import Perspectives.Representation.TypeIdentifiers (CalculatedRoleType(..), EnumeratedPropertyType(..), EnumeratedRoleType(..), RoleType(..))
@@ -64,8 +63,7 @@ import Perspectives.RunMonadPerspectivesTransaction (detectPublicStateChanges, r
 import Perspectives.Sync.HandleTransaction (executeTransactionWithOutcome)
 import Perspectives.Sync.HistoryRequest (HistoryRequestMessage(..), answerHistoryRequest)
 import Perspectives.Sync.SignedDelta (SignedDelta)
-import Perspectives.Sync.PendingTransactions (DrainMode(..), drainPendingTransactions, settleIncomingTransaction)
-import Perspectives.Sync.Causal (currentCausalEpoch)
+import Perspectives.Sync.PendingTransactions (DrainMode(..), drainPendingTransactions, settleIncomingTransaction, showEscalationNotice)
 import Perspectives.Sync.OutgoingTransaction (OutgoingTransaction(..))
 import Perspectives.Sync.TransactionForPeer (EncryptedTransactionForPeer(..), TransactionForPeer)
 import Perspectives.TransactionQueue (TransactionPriority(..))
@@ -118,29 +116,32 @@ incomingPost = do
           _ -> lift $ warnBroker ("Perspectives.AMQP.IncomingPost.transactionConsumer: " <> show me)
         Right { body, messageId, ack, markHandled: markHandled_, pendingCount } -> do
           lift $ liftEffect $ traceTiming "consumer.receive" messageId
-          lift $ timed "incoming.total" messageId do
+          -- Nothing that goes wrong with a single message may stop this consumer.
+          handled <- lift $ try $ timed "incoming.total" messageId do
             showPendingIncomingTransactions pendingCount
             padding <- transactionLevel
             debugBroker $ padding <> "Executing incoming post transaction from author " <> unwrap (unwrap body).author <> " and timestamp " <> show (unwrap body).timeStamp
             profileSession <- liftEffect captureSession
             decrypted <- profile profileSession "decrypt" $ timed "incoming.decrypt" messageId (decryptTransaction profileSession body)
             case decrypted of
-              -- A history request (§10.6) is answered outside any transaction; it is never stored as pending.
-              Left historyRequest -> do
+              -- We cannot read the message now, but may later (when our transport key is available):
+              -- leave it unacknowledged, so that the broker redelivers it after reconnection.
+              NotYetReadable reason -> warnBroker $ "Leaving an incoming message unacknowledged: " <> reason
+              -- We will never be able to read this message: acknowledge it, so that the broker does not
+              -- redeliver it forever. History requests repair the gaps it may leave (§10.6).
+              Unreadable reason -> do
+                warnBroker $ "Dropping an unreadable incoming message: " <> reason
                 timed "consumer.ack" messageId (acknowledge ack)
+              -- A history request (§10.6) is answered outside any transaction; it is never stored as pending.
+              -- It is acknowledged even if answering fails: the requester will ask again.
+              ReadHistoryRequest historyRequest -> do
                 answered <- try $ answerHistoryRequest historyRequest
                 case answered of
                   Left e -> warnBroker $ "Could not answer a history request: " <> show e
                   Right _ -> pure unit
-                remainingCount <- markHandled markHandled_
-                showPendingIncomingTransactions remainingCount
-              Right transaction -> do
-                let currentEpoch = (unwrap transaction).causalEpoch == Just currentCausalEpoch
-                -- Keep early acknowledgement for current traffic; legacy traffic must be stored first.
-                when currentEpoch $ timed "consumer.ack" messageId (acknowledge ack)
+                timed "consumer.ack" messageId (acknowledge ack)
+              ReadTransaction transaction -> do
                 liftEffect $ traceTiming "incoming.admission.requested" messageId
-                -- An exception must not be lost (the message may already have been acknowledged),
-                -- nor stop this consumer: settleIncomingTransaction stores the transaction for a retry.
                 outcome <- try $ withTransactionPriority BackgroundTransaction do
                   liftEffect $ traceTiming "incoming.admission.granted" messageId
                   o <- profile profileSession "incomingCascade"
@@ -152,10 +153,19 @@ incomingPost = do
                         (profile profileSession "executeTransaction" (executeTransactionWithOutcome transaction))
                   profile profileSession "publicStates" $ timed "incoming.public-states" messageId detectPublicStateChanges
                   pure o
-                void $ settleIncomingTransaction transaction outcome
-                when (currentEpoch == false) $ timed "consumer.ack" messageId (acknowledge ack)
-                remainingCount <- markHandled markHandled_
-                showPendingIncomingTransactions remainingCount
+                -- Acknowledge late (I-10): only once the transaction has been executed, rejected, quarantined
+                -- or durably stored as pending. If even storing it fails, the message stays unacknowledged
+                -- and the broker redelivers it after reconnection; handling a redelivery is idempotent.
+                settled <- try $ settleIncomingTransaction transaction outcome
+                case settled of
+                  Left e -> warnBroker $ "Could not store an incoming transaction; it stays unacknowledged: " <> show e
+                  Right _ -> timed "consumer.ack" messageId (acknowledge ack)
+          case handled of
+            Left e -> lift $ warnBroker $ "Could not handle an incoming message; it stays unacknowledged: " <> show e
+            Right _ -> pure unit
+          lift do
+            remainingCount <- markHandled markHandled_
+            showPendingIncomingTransactions remainingCount
           -- This transaction may have filled gaps that block stored transactions.
           lift $ timed "incoming.drain-pending" messageId (drainPendingTransactions AfterIncoming)
 
@@ -186,23 +196,35 @@ incomingPost = do
         void $ for transactions \(OutgoingTransaction { _id, receiver, transaction }) -> liftEffect $ sendToTopic stompClient receiver _id (writeJSON transaction)
       _ -> pure unit
 
-  decryptTransaction :: ProfileSession -> EncryptedTransactionForPeer -> MonadPerspectives (Either SignedDelta TransactionForPeer)
-  decryptTransaction profileSession (EncryptedTransactionForPeer { encryptedDeltas, author, perspectivesSystem, timeStamp, publicKeys }) = do
+  decryptTransaction :: ProfileSession -> EncryptedTransactionForPeer -> MonadPerspectives DecryptedMessage
+  decryptTransaction profileSession (EncryptedTransactionForPeer { encryptedDeltas }) = do
     profiling <- liftEffect $ sessionEnabled profileSession
     when profiling $ liftEffect $ countEncrypted profileSession encryptedDeltas.ciphertext (length encryptedDeltas.wrappedKeys)
     currentUser <- getPerspectivesUser
     transportPrivateKey <- getTransportPrivateKey
     case transportPrivateKey, Arr.head (Arr.filter (\wrappedKey -> unwrap wrappedKey.recipient == takeGuid (unwrap currentUser)) encryptedDeltas.wrappedKeys) of
+      Nothing, _ -> pure $ NotYetReadable "no transport private key available"
+      _, Nothing -> pure $ Unreadable ("no wrapped transport key found for recipient " <> show currentUser)
       Just privateKey, Just wrappedKey -> do
-        payload <- liftAff $ decryptForRecipient encryptedDeltas.ciphertext encryptedDeltas.iv wrappedKey.wrappedKey privateKey
-        case readJSON payload of
-          Right (HistoryRequestMessage { historyRequest }) -> pure $ Left historyRequest
-          Left _ -> case readJSON payload of
-            Right (transaction :: TransactionForPeer) -> do
-              when profiling $ liftEffect $ countDecrypted profileSession payload (length (unwrap transaction).deltas) (size $ keys (unwrap transaction).publicKeys)
-              pure $ Right transaction
-            Left e -> throwError (error $ "Could not decode decrypted transaction payload: " <> show e)
-      _, _ -> throwError (error $ "No wrapped transport key found for recipient " <> show currentUser)
+        decryption <- try $ liftAff $ decryptForRecipient encryptedDeltas.ciphertext encryptedDeltas.iv wrappedKey.wrappedKey privateKey
+        case decryption of
+          Left e -> pure $ Unreadable ("could not decrypt: " <> show e)
+          Right payload -> case readJSON payload of
+            Right (HistoryRequestMessage { historyRequest }) -> pure $ ReadHistoryRequest historyRequest
+            Left _ -> case readJSON payload of
+              Right (transaction :: TransactionForPeer) -> do
+                when profiling $ liftEffect $ countDecrypted profileSession payload (length (unwrap transaction).deltas) (size $ keys (unwrap transaction).publicKeys)
+                pure $ ReadTransaction transaction
+              Left e -> pure $ Unreadable ("could not decode decrypted transaction payload: " <> show e)
+
+-- | The result of decrypting an incoming message.
+-- | NotYetReadable: we may be able to read it later; it must not be acknowledged.
+-- | Unreadable: we will never be able to read it; it should be acknowledged.
+data DecryptedMessage
+  = NotYetReadable String
+  | Unreadable String
+  | ReadHistoryRequest SignedDelta
+  | ReadTransaction TransactionForPeer
 
 -- | Construct the BrokerService from the database, if possible, and set it in PerspectivesState.
 retrieveBrokerService :: MonadPerspectives Unit
@@ -259,7 +281,8 @@ showPendingIncomingTransactions pendingCount =
     pushSystemMessage (pendingIncomingPostMessage language pendingCount)
   else do
     debugBroker "There are no pending incoming transactions"
-    removeSystemMessage
+    -- Give the navbar back to the notice about escalated pending transactions, if any (§10.7).
+    showEscalationNotice
 
 pendingIncomingPostMessage :: String -> Int -> String
 pendingIncomingPostMessage language pendingCount =

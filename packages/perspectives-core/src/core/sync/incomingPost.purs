@@ -23,7 +23,7 @@ module Perspectives.Sync.IncomingPost where
 
 import Control.Coroutine (Consumer, await, runProcess, ($$))
 import Control.Monad.AvarMonadAsk (modify)
-import Control.Monad.Error.Class (throwError)
+import Control.Monad.Error.Class (throwError, try)
 import Control.Monad.Rec.Class (forever)
 import Control.Monad.Trans.Class (lift)
 import Data.Array.NonEmpty (index, length)
@@ -43,11 +43,12 @@ import Perspectives.Persistence.API (MonadPouchdb, deleteDocument)
 import Perspectives.Persistence.State (getCouchdbCredentials)
 import Perspectives.Persistence.Types (Credential(..))
 import Perspectives.Persistent.ChangesFeed (DocProducer, EventSource, createEventSource, docProducer)
+import Perspectives.Logging (warnSync)
 import Perspectives.PerspectivesState (transactionLevel)
 import Perspectives.Sync.Channel (postDbName)
 import Perspectives.Sync.PendingTransactions (DrainMode(..), drainPendingTransactions, runIncomingTransaction)
 import Perspectives.Sync.TransactionForPeer (TransactionForPeer)
-import Prelude (Unit, bind, discard, pure, unit, void, ($), (<>), (<))
+import Prelude (Unit, bind, discard, pure, show, unit, void, ($), (<>), (<))
 
 type URL = String
 
@@ -79,9 +80,12 @@ incomingPost url = do
         padding <- lift transactionLevel
         log $ padding <> "Executing incoming post transaction"
         -- runIncomingTransaction stores the transaction for a retry if it fails or is blocked,
-        -- so it is safe to delete it from the post database.
-        lift $ runIncomingTransaction t
-        void $ lift $ deleteDocument database id Nothing
+        -- so it is then safe to delete it from the post database. If even storing it fails,
+        -- keep the document (it is fed again on restart) and keep this consumer running.
+        stored <- lift $ try $ runIncomingTransaction t
+        case stored of
+          Left e -> lift $ warnSync $ "Could not store an incoming transaction; it stays in the post database: " <> show e
+          Right _ -> void $ lift $ deleteDocument database id Nothing
         lift $ drainPendingTransactions AfterIncoming
 
 -----------------------------------------------------------
