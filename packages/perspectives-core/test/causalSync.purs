@@ -1269,7 +1269,8 @@ prepare key = do
     for_ (find (\(DeltaStoreRecord r) -> r.signedDelta == baseline.signed) records) \(DeltaStoreRecord r) ->
       lift $ pruneDeltasThrough baseline.key 1 r._id
     lift $ resetResourceVersion baseline.key 1
-  lift $ storeDeltaFromSignedDelta $ Binding.membershipDelta Binding.visibleId
+  membership <- membershipFor Binding.visibleId false "local" 1 (stamp "local" 1 [])
+  lift $ storeDeltaFromSignedDelta membership
   lift $ void $ saveEntiteit Binding.contextId
   lift $ void $ saveEntiteit Binding.visibleId
 
