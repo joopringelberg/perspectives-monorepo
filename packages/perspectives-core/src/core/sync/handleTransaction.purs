@@ -780,9 +780,16 @@ executeTransaction' verifiedKeys original t@(TransactionForPeer { deltas, public
   -- Add all public key information (possibly leading to more TheWorld$PerspectivesUsers instances).
   -- Key deltas are executed directly (not through executeDeltaWithVersionTracking),
   -- so persist them explicitly in the DeltaStore first.
-  for_ (unwrap publicKeys) \{ deltas: keyDeltas } -> void $ for keyDeltas \s@(SignedDelta { encryptedDelta }) -> do
+  for_ (unwrap publicKeys) \{ deltas: keyDeltas } -> void $ for keyDeltas \s@(SignedDelta { author, encryptedDelta }) -> do
+    let
+      origin = case parseIncomingDelta encryptedDelta of
+        Right (RolePropertyEnvelope (RolePropertyDelta { id, property }))
+          | takeGuid (unwrap id) == takeGuid (unwrap author)
+              && (unwrap property == perspectivesUsersPublicKey || unwrap property == perspectivesUsersTransportPublicKey) ->
+              VerifiedKeyBootstrapReplay
+        _ -> PeerPropertyDelta
     lift $ storeDeltaFromSignedDelta s
-    executeDelta s (Just encryptedDelta)
+    executeDeltaWith false origin s (Just encryptedDelta)
     case extractDeltaInfo encryptedDelta of
       Just info | not $ isDeletionDeltaType info.deltaType -> lift $ recordCausalDelta s
       _ -> pure unit
@@ -1208,22 +1215,22 @@ executeTransaction' verifiedKeys original t@(TransactionForPeer { deltas, public
   -- | failure of a non-property delta, propagates: the transaction stays pending and is retried,
   -- | and the delta is neither recorded as applied nor advances the resource version (I-12).
   applyDelta :: SignedDelta -> Maybe String -> MonadPerspectivesTransaction Unit
-  applyDelta = executeDeltaWith true
+  applyDelta = executeDeltaWith true PeerPropertyDelta
 
   -- | Tolerant execution, for public-key deltas (executed unconditionally) and for re-executing
   -- | stored role-level deltas during restoration: failures of non-property deltas are only logged.
   executeDelta :: SignedDelta -> Maybe String -> MonadPerspectivesTransaction Unit
-  executeDelta = executeDeltaWith false
+  executeDelta = executeDeltaWith false PeerPropertyDelta
 
-  executeDeltaWith :: Boolean -> SignedDelta -> Maybe String -> MonadPerspectivesTransaction Unit
+  executeDeltaWith :: Boolean -> PropertyDeltaOrigin -> SignedDelta -> Maybe String -> MonadPerspectivesTransaction Unit
   -- For now, we fail silently on deltas that cannot be authenticated.
-  executeDeltaWith _ s Nothing = pure unit
-  executeDeltaWith strict s (Just stringifiedDelta) = do
+  executeDeltaWith _ _ s Nothing = pure unit
+  executeDeltaWith strict origin s (Just stringifiedDelta) = do
     storageSchemes <- lift $ gets _.typeToStorage
     let
       onUnauthorized = if strict then rejectUnauthorized else handleError
       execute = case parseIncomingDelta stringifiedDelta of
-        Right (RolePropertyEnvelope d1) -> lift (addResourceSchemes storageSchemes d1) >>= flip executeRolePropertyDelta s
+        Right (RolePropertyEnvelope d1) -> lift (addResourceSchemes storageSchemes d1) >>= flip (executeRolePropertyDeltaWithOrigin origin) s
         Right (RoleBindingEnvelope d2) -> do
           binding@(RoleBindingDelta { filled, filler, deltaType }) <- lift $ addResourceSchemes storageSchemes d2
           when strict $ lift do

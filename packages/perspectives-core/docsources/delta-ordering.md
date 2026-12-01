@@ -720,6 +720,15 @@ The receiver (`authorizePropertyDelta`) then decides:
    self-declared `subject` type; this remains a documented gap until provenance
    is mandatory.
 
+Verified identity-key bootstrap replay is logged at `Debug`, not `Warn`, when
+provenance is absent. This origin is assigned only while replaying the verified
+`publicKeys` bundle, for `PublicKey` or `TransportPublicKey` writes to the signed
+author's own identity (comparing GUIDs across storage schemes). Signature, format,
+universe and property-authorization checks remain unchanged. Other bundle
+properties and ordinary peer property replay retain the warning, even for these
+key properties. Local public-publication replay also uses `Debug` for its
+intentionally omitted provenance.
+
 Not yet implemented: targeted evidence requests for a missing author chain
 (the history-request mechanism of §10.6 could carry them), mandatory
 provenance, and an API to let the GUI name the evaluation context explicitly.

@@ -39,9 +39,10 @@ import Effect.Class (liftEffect)
 import Foreign.Object as Object
 import Partial.Unsafe (unsafePartial)
 import Perspectives.Checking.Authorization (authorizePropertyDelta, hasInstancePropertyPermission, roleHasPerspectiveOnPropertyWithVerb)
+import Perspectives.Authenticate (signDelta)
 import Perspectives.Checking.PropertyProvenance (checkPropertyProvenance, findPropertyProvenance, refutedPropertyProvenance)
 import Perspectives.ContextAndRole (defaultContextRecord, defaultRolRecord)
-import Perspectives.CoreTypes (MonadPerspectives, MonadPerspectivesTransaction, (##=))
+import Perspectives.CoreTypes (LogLevel(..), LogTopic(..), MonadPerspectives, MonadPerspectivesTransaction, (##=))
 import Perspectives.Error.Pretty (renderPerspectivesError)
 import Perspectives.Data.EncodableMap as EM
 import Perspectives.InstanceRepresentation (PerspectContext(..), PerspectRol(..))
@@ -53,7 +54,7 @@ import Perspectives.Persistence.DeltaStoreTypes (DeltaStoreRecord(..))
 import Perspectives.Persistence.QuarantineStore (QuarantinedTransaction(..), getQuarantinedTransactions)
 import Perspectives.Persistence.ResourceVersionStore (getResourceVersion)
 import Perspectives.Persistent (getPerspectContext, getPerspectRol)
-import Perspectives.PerspectivesState (getPerspectivesUser)
+import Perspectives.PerspectivesState (getPerspectivesUser, setTopicLogLevel)
 import Perspectives.Parsing.Messages (PerspectivesError)
 import Perspectives.Representation.QueryFunction (FunctionName(ComposeF, MeF, FillerF, ContextF), QueryFunction(BinaryCombinator, Constant, DataTypeGetter, FilterF, RolGetter))
 import Perspectives.Query.QueryTypes (Calculation(..), Domain(..), QueryFunctionDescription(..), RoleInContext(..), range)
@@ -76,6 +77,9 @@ import Perspectives.Representation.Verbs (PropertyVerb(..))
 import Perspectives.RoleAssignment (filledPointsTo, fillerPointsTo)
 import Perspectives.Sync.SignedDelta (SignedDelta(..))
 import Perspectives.Sync.HandleTransaction (Delta(..), TransactionOutcome(..), executeDeltas, executeRolePropertyDelta, executeTransaction, executeTransactionWithOutcome)
+import Perspectives.Sync.Causal (currentCausalEpoch)
+import Perspectives.Sync.VersionedDelta (currentUniverseEpoch)
+import Simple.JSON (writeJSON)
 import Perspectives.TypesForDeltas (RolePropertyDelta(..), RolePropertyDeltaType(..))
 import Perspectives.Types.ObjectGetters (hasPerspectiveOnPropertyWithVerb, hasPerspectiveOnPropertyWithVerbByImplication)
 import Test.BindingReplacement as Binding
@@ -91,6 +95,107 @@ foreign import captureLogs :: Effect { read :: Effect (Array String), restore ::
 
 theSuite :: TestSuite
 theSuite = suite "Instance-aware inherited property authorization" do
+  for_
+    [ Tuple false DEP.perspectivesUsersPublicKey
+    , Tuple false DEP.perspectivesUsersTransportPublicKey
+    , Tuple true DEP.perspectivesUsersPublicKey
+    , Tuple true DEP.perspectivesUsersTransportPublicKey
+    ]
+    \(Tuple known keyProperty) ->
+      test ("verified bootstrap logs missing provenance at Debug without bypassing checks for " <> keyProperty <> ", known=" <> show known) $
+        bracket (liftEffect captureLogs) (liftEffect <<< _.restore) \captured ->
+          Verification.withSigningFixture known \key -> do
+            let
+              peerType = EnumeratedRoleType DEP.perspectivesUsers
+              property = EnumeratedPropertyType keyProperty
+              value = if keyProperty == DEP.perspectivesUsersPublicKey then key else "bootstrap-transport-key"
+              delta = RolePropertyDelta
+                { id: Binding.localPeer
+                , roleType: peerType
+                , property
+                , values: [ Value value ]
+                , subject: ENR Binding.userType
+                , resourceKey: unwrap Binding.localPeer <> "#" <> keyProperty
+                , resourceVersion: 1
+                , provenance: Nothing
+                , deltaType: SetProperty
+                }
+              grant (Perspective p) = Perspective p
+                { object = SQD (CDOM $ ST Binding.contextType) (RolGetter $ ENR peerType)
+                    (RDOM $ ST $ RoleInContext { context: Binding.contextType, role: peerType })
+                    False
+                    False
+                , roleTypes = [ ENR peerType ]
+                , propertyVerbs = EM.singleton (ContextState $ StateIdentifier $ unwrap Binding.contextType)
+                    [ PropertyVerbs (PSet [ ENP property ]) (PSet [ SetPropertyValue ]) ]
+                }
+              incoming content evidence = Verification.transaction [ content ] $
+                EM.singleton Verification.localAuthor { key, transportKey: "unused", deltas: [ evidence ] }
+              signKeyDelta deltaType = over SignedDelta (_ { author = Verification.localAuthor }) <$> signDelta
+                ( writeJSON
+                    { id: "local"
+                    , roleType: peerType
+                    , property
+                    , values: [ Value value ]
+                    , subject: unwrap Binding.userType
+                    , subjectKind: "ENR"
+                    , resourceKey: unwrap Binding.localPeer <> "#" <> keyProperty
+                    , resourceVersion: 1
+                    , deltaType
+                    , deltaFamily: "RolePropertyDelta"
+                    , deltaFormatVersion: 5
+                    , universeEpoch: currentUniverseEpoch
+                    , causal:
+                        { epoch: currentCausalEpoch
+                        , dot: { actor: writeJSON [ "local", "key-bootstrap-test" ], counter: 1 }
+                        , context: ([] :: Array { actor :: String, counter :: Int })
+                        }
+                    }
+                )
+            lift do
+              setTopicLogLevel AUTH Debug
+              EnumeratedRole subject <- getEnumeratedRole Binding.userType
+              cacheInDomeinFile Binding.userType $ EnumeratedRole subject { perspectives = map grant subject.perspectives }
+            signed <- signKeyDelta SetProperty
+            outcome <- executeTransactionWithOutcome $ incoming signed signed
+            values <- lift (Binding.localPeer ##= getProperty property)
+            bootstrapLogs <- liftEffect captured.read
+            executeRolePropertyDelta delta signed
+            peerLogs <- liftEffect captured.read
+            forbidden <- signKeyDelta RemoveProperty
+            denied <- try $ executeTransactionWithOutcome $ incoming signed forbidden
+            let tampered = over SignedDelta (\d -> d { encryptedDelta = d.encryptedDelta <> " " }) signed
+            rejected <- executeTransactionWithOutcome $ incoming signed tampered
+            liftAff do
+              assert ("Bootstrap must execute, got " <> show outcome) case outcome of
+                Executed -> true
+                _ -> false
+              equal [ Value value ] values
+              assert "Verified identity-key bootstrap must be visible at Debug" $
+                any (contains $ Pattern "[DEBUG] [AUTH] Verified key bootstrap without provenance") bootstrapLogs
+              assert "Verified identity-key bootstrap must not warn about missing provenance"
+                $ not
+                $ any (contains $ Pattern "[WARN] [AUTH] Property delta without provenance") bootstrapLogs
+              equal 1 $ length $ filter (contains $ Pattern "[WARN] [AUTH] Property delta without provenance") peerLogs
+              assert "Bootstrap must still reject unauthorized property verbs" $ isLeft denied
+              assert "Bootstrap must still reject invalid signatures" case rejected of
+                Rejected _ -> true
+                _ -> false
+
+  test "ordinary properties in a verified key bundle still warn about missing provenance" $
+    bracket (liftEffect captureLogs) (liftEffect <<< _.restore) \captured ->
+      Verification.withSigningFixture true \key -> do
+        Verification.grantVisibleProperty
+        signed <- Verification.signAs Verification.localAuthor
+        outcome <- executeTransactionWithOutcome $ Verification.transaction [ signed ] $
+          EM.singleton Verification.localAuthor { key, transportKey: "unused", deltas: [ signed ] }
+        logs <- liftEffect captured.read
+        liftAff do
+          assert ("The bundled property must execute, got " <> show outcome) case outcome of
+            Executed -> true
+            _ -> false
+          equal 1 $ length $ filter (contains $ Pattern "[WARN] [AUTH] Property delta without provenance") logs
+
   test "public replay omits provenance warnings but retains authorization and peer warnings" $
     bracket (liftEffect captureLogs) (liftEffect <<< _.restore) \captured ->
       Binding.withFixture Binding.localPeer [] [] do

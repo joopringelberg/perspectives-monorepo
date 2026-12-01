@@ -118,7 +118,7 @@ hasInstancePropertyPermission author subject storage property verb = do
 authorizePropertyDelta :: PerspectivesUser -> RoleType -> RoleInstance -> EnumeratedPropertyType -> Maybe PropertyProvenance -> PropertyVerb -> MonadPerspectives (Either PerspectivesError Boolean)
 authorizePropertyDelta = authorizePropertyDeltaWithOrigin PeerPropertyDelta
 
-data PropertyDeltaOrigin = PeerPropertyDelta | PublicPropertyReplay
+data PropertyDeltaOrigin = PeerPropertyDelta | PublicPropertyReplay | VerifiedKeyBootstrapReplay
 
 authorizePropertyDeltaWithOrigin :: PropertyDeltaOrigin -> PerspectivesUser -> RoleType -> RoleInstance -> EnumeratedPropertyType -> Maybe PropertyProvenance -> PropertyVerb -> MonadPerspectives (Either PerspectivesError Boolean)
 authorizePropertyDeltaWithOrigin origin author subject storage property mprovenance verb = case mprovenance of
@@ -127,12 +127,14 @@ authorizePropertyDeltaWithOrigin origin author subject storage property mprovena
       level = case origin of
         PeerPropertyDelta -> Warn
         PublicPropertyReplay -> Debug
+        VerifiedKeyBootstrapReplay -> Debug
     logWhen level AUTH do
       readableProperty <- toReadable property
       let
         message = case origin of
           PeerPropertyDelta -> "Property delta without provenance by "
           PublicPropertyReplay -> "Public property replay with intentionally omitted provenance by "
+          VerifiedKeyBootstrapReplay -> "Verified key bootstrap without provenance by "
       pure $ message <> unwrap author <> " on " <> unwrap storage <> " for " <> unwrap readableProperty <> "; using the type-level check."
     roleHasPerspectiveOnPropertyWithVerb author subject storage property verb
   Just provenance -> checkPropertyProvenance author subject storage property verb provenance >>= case _ of
