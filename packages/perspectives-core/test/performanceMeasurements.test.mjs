@@ -208,15 +208,12 @@ test("stored history bypasses persistence while new and incoming deltas retain t
     import("../output/Data.Map/index.js")
   ]);
   const unavailableStorage = new Error("storage-unavailable");
-  let storageAccesses = 0;
+  const accessStorage = t.mock.fn(() => { throw unavailableStorage; });
   const state = avar.new({
     logConfig: { defaultLevel: core.Silent.value, topicLevels: map.empty },
     logColor: maybe.Nothing.value,
-    // Fail database-name resolution without disabling runtime state needed by logging.
-    get systemIdentifier() {
-      storageAccesses++;
-      throw unavailableStorage;
-    }
+    // Fail at the persistence boundary, not when tracing reads runtime state.
+    get systemIdentifier() { return accessStorage(); }
   })();
   const transaction = avar.new(await create())();
   const incoming = avar.new({ ...await create(), isExecutingIncomingDeltas: true })();
@@ -230,12 +227,12 @@ test("stored history bypasses persistence while new and incoming deltas retain t
   };
   const execute = (scope, action) => run(core.runMonadPerspectives(action(scope))(state));
   await execute(transaction, deltas.addStoredDelta([])(record));
-  assert.equal(storageAccesses, 0);
+  assert.equal(accessStorage.mock.callCount(), 0);
   await assert.rejects(execute(transaction, deltas.addDelta(delta)),
     error => error === unavailableStorage);
-  assert.equal(storageAccesses, 1);
+  assert.equal(accessStorage.mock.callCount(), 1);
   await execute(incoming, deltas.addDelta(delta));
-  assert.equal(storageAccesses, 1);
+  assert.equal(accessStorage.mock.callCount(), 1);
 });
 
 function captureReport(run, publish = true) {

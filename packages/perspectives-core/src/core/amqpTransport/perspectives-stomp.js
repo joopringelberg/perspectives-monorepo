@@ -119,7 +119,19 @@ export function connectAndSubscribeImpl (stompClient, params, emitStep, finishSt
       stompClient.emitToPurescript(
         { body: message.body
         , messageId
-        , ack: message.ack.bind(message)
+        , ack: function()
+          {
+            try
+            {
+              message.ack();
+            }
+            catch (error)
+            {
+              // The connection is gone: the broker requeues the unacknowledged message
+              // and redelivers it after reconnection. Its handling is idempotent.
+              console.warn("Could not acknowledge AMQP message " + messageId + ": " + error);
+            }
+          }
         , markHandled: function()
           {
             pendingIncomingMessageCount = Math.max(0, pendingIncomingMessageCount - 1);
@@ -144,7 +156,10 @@ export function connectAndSubscribeImpl (stompClient, params, emitStep, finishSt
         , "auto-delete": false
         // This will be the id that we identify the STOMP-subscription with.
         , id: params.queueId // As soon as we create more than one subscription within a connection, we'll have to generate ids.
-        , ack: "client"
+        // Acknowledge each message individually: "client" acknowledgement is cumulative,
+        // so a later acknowledgement would also acknowledge an earlier message that we
+        // deliberately left unacknowledged because it could not be stored (I-10).
+        , ack: "client-individual"
         , "x-queue-name": params.queueId
         });
         // Defer the connection signal so the STOMP client can finish its own

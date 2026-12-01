@@ -59,7 +59,7 @@ import LRUCache (rvalues)
 import Partial.Unsafe (unsafePartial)
 import Perspectives.ApiTypes (ContextSerialization(..), PropertySerialization(..), RolSerialization(..))
 import Perspectives.Assignment.StateCache (clearModelStates)
-import Perspectives.Assignment.Update (withAuthoringRole)
+import Perspectives.Assignment.Update (setProperty, withAuthoringRole)
 import Perspectives.Authenticate (getMyPublicKey, getMyTransportPublicKey)
 import Perspectives.ContextAndRole (changeRol_isMe, context_id, rol_binding, rol_context, rol_id, rol_pspType)
 import Perspectives.CoreTypes (type (~~>), ArrayWithoutDoubles(..), InformedAssumption(..), MonadPerspectives, MonadPerspectivesTransaction, mkLibEffect1, mkLibEffect2, mkLibEffect3, mkLibFunc2, (##=), (##>), (##>>))
@@ -434,6 +434,8 @@ installModelLocally (Tuple dfrecord@{ id, namespace, referredModels, invertedQue
   -- Save it with the revision of the local version that we have, if any (do not use the repository version).
   { documentName: unversionedDocumentName } <- lift $ resourceIdentifier2WriteDocLocator unversionedModelname
   lift $ void $ cacheEntity id (DomeinFile dfrecord { _rev = Nothing, _id = unversionedDocumentName, _attachments = Nothing })
+  -- Initial-instance provenance may look up readable types in this cached model.
+  lift $ setModelUri namespace id
   -- saveCachedDomeinFile takes care of revisions.
   void $ lift $ saveCachedDomeinFile id
 
@@ -471,8 +473,6 @@ installModelLocally (Tuple dfrecord@{ id, namespace, referredModels, invertedQue
   lift $ forceSaveDomeinFile id
   (DomeinFile { _rev }) <- lift $ getDomeinFile id
   void $ lift $ execStateT (addAttachments dbName unversionedDocumentName attachmentFiles) _rev
-  -- Add an entry to the map of Readable to Stable model URIs.
-  lift $ setModelUri namespace id
   -- Now uncache the DomeinFile, as it no longer holds the right revision, neither has the attachments.
   lift $ decache id
   lift $ for_ (values dfrecord.enumeratedRoles) \(EnumeratedRole role) ->
@@ -520,26 +520,27 @@ createInitialInstances unversionedModelname versionedModelName patch build versi
     _ -> pure unit
 
   if unversionedModelname == DEP.systemModelName then pure unit
-  else do
+  else withAuthoringRole (ENR $ EnumeratedRoleType DEP.installer) do
     mySystem <- lift getMySystem
     -- When we update a model M, we search all ModelsInUse for inverted queries that apply to M, and reapply them.
     -- Therefore, the model we load here on demand should be in ModelsInUse.
     -- Create a role instance filled with the VersionedModelManifest.
     -- Add the versionedModelName as the value of the property ModelToRemove.
     -- Set the property InstalledPatch.
-    void $ createAndAddRoleInstance (EnumeratedRoleType DEP.modelsInUse) mySystem
+    mModelInUse <- createAndAddRoleInstance (EnumeratedRoleType DEP.modelsInUse) mySystem
       ( RolSerialization
           { id: Nothing
           , properties: PropertySerialization
               ( fromFoldable
-                  [ Tuple DEP.modelToRemove [ versionedModelName ]
-                  , Tuple DEP.installedPatch [ patch ]
+                  [ Tuple DEP.installedPatch [ patch ]
                   , Tuple DEP.installedBuild [ build ]
                   ]
               )
           , binding: unwrap <$> versionedModelManifest
           }
       )
+    for_ mModelInUse \modelInUse ->
+      setProperty [ modelInUse ] (EnumeratedPropertyType DEP.modelToRemove) Nothing [ Value versionedModelName ]
 
 createVersionedModelManifestDependency :: ContextInstance -> ModelDependency -> MonadPerspectivesTransaction Unit
 createVersionedModelManifestDependency manifestContext dependency =
@@ -835,9 +836,21 @@ initSystem = do
           Nothing -> pure unit
       Nothing -> pure unit
 
+  sysId <- lift getMySystem
+  author <- lift getPerspectivesUser
+  -- Model-root Installers trigger entry actions; this one witnesses their System perspectives.
+  withAuthoringRole (ENR $ EnumeratedRoleType DEP.installer)
+    $ void
+    $ createAndAddRoleInstance (EnumeratedRoleType DEP.installer) sysId
+        ( RolSerialization
+            { id: Nothing
+            , properties: PropertySerialization empty
+            , binding: Just $ unwrap author
+            }
+        )
+
   -- Now add the System User role instance.
   withAuthoringRole (ENR $ EnumeratedRoleType DEP.sysUser) createSystemUser
-  sysId <- lift getMySystem
 
   -- Finally add the base repository to system:
   void $ createAndAddRoleInstance (EnumeratedRoleType DEP.baseRepository) sysId

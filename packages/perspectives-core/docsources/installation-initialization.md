@@ -108,6 +108,15 @@ If `isFirstInstallation = false` and an identity document is available:
 2. Marks the `PerspectivesUsers` role as `isMe = true` in the local cache.
 3. After this step, `computeMe_` can find the `SocialEnvironment$Persons` instance (via the filler relationship to the user's CUID), so `me` is available for Step 5.
 
+### Step 4c – Create the installation's `Installer` witness (PDR, `initSystem`)
+
+`initSystem` creates an `Installer` role in `MySystem`, filled by the current
+`PerspectivesUsers` identity, under `PerspectivesSystem$Installer` authority.
+Installer therefore has a self-perspective granting `Create` and `Fill`.
+Peers need both permissions when replaying this role's construction, context
+membership and binding as evidence for Installer-authored property writes.
+This witness is separate from the model-root Installers described in Step 7.
+
 ### Step 5 – Create `PerspectivesSystem$User` and bind to `me` (PDR, `initSystem → createSystemUser`)
 
 After the first/subsequent installation block, `initSystem` calls `createSystemUser` with `PerspectivesSystem$User` (`DEP.sysUser`) as the authoring role:
@@ -134,6 +143,12 @@ After `initSystem` returns, `createInitialInstances` continues:
 3. Marks the `Installer` role as `isMe = true`.
 
 **Authoring role:** `PerspectivesSystem$User`.
+
+For every non-System model, `createInitialInstances` also registers it in
+`MySystem >> ModelsInUse`. This entire registration runs as
+`PerspectivesSystem$Installer`, independently of the caller's authoring role:
+construction, context membership, optional manifest binding, and initialization
+of `InstalledPatch`, `InstalledBuild`, and `ModelToRemove`.
 
 ### Step 8 – PL State Reactions (System domain context, on entry)
 
@@ -242,6 +257,10 @@ user Installer
     only (CreateAndFill)
   perspective on SocialEnvironment
     only (CreateAndFill, Fill)
+  perspective on ModelsInUse
+    only (Create, CreateAndFill, Fill)
+    props (InstalledPatch, InstalledBuild) verbs (SetPropertyValue)
+    props (ModelToRemove) verbs (SetPropertyValue, Consult)
 ```
 
 **Assessment:**
@@ -249,6 +268,8 @@ user Installer
 - `StartContexts`: `Create` and `SetPropertyValue` for `Name` and `IsSystemModel` – **sufficient**.
 - `SocialEnvironment` binding: `Fill` – **sufficient**.
 - `IndexedContexts`, `IndexedRoles`: `Create`, `Fill` – **sufficient**.
+- `ModelsInUse` registration: `Create`/`CreateAndFill`, `Fill`, and `SetPropertyValue`
+  on all three installation metadata properties are sufficient for peer replay.
 
 ### `TheWorld$Initializer` as authoring role
 

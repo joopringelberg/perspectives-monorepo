@@ -79,7 +79,7 @@ domain model://perspectives.domains#BrokerServices@7.0
           do for Manager
             create_ context BrokerService named ActualIdentifier bound to origin
     
-    context PublicBrokers (relational) filledBy BrokerService
+    context PublicBrokers (relational) filledBy public BrokerService
       state NoContract = not exists (filter binding >> context >> Accounts with binding >> context >> AccountHolder >> binding == me)
     
     -- A contract for the BrokerService I use.
@@ -230,6 +230,7 @@ domain model://perspectives.domains#BrokerServices@7.0
       
     -----------------
     ---- DATA UPGRADE
+    aspect user sys:Upgrader
     user Upgrader = me
       perspective on SystemDataUpgrade
         only (Create, Fill)
@@ -240,13 +241,6 @@ domain model://perspectives.domains#BrokerServices@7.0
       on entry
         do for Upgrader
           LastHandledUpgrade = "3.0.68"
-      -- Next upgrade to version 3.0.73
-      state Upgrade3_0_73 = callExternal util:IsUpgradeTo( "3.0.73", LastHandledUpgrade ) returns Boolean
-        on entry
-          do for Upgrader
-            LastHandledUpgrade = "3.0.73"
-          do for Administrator
-            bind_ me to context >> Administrator
     -----------------
 
     user Administrator filledBy (sys:TheWorld$PerspectivesUsers + sys:SocialEnvironment$Persons)
@@ -486,6 +480,7 @@ domain model://perspectives.domains#BrokerServices@7.0
               
     -----------------
     ---- DATA UPGRADE
+    aspect user sys:Upgrader
     user Upgrader = me
       perspective on SystemDataUpgrade
         only (Create, Fill)

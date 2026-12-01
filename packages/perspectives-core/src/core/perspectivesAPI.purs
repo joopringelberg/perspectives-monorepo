@@ -52,7 +52,8 @@ import Perspectives.ApiTypes (ApiEffect, RequestType(..)) as Api
 import Perspectives.ApiTypes (ContextSerialization(..), ContextsSerialisation(..), PropertySerialization(..), RecordWithCorrelationidentifier(..), Request(..), RequestRecord, Response(..), ResponseWithWarnings(..), RolSerialization(..), ApiEffect, mkApiEffect, showRequestRecord)
 import Perspectives.Assignment.RunAction (runAction, runContextAction)
 import Perspectives.Assignment.SerialiseAsDeltas (noNewPeer, serialisedAsDeltasFor_)
-import Perspectives.Assignment.Update (RoleProp(..), addProperty, deleteProperty, getPropertyBearingRoleInstance, saveFile, setPreferredUserRoleType, setProperty)
+import Perspectives.Assignment.PropertyBearingRole (RoleProp(..), getPropertyBearingRoleInstance)
+import Perspectives.Assignment.Update (addProperty, deleteProperty, saveFile, setPreferredUserRoleType, setProperty)
 import Perspectives.Checking.PerspectivesTypeChecker (checkBinding, validatePublicFiller)
 import Perspectives.Conversation (getHelpConversation)
 import Perspectives.ContextSearch (getContextSearchModels, getContextSearchTypes, getContextSearchInstances)
@@ -94,6 +95,7 @@ import Perspectives.Representation.View (View, propertyReferences)
 import Perspectives.ResourceIdentifiers (createPublicIdentifier, guid, resourceIdentifier2DocLocator)
 import Perspectives.RoleStateCompiler (evaluateRoleState)
 import Perspectives.RunMonadPerspectivesTransaction (detectPublicStateChanges, runMonadPerspectivesTransaction, runMonadPerspectivesTransaction')
+import Perspectives.Sync.PendingTransactions (DrainMode(..), discardPendingTransactionById, drainPendingTransactions, pendingTransactionSummaries, restartPendingTransactionById)
 import Perspectives.SaveUserData (FillBindingMode(..), findExactFiller, removeAllRoleInstances, removeBinding, removeContextIfUnbound, scheduleContextRemoval, scheduleRoleRemoval, setBindingWithMode, setFirstBinding, synchronise)
 import Perspectives.SideCar.PhantomTypedNewtypes (ModelUri(..))
 import Perspectives.Sync.HandleTransaction (executeTransaction)
@@ -102,7 +104,7 @@ import Perspectives.TransactionQueue (TransactionPriority(..))
 import Perspectives.TypePersistence.ContextSerialisation (screenForContextAndUser, serialisedTableFormForContextAndUser)
 import Perspectives.TypePersistence.PerspectiveSerialisation (getReadableName, perspectiveForContextAndUser, perspectivesForContextAndUser, settingsPerspective)
 import Perspectives.Types.ObjectGetters (isDatabaseQueryRole, localRoleSpecialisation, lookForRoleType, lookForUnqualifiedRoleType, lookForUnqualifiedViewType, propertiesOfRole, rolesWithPerspectiveOnRoleAndProperty, string2EnumeratedRoleType, string2RoleType)
-import Prelude (Unit, bind, discard, identity, map, negate, pure, show, unit, void, ($), (&&), (/=), (<$>), (<<<), (<>), (==), (>=>), (>>=), (*>))
+import Prelude (Unit, bind, discard, identity, map, negate, pure, show, unit, void, when, ($), (&&), (/=), (<$>), (<<<), (<>), (==), (>=>), (>>=), (*>))
 import Perspectives.Lsp.Server (handleLspMessage)
 import Simple.JSON (read, readJSON_, unsafeStringify, writeJSON)
 import Unsafe.Coerce (unsafeCoerce)
@@ -500,6 +502,23 @@ dispatchOnRequest r@{ request, subject, predicate, object, reactStateSetter, cor
     Api.GetPerspectivesUser -> do
       PerspectivesUser id <- getPerspectivesUser
       sendResponse (Result corrId [ id ]) setter
+    -- Pending incoming transactions (docsources/delta-ordering.md §10.7).
+    -- One JSON summary per pending transaction, oldest first.
+    Api.GetPendingTransactions -> do
+      summaries <- pendingTransactionSummaries
+      sendResponse (Result corrId (map writeJSON summaries)) setter
+    -- {subject: the id of a pending transaction}. Responds with "true", or "false" if there is no such record.
+    -- The retry itself runs in a drain, outside any transaction.
+    Api.RetryPendingTransaction -> do
+      restarted <- restartPendingTransactionById subject
+      sendResponse (Result corrId [ show restarted ]) setter
+      when restarted do
+        state <- ask
+        liftAff $ void $ forkAff $ runMonadPerspectives (drainPendingTransactions AfterIncoming) state
+    -- {subject: the id of a pending transaction}. The user accepts the loss of the transaction.
+    Api.DiscardPendingTransaction -> do
+      discardPendingTransactionById subject
+      sendResponse (Result corrId [ "true" ]) setter
     Api.GetPublicUrl -> do
       mrepoUrl <- getPublicUrl (ContextInstance subject)
       case mrepoUrl of

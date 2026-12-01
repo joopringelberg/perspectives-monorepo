@@ -999,11 +999,15 @@ domain model://perspectives.domains#CouchdbManagement@12.4
             dfilename <- context >> extern >> DomeinFileName
             -- Notice that because Versions is a published role, there are no backlinks to roles it fills.
             basicmodel <- (filter sys:MySystem >> ModelsInUse with VersionedModelManifest$External$DomeinFileName == dfilename) >>= first
+            versionid <- origin >> binding >> callExternal util:RoleIdentifier() returns String
+            versionguid <- versionid >> callExternal util:ReplaceR( "^.*#", "" ) returns String
+            publicid <- "pub:" + (context >> extern >> PublicUrl) + "#" + versionguid
+            publicversion <- roleinstance (cm:VersionedModelManifest$External) publicid            
           in 
             callEffect cdb:UpdateModel( VersionedModelURI, false )
             ModelToRemove = VersionedModelURI for basicmodel
             -- Fill the ModelsInUse role with the new VersionedModelManifest.
-            bind_ origin >> binding to basicmodel
+            bind_ publicversion to basicmodel
       perspective on Versions >> binding >> context >> Author
         only (Fill, Create)
         props (FirstName, LastName) verbs (Consult)

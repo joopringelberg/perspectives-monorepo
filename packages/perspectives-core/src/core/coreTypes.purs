@@ -43,6 +43,7 @@ module Perspectives.CoreTypes
   , IndexedResource(..)
   , InformedAssumption(..)
   , IntegrityFix(..)
+  , IntegrityFixResult(..)
   , JustInTimeModelLoad(..)
   , class MonadPerspectivesWithState
   , LibEffect2
@@ -62,6 +63,8 @@ module Perspectives.CoreTypes
   , ObjectsGetter
   , OrderedDelta(..)
   , PendingSettledStack
+  , PendingDrainGuard(..)
+  , PendingDrainState
   , PerspectivesExtraState
   , PerspectivesState
   , PropertyValueGetter
@@ -116,6 +119,7 @@ module Perspectives.CoreTypes
   , mkLibFunc5
   , modifyPS
   , newPendingSettledStack
+  , newPendingDrainGuard
   , pushPendingSettledFrame
   , appendPendingSettled
   , popPendingSettledFrame
@@ -337,6 +341,10 @@ type PerspectivesExtraState =
   -- | a "once settled" continuation is only handed to `transactionWithTiming` after the transaction that
   -- | scheduled it (including everything it triggered) has actually finished. See transaction-execution.md.
   , pendingSettledTransactions :: PendingSettledStack
+
+  -- | Re-entrancy guard for draining the PendingTransactionStore.
+  -- | See Perspectives.Sync.PendingTransactions and docsources/delta-ordering.md §10.3.
+  , pendingTransactionDrain :: PendingDrainGuard
   )
 
 type Warning = { message :: String, error :: String, externalRoleId :: String, contextName :: String }
@@ -486,6 +494,21 @@ popPendingSettledFrame (PendingSettledStack ref) = do
   case Array.uncons stack of
     Nothing -> pure []
     Just { head: frame, tail } -> Ref.write tail ref *> pure frame
+
+-----------------------------------------------------------
+-- PENDINGDRAINGUARD
+-----------------------------------------------------------
+-- | `draining` is true while a drain of the PendingTransactionStore is running; `dirty` is set
+-- | when another drain is requested meanwhile, so that the running drain makes another pass.
+-- | `escalated` and `escalatedPeers` count the pending transactions that have been escalated to
+-- | the user (delta-ordering.md §10.7) and their distinct authors, as of the end of the last drain.
+newtype PendingDrainGuard = PendingDrainGuard (Ref PendingDrainState)
+
+type PendingDrainState = { draining :: Boolean, dirty :: Boolean, escalated :: Int, escalatedPeers :: Int }
+
+-- | Creates a new guard. Takes a dummy argument to prevent the CAF from being shared.
+newPendingDrainGuard :: Unit -> PendingDrainGuard
+newPendingDrainGuard _ = unsafePerformEffect (PendingDrainGuard <$> Ref.new { draining: false, dirty: false, escalated: 0, escalatedPeers: 0 })
 
 data JustInTimeModelLoad = LoadModel (ModelUri Stable) | ModelLoaded | LoadingFailed String | Stop | HotLine (AVar JustInTimeModelLoad)
 
@@ -868,7 +891,9 @@ class (Cacheable v i, WriteForeign v, ReadForeign v) <= Persistent v i | i -> v,
   resourceIdToBeStored :: i -> ResourceToBeStored
   typeOfInstance :: i -> ResourceToBeStored
 
-data IntegrityFix = Missing ResourceToBeStored | FixRestored | FixDeleted | FixFailed String | StopFixing | FixingHotLine (AVar IntegrityFix)
+data IntegrityFix = Missing ResourceToBeStored (AVar IntegrityFixResult) | StopFixing
+
+data IntegrityFixResult = FixRestored | FixUnavailable | FixFailed String
 
 data ResourceToBeStored
   = Ctxt ContextInstance

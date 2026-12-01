@@ -37,6 +37,7 @@ import Data.Newtype (unwrap)
 import Data.Nullable (Nullable, toMaybe, toNullable)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
+import Control.Monad.Rec.Class (forever)
 import Effect.Aff (Aff, Error, Fiber, Milliseconds(..), catchError, delay, error, forkAff, joinFiber, killFiber, launchAff_, runAff, throwError, try)
 import Effect.Aff.AVar (AVar, empty, new, put, take, read)
 import Effect.Aff.Class (liftAff)
@@ -55,7 +56,7 @@ import Perspectives.Api (resumeApi, setupApi) as API
 import Perspectives.ApiTypes (PropertySerialization(..), RolSerialization(..))
 import Perspectives.Assignment.Update (setProperty)
 import Perspectives.Authenticate (getPrivateKey, getTransportPrivateKey)
-import Perspectives.CoreTypes (IndexedResource(..), IntegrityFix(..), JustInTimeModelLoad(..), LogLevel(..), LogTopic(..), MonadPerspectivesTransaction, PerspectivesState, RepeatingTransaction(..), RuntimeOptions, MonadPerspectives, (##=), (##>>))
+import Perspectives.CoreTypes (IndexedResource(..), IntegrityFix(..), IntegrityFixResult(..), JustInTimeModelLoad(..), LogLevel(..), LogTopic(..), MonadPerspectivesTransaction, PerspectivesState, RepeatingTransaction(..), RuntimeOptions, MonadPerspectives, (##=), (##>>))
 import Perspectives.Couchdb (SecurityDocument(..))
 import Perspectives.DataUpgrade (runDataUpgrades)
 import Perspectives.DataUpgrade.RecompileLocalModels as RECOMPILE
@@ -102,6 +103,7 @@ import Perspectives.Sync.DateTime (SerializableDateTime(..))
 import Perspectives.Sync.Transaction (UninterpretedTransactionForPeer(..))
 import Perspectives.TransactionQueue (TransactionPriority(..))
 import Perspectives.SystemClocks (forkedSystemClocks)
+import Perspectives.Sync.PendingTransactions (DrainMode(..), drainPendingTransactions)
 import Prelude (Unit, bind, discard, pure, show, unit, void, ($), (+), (-), (<), (<$>), (<<<), (<>), (>), (>=>), (>>=))
 import Simple.JSON (read, write) as JSON
 import Unsafe.Coerce (unsafeCoerce)
@@ -246,6 +248,15 @@ runPDR_ usr rawPouchdbUser options callback = do
         catchError (joinFiber postFiber)
           \e -> do
             logPerspectivesError $ Custom $ "Stopped handling incoming post because of: " <> show e
+
+      -- Periodically reconsider blocked transactions, so that history requests (§10.6 of
+      -- docsources/delta-ordering.md) are sent even when no new post arrives.
+      void $ forkAff $ forever do
+        delay (Milliseconds 600000.0)
+        drained <- try $ runPerspectivesWithState (drainPendingTransactions AfterIncoming) state
+        case drained of
+          Left e -> logPerspectivesError $ Custom $ "Periodic drain of pending transactions failed: " <> show e
+          Right _ -> pure unit
 
       -- Fork aff to run the system clocks. Should not be started before we have added the private key to state!
       void $ forkAff $ forkedSystemClocks state
@@ -605,21 +616,10 @@ forkReferentialIntegrityFixer missingResourceAVar state = run
   where
   run :: Aff Unit
   run = do
-    -- Create an AVar for communication between the requester and the fiber we'll fork shortly:
-    hotline <- empty
     integrityFix <- take missingResourceAVar
     case integrityFix of
-      Missing missingResource -> do
-        -- Return the hotline to the requester. It will take it from the missingResourceAVar and stop execution until we put something in the HotLine.
-        put (FixingHotLine hotline) missingResourceAVar
-        -- now fork a process that will actually load the model (and it will use the HotLine to 
-        -- return the results to the requester):
-        fixingProcess <- forkAff $ do
-          runPerspectivesWithState
-            (fixReferences missingResource)
-            state
-        -- This blocks until the fiber completes.
-        result <- try (joinFiber fixingProcess)
+      Missing missingResource hotline -> do
+        result <- try $ runPerspectivesWithState (fixReferences missingResource) state
         case result of
           Left e -> do
             logPerspectivesError $ Custom $ "Fixing referential integrity failed, because: " <> show e
@@ -628,12 +628,11 @@ forkReferentialIntegrityFixer missingResourceAVar state = run
           -- MonadPerspectives has been executed.
           Right restored ->
             if restored then liftAff $ put FixRestored hotline
-            else liftAff $ put (FixDeleted) hotline
+            else liftAff $ put FixUnavailable hotline
         -- and repeat
         run
       -- This we never send, currently.
       StopFixing -> pure unit
-      _ -> run
 
 handleError :: forall a. (Either Error a -> Effect Unit)
 handleError (Left e) = logPerspectivesError $ Custom $ "An error condition: " <> (show e)

@@ -366,6 +366,30 @@ During parse-time type checking, when a role has an aspect, the role's own fille
 
 ---
 
+### 5.6 Context compatibility and inherited authority
+
+`contextTypetoConjunctiveNormalForm_` expands both `ST` and `UET` context leaves
+through `contextAspectsClosure`. The context and every transitive aspect are
+simultaneous types: each becomes a separate singleton `DSUM` in a `DPROD`.
+For example, a `PublishProbe` context with aspect `AddModel`, itself with aspect
+`Test`, normalises to `PublishProbe AND AddModel AND Test`, not an alternative
+between those types.
+
+`equalsOrGeneralisesContextADT` therefore accepts a specialised context for an
+inherited subject role, while rejecting the reverse direction and unrelated
+contexts. Property-provenance search and verification also accept a subject
+explicitly listed in the context's user-role metadata. For example,
+`aspect user sys:Upgrader` represents that imported calculated user role without
+making the whole context a subtype of the System domain. Merely evaluating an
+unrepresented calculated role to the author in a foreign context is insufficient.
+
+Witness search follows the property-bearing role's context and its containing
+contexts, reached through external roles and confirmed inverse binding links.
+This finds a calculated Manager in the containing app even when `me` returns a
+Person from another context. Both role and context traversals terminate on cycles;
+stale inverse links do not establish containment. The author link, object query,
+property replacement and exact storage-instance checks remain mandatory.
+
 ## 6. The type lattice
 
 The type system forms a **lattice** ordered by specialisation:

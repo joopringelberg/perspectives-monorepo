@@ -112,6 +112,23 @@ type Options = { pageHostingPDRPort?: (pdr: any) => MessagePort; sharedWorkerUrl
 export const PDR_SHARED_WORKER_NAME = `pdr-${__MYCONTEXTS_VERSION__}-${__BUILD_ID__}`;
 
 export type SharedWorkerConnection = { url: string; name: string };
+
+// The JSON shape of a pending incoming transaction, as returned by getPendingTransactions.
+// Times are milliseconds since the epoch; timeStamp is a string of such a number. Absent optional fields are omitted.
+export type PendingTransactionSummary = {
+  id: string;
+  author: string;
+  timeStamp: string;
+  status: "Blocked" | "Failed" | string;
+  attempts: number;
+  lastError?: string;
+  blockedSince?: number;
+  historyRequestedAt?: number;
+  historyRequests: number;
+  missingDeltas: { author: string; resourceKey: string; expectedVersion: number }[];
+  resourceKeys: string[];
+  escalated: boolean;
+};
 let sharedWorkerConnection: SharedWorkerConnection | undefined;
 
 // The script URL and name of the SharedWorker this page is connected to (undefined when the PDR runs in the host page).
@@ -1626,6 +1643,48 @@ export class PerspectivesProxy
         return proxy.send(
           {request: "GetPerspectivesUser", onlyOnce: true},
           (r => resolver(r[0])),
+          rejecter
+        );
+      })
+    }
+
+  // Incoming peer transactions that could not (yet) be executed, oldest first (delta-ordering.md §10.7).
+  getPendingTransactions () : Promise<PendingTransactionSummary[]>
+    {
+      const proxy = this;
+      return new Promise( function( resolver, rejecter )
+      {
+        return proxy.send(
+          {request: "GetPendingTransactions", onlyOnce: true},
+          (r => resolver(r.map( (s : string) => JSON.parse(s) as PendingTransactionSummary ))),
+          rejecter
+        );
+      })
+    }
+
+  // Restart the retry and history-request cycle of a pending transaction. Resolves to false if there is no such transaction.
+  retryPendingTransaction ( id : string ) : Promise<boolean>
+    {
+      const proxy = this;
+      return new Promise( function( resolver, rejecter )
+      {
+        return proxy.send(
+          {request: "RetryPendingTransaction", subject: id, onlyOnce: true},
+          (r => resolver(r[0] === "true")),
+          rejecter
+        );
+      })
+    }
+
+  // Permanently drop a pending transaction: the user accepts the loss of its changes.
+  discardPendingTransaction ( id : string ) : Promise<boolean>
+    {
+      const proxy = this;
+      return new Promise( function( resolver, rejecter )
+      {
+        return proxy.send(
+          {request: "DiscardPendingTransaction", subject: id, onlyOnce: true},
+          (r => resolver(r[0] === "true")),
           rejecter
         );
       })

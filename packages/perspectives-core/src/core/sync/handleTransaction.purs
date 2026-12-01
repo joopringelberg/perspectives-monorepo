@@ -27,17 +27,17 @@ import Control.Monad.Error.Class (catchError, throwError, try)
 import Control.Monad.Except (lift, runExcept, runExceptT)
 import Control.Monad.State (StateT, gets, modify, runStateT) as ST
 import Crypto.Subtle.Key.Types (CryptoKey)
-import Data.Array (any, catMaybes, concat, filter, filterA, foldl, fromFoldable, last, null, nub, sortBy)
+import Data.Array (any, catMaybes, concat, filter, filterA, findMap, foldl, fromFoldable, last, null, nub, sort, sortBy)
 import Data.Either (Either(..))
 import Data.Foldable (for_)
 import Data.FoldableWithIndex (forWithIndex_)
 import Data.Generic.Rep (class Generic)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromJust, isJust, isNothing)
+import Data.Maybe (Maybe(..), fromJust, isJust, isNothing, maybe)
 import Data.MediaType (MediaType(..))
 import Data.Newtype (over, unwrap)
 import Data.Ordering (Ordering(..))
-import Data.String (Pattern(..), drop, indexOf, length, take) as Str
+import Data.String (Pattern(..), drop, indexOf, joinWith, length, take) as Str
 import Data.Traversable (for)
 import Data.Tuple (Tuple(..))
 import Effect.Aff.Class (liftAff)
@@ -48,11 +48,12 @@ import Partial.Unsafe (unsafePartial)
 import Perspectives.ApiTypes (PropertySerialization(..), RolSerialization(..))
 import Perspectives.Assignment.Update (addProperty, addRoleInstanceToContext, deleteProperty, moveRoleInstanceToAnotherContext, removeProperty, setProperty)
 import Perspectives.Authenticate (deserializeJWK, tryGetPublicKey, verifyDelta, verifyDelta')
-import Perspectives.Checking.Authorization (roleHasPerspectiveOnExternalRoleWithVerbs, roleHasPerspectiveOnPropertyWithVerb, roleHasPerspectiveOnRoleWithVerb)
+import Perspectives.Checking.Authorization (PropertyDeltaOrigin(..), authorizePropertyDeltaWithOrigin, roleHasPerspectiveOnExternalRoleWithVerbs, roleHasPerspectiveOnRoleWithVerb, subjectCannotWriteAnyPropertyWith)
+import Perspectives.Checking.PropertyProvenance (refutedPropertyProvenance)
 import Perspectives.ContextAndRole (defaultContextRecord, defaultRolRecord, getNextRolIndex)
 import Perspectives.CoreTypes (MonadPerspectivesTransaction, removeInternally, (###=), (###>>), (##=), (##>), (##>>))
 import Perspectives.Data.EncodableMap as ENCMAP
-import Perspectives.Deltas (addCorrelationIdentifiersToTransactie, addCreatedContextToTransaction, addCreatedRoleToTransaction, deltaTypeSortPriority)
+import Perspectives.Deltas (addCorrelationIdentifiersToTransactie, addCreatedContextToTransaction, addCreatedRoleToTransaction, deltaTypeSortPriority, orderWithinResourceKeys)
 import Perspectives.DependencyTracking.Dependency (findRoleRequests)
 import Perspectives.DomeinCache (retrieveDomeinFile)
 import Perspectives.Error.Pretty (renderPerspectivesError, renderPerspectivesWarning)
@@ -62,7 +63,7 @@ import Perspectives.Instances.Builders (lookupOrCreateContextInstance, lookupOrC
 import Perspectives.Instances.ObjectGetters (bottom_, getProperty, roleType)
 import Perspectives.Instances.Values (parsePerspectivesFile)
 import Perspectives.Logging (traceSync, warnSync)
-import Perspectives.ModelDependencies (rootContext)
+import Perspectives.ModelDependencies (perspectivesUsersPublicKey, perspectivesUsersTransportPublicKey, rootContext)
 import Perspectives.Parsing.Messages (PerspectivesError(..))
 import Perspectives.Persistence.API (getAttachment)
 import Perspectives.Persistence.DeltaStore (deltaStoreDocIdWithDeltaId, extractDeltaInfo, findDeltaByDeltaId, getDeltasForResource, getDeltasForRoleInstance, safeKey, storeDelta, storeDeltaFromSignedDelta, updateDeltaApplied)
@@ -88,15 +89,16 @@ import Perspectives.SaveUserData (removeBinding, removeReceivedContextIfUnbound,
 import Perspectives.SideCar.PhantomTypedNewtypes (ModelUri(..))
 import Perspectives.StrippedDelta (addPublicResourceScheme, addResourceSchemes, addSchemeToResourceIdentifier)
 import Perspectives.Sync.SignedDelta (SignedDelta(..))
-import Perspectives.Sync.PropertyHistory (checkpoint, isCheckpoint, isPropertyOperation, propertyHistory, validateCheckpoint)
+import Perspectives.Sync.PropertyHistory (checkpoint, conflictPrecedence, isCheckpoint, isPropertyOperation, propertyHistory, validateCheckpoint)
 import Perspectives.Sync.Transaction (PublicKeyInfo, Transaction(..))
 import Perspectives.Sync.TransactionForPeer (TransactionForPeer(..), deduplicatePublicKeys, withoutPredefinedContextScaffolding)
-import Perspectives.Sync.VersionedDelta (DeltaEnvelope(..), parseIncomingDelta)
+import Perspectives.Sync.VersionedDelta (DeltaEnvelope(..), currentUniverseEpoch, deltaUniverseEpoch, parseIncomingDelta, requiresNewerReader)
 import Perspectives.Types.ObjectGetters (contextAspectsClosure, hasAspect, isPublic, roleAspectsClosure, publicUserRole)
 import Perspectives.TypesForDeltas (ContextDelta(..), ContextDeltaType(..), DeltaRecord, RoleBindingDelta(..), RoleBindingDeltaType(..), RolePropertyDelta(..), RolePropertyDeltaType(..), UniverseContextDelta(..), UniverseContextDeltaType(..), UniverseRoleDelta(..), UniverseRoleDeltaType(..))
-import Perspectives.UnschemedIdentifiers (UnschemedResourceIdentifier, unschemePerspectivesUser)
+import Perspectives.UnschemedIdentifiers (UnschemedResourceIdentifier, unschemePerspectivesUser, unschemeRoleInstance)
+import Perspectives.Persistence.PeerDeliveryStore (forgetPeerDeliveryKnowledge)
 import Perspectives.Warning (PerspectivesWarning(..))
-import Prelude (class Eq, class Monad, class Ord, Unit, bind, compare, discard, flip, map, max, negate, not, pure, show, unit, void, when, ($), (*>), (+), (/=), (<), (<$>), (<<<), (<>), (==), (>), (>=), (>>=), (&&), (||), (>=>))
+import Prelude (class Eq, class Monad, class Ord, class Show, Unit, bind, compare, discard, flip, map, max, negate, not, pure, show, unit, void, when, ($), (*>), (+), (/=), (<), (<$>), (<<<), (<>), (==), (>), (>=), (>>=), (&&), (||), (>=>))
 import Simple.JSON (readJSON')
 
 -- TODO. Each of the executing functions must catch errors that arise from unknown types.
@@ -108,40 +110,67 @@ import Simple.JSON (readJSON')
 -- or update to the newer model version (have the end user consent).
 
 executeContextDelta :: ContextDelta -> SignedDelta -> MonadPerspectivesTransaction Unit
-executeContextDelta (ContextDelta { deltaType, contextInstance, contextType, roleType, roleInstance, destinationContext, subject }) signedDelta = do
+executeContextDelta = executeContextDeltaWith handleError
+
+-- | The handler decides what happens when the author turns out to be unauthorised:
+-- | `handleError` only warns; `rejectUnauthorized` throws (I-12).
+executeContextDeltaWith :: (PerspectivesError -> MonadPerspectivesTransaction Unit) -> ContextDelta -> SignedDelta -> MonadPerspectivesTransaction Unit
+executeContextDeltaWith onUnauthorized (ContextDelta { deltaType, contextInstance, contextType, roleType, roleInstance, destinationContext, subject }) signedDelta = do
   lift $ renderPerspectivesWarning >=> traceSync $ (ExecutingContextDelta (show deltaType) (show contextInstance) (show roleInstance))
   case deltaType of
     -- The subject must be allowed to change the role: they must have a perspective on it that includes:
     --  * the verb CreateAndFill, in case a context role is created;
     --  * the verb Create, in case another role is created.
     AddRoleInstancesToContext -> (lift $ roleHasPerspectiveOnRoleWithVerb subject roleType [ Verbs.Create, Verbs.CreateAndFill ] Nothing Nothing) >>= case _ of
-      Left e -> handleError e
+      Left e -> onUnauthorized e
       -- Takes care of PERSISTENCE of both context and role.
       Right _ -> addRoleInstanceToContext contextInstance roleType (Tuple roleInstance (Just signedDelta))
     -- NOTE: the perspective should always include the Delete verb.
     MoveRoleInstancesToAnotherContext -> (lift $ roleHasPerspectiveOnRoleWithVerb subject roleType [ Verbs.Create, Verbs.CreateAndFill ] Nothing Nothing) >>= case _ of
-      Left e -> handleError e
+      Left e -> onUnauthorized e
       Right _ -> moveRoleInstanceToAnotherContext contextInstance (unsafePartial $ fromJust destinationContext) roleType (Just signedDelta) roleInstance
     -- The contextDelta is stored in the DeltaStore via executeDeltaWithVersionTracking.
     -- No need to store it on the role record.
     AddExternalRole -> pure unit
 
 executeRoleBindingDelta :: RoleBindingDelta -> SignedDelta -> MonadPerspectivesTransaction Unit
-executeRoleBindingDelta (RoleBindingDelta { filled, filler, deltaType, subject }) signedDelta = do
+executeRoleBindingDelta = executeRoleBindingDeltaWith handleError
+
+executeRoleBindingDeltaWith :: (PerspectivesError -> MonadPerspectivesTransaction Unit) -> RoleBindingDelta -> SignedDelta -> MonadPerspectivesTransaction Unit
+executeRoleBindingDeltaWith onUnauthorized (RoleBindingDelta { filled, filler, deltaType, subject }) signedDelta = do
   lift $ renderPerspectivesWarning >=> traceSync $ (ExecutingRoleBindingDelta (show deltaType) (show filled) (show filler))
   roleType' <- lift (filled ##>> roleType)
   (lift $ roleHasPerspectiveOnRoleWithVerb subject roleType' [ Verbs.Fill, Verbs.CreateAndFill ] Nothing Nothing) >>= case _ of
-    Left e -> handleError e
+    Left e -> onUnauthorized e
     Right _ -> case deltaType of
       SetFirstBinding -> void $ setFirstBinding filled (unsafePartial $ fromJust filler) (Just signedDelta)
       RemoveBinding -> void $ removeBinding filled
       ReplaceBinding -> void $ replaceBinding filled (unsafePartial $ fromJust filler) (Just signedDelta)
 
--- TODO. Wat met SetPropertyValue?
+-- | When a peer's signing or transport key changes, the peer has (most likely) reinstalled:
+-- | it has lost the deltas we have shipped to it before. Forget what we know about its
+-- | delivery state, so that knowledge-based forwarding ships complete histories again (I-7).
+-- | A changed installation nonce does not trigger this: one user may legitimately run several
+-- | installations. A restore from an older backup is repaired by history requests (§10.6).
 executeRolePropertyDelta :: RolePropertyDelta -> SignedDelta -> MonadPerspectivesTransaction Unit
-executeRolePropertyDelta d@(RolePropertyDelta { id, roleType, deltaType, values, property, subject }) signedDelta = do
+executeRolePropertyDelta = executeRolePropertyDeltaWithOrigin PeerPropertyDelta
+
+executeRolePropertyDeltaWithOrigin :: PropertyDeltaOrigin -> RolePropertyDelta -> SignedDelta -> MonadPerspectivesTransaction Unit
+executeRolePropertyDeltaWithOrigin origin d@(RolePropertyDelta { id, property }) signedDelta =
+  if unwrap property == perspectivesUsersPublicKey || unwrap property == perspectivesUsersTransportPublicKey then do
+    before <- lift (id ##= getProperty property)
+    executeRolePropertyDelta_ origin d signedDelta
+    after <- lift (id ##= getProperty property)
+    when (not (null before) && sort before /= sort after)
+      (lift $ forgetPeerDeliveryKnowledge (unschemeRoleInstance id))
+  else executeRolePropertyDelta_ origin d signedDelta
+
+-- TODO. Wat met SetPropertyValue?
+executeRolePropertyDelta_ :: PropertyDeltaOrigin -> RolePropertyDelta -> SignedDelta -> MonadPerspectivesTransaction Unit
+executeRolePropertyDelta_ origin d@(RolePropertyDelta { id, roleType, deltaType, values, property, subject, provenance }) signedDelta = do
   let
-    authorize = roleHasPerspectiveOnPropertyWithVerb (unwrap signedDelta).author subject id property
+    -- With provenance, the signed instance-level witness is checked; without it, the legacy type-level check applies.
+    authorize = authorizePropertyDeltaWithOrigin origin (unwrap signedDelta).author subject id property provenance
     reject e = do
       message <- lift $ renderPerspectivesError e
       throwError $ error message
@@ -226,6 +255,13 @@ executeRolePropertyDelta d@(RolePropertyDelta { id, roleType, deltaType, values,
 handleError :: PerspectivesError -> MonadPerspectivesTransaction Unit
 handleError e = lift $ renderPerspectivesError >=> warnSync $ e
 
+-- | Turn an authorisation failure into an exception, so that an incoming peer transaction stays
+-- | pending and is retried instead of being recorded as applied (I-12).
+rejectUnauthorized :: PerspectivesError -> MonadPerspectivesTransaction Unit
+rejectUnauthorized e = do
+  message <- lift $ renderPerspectivesError e
+  throwError $ error message
+
 -----------------------------------------------------------
 -- DELTA ORDERING TYPES AND HELPERS
 -----------------------------------------------------------
@@ -285,7 +321,11 @@ checkForGapsWith lookupVersion deltaInfos = do
 -- | The ConstructExternalRole always precedes the UniverseContextDelta for the context it is the external
 -- | role for. Hence we only have to check whether the external role exists.
 executeUniverseContextDelta :: UniverseContextDelta -> SignedDelta -> MonadPerspectivesTransaction Unit
-executeUniverseContextDelta (UniverseContextDelta { id, contextType, deltaType, subject }) signedDelta = do
+executeUniverseContextDelta = executeUniverseContextDeltaWith handleError
+
+-- | A missing external role is handled as an authorisation failure, as before.
+executeUniverseContextDeltaWith :: (PerspectivesError -> MonadPerspectivesTransaction Unit) -> UniverseContextDelta -> SignedDelta -> MonadPerspectivesTransaction Unit
+executeUniverseContextDeltaWith onUnauthorized (UniverseContextDelta { id, contextType, deltaType, subject }) signedDelta = do
   lift $ renderPerspectivesWarning >=> traceSync $ (ExecutingUniverseContextDelta deltaType id contextType)
   allTypes <- lift (contextType ###= contextAspectsClosure)
   externalRoleExists <- lift $ entityExists (RoleInstance $ buitenRol $ unwrap id)
@@ -326,11 +366,14 @@ executeUniverseContextDelta (UniverseContextDelta { id, contextType, deltaType, 
           else pure unit
           pure id
       )
-  else lift $ renderPerspectivesError >=> warnSync $ UnauthorizedForContext "auteur" subject contextType
+  else onUnauthorized $ UnauthorizedForContext "auteur" subject contextType
 
 -- | Retrieves from the repository the model that holds the RoleType, if necessary.
 executeUniverseRoleDelta :: UniverseRoleDelta -> SignedDelta -> MonadPerspectivesTransaction Unit
-executeUniverseRoleDelta delta@(UniverseRoleDelta { id, roleType, roleInstance, authorizedRole, deltaType, subject }) s = do
+executeUniverseRoleDelta = executeUniverseRoleDeltaWith handleError
+
+executeUniverseRoleDeltaWith :: (PerspectivesError -> MonadPerspectivesTransaction Unit) -> UniverseRoleDelta -> SignedDelta -> MonadPerspectivesTransaction Unit
+executeUniverseRoleDeltaWith onUnauthorized delta@(UniverseRoleDelta { id, roleType, roleInstance, authorizedRole, deltaType, subject }) s = do
   lift $ renderPerspectivesWarning >=> traceSync $ (ExecutingUniverseRoleDelta deltaType id roleInstance roleType subject)
   void $ lift $ retrieveDomeinFile (ModelUri $ unsafePartial typeUri2ModelUri_ $ unwrap roleType)
   case deltaType of
@@ -342,7 +385,7 @@ executeUniverseRoleDelta delta@(UniverseRoleDelta { id, roleType, roleInstance, 
         -- Check if the author has a perspective on the role to be created that includes
         -- the verb Create.
         (lift $ roleHasPerspectiveOnRoleWithVerb subject roleType [ Verbs.Create, Verbs.CreateAndFill ] Nothing Nothing) >>= case _ of
-          Left e -> handleError e
+          Left e -> onUnauthorized e
           Right _ -> constructAnotherRole_
     ConstructExternalRole -> do
       -- Notice that merely constructing a role has no consequences for the responsibilities
@@ -353,7 +396,7 @@ executeUniverseRoleDelta delta@(UniverseRoleDelta { id, roleType, roleInstance, 
       lift (roleType ###>> hasAspect (EnumeratedRoleType rootContext)) >>=
         if _ then void $ lookupOrCreateRoleInstance roleType Nothing constructExternalRole
         else (lift $ roleHasPerspectiveOnExternalRoleWithVerbs subject authorizedRole [ Verbs.CreateAndFill ] Nothing Nothing) >>= case _ of
-          Left e -> handleError e
+          Left e -> onUnauthorized e
           Right _ -> void $ lookupOrCreateRoleInstance roleType Nothing constructExternalRole
     RemoveRoleInstance -> do
       -- We justify the Delete verb with the reasoning that the user is allowed to delete all role instances, he certainly is allowed to delete one.
@@ -374,7 +417,7 @@ executeUniverseRoleDelta delta@(UniverseRoleDelta { id, roleType, roleInstance, 
   withRemovalPermission action = do
     result <- roleDeletionPermission delta s
     case result of
-      Left e -> handleError e
+      Left e -> onUnauthorized e
       Right _ -> action
 
   userCreatesThemselves :: Boolean
@@ -462,14 +505,57 @@ roleDeletionPermission (UniverseRoleDelta { roleType, roleInstance, authorizedRo
 -- | so that keys of authors not yet in the entity store can still be used for
 -- | re-verification during delta execution.
 executeTransaction :: TransactionForPeer -> MonadPerspectivesTransaction Unit
-executeTransaction t = do
+executeTransaction = void <<< executeTransactionWithOutcome
+
+-- | The result of handling an incoming transaction.
+-- | * Executed: all deltas were handled (applied, recognised as duplicates, outdated or conflicting).
+-- | * Blocked: version gaps were found; the transaction has been stored in the PendingTransactionStore.
+-- | * Quarantined: the transaction is outside the active causal epoch and has been quarantined.
+-- | * Rejected: the transaction could not be verified; nothing has been changed.
+-- | Exceptions during execution are not an outcome: they propagate (see Perspectives.Sync.PendingTransactions).
+data TransactionOutcome = Executed | Blocked (Array MissingDelta) | Quarantined | Rejected String
+
+instance Show TransactionOutcome where
+  show Executed = "Executed"
+  show (Blocked gaps) = "Blocked " <> show gaps
+  show Quarantined = "Quarantined"
+  show (Rejected reason) = "Rejected " <> reason
+
+executeTransactionWithOutcome :: TransactionForPeer -> MonadPerspectivesTransaction TransactionOutcome
+executeTransactionWithOutcome t = do
   void $ lift ensureCausalEpoch
+  if (unwrap t).universeEpoch /= Just currentUniverseEpoch then do
+    let reason = "Transaction from author " <> unwrap (unwrap t).author <> " is outside the current Perspectives Universe (" <> show (unwrap t).universeEpoch <> ")"
+    lift $ warnSync reason
+    pure $ Rejected reason
+  else case tooNewForThisReader t of
+    -- The receiver rule: a delta this installation is too old to read is not invalid. Throwing keeps the
+    -- transaction pending (Perspectives.Sync.PendingTransactions); it is retried after an upgrade.
+    Just reason -> do
+      lift $ warnSync $ "Transaction from author " <> unwrap (unwrap t).author <> " kept pending: " <> reason
+      throwError $ error $ "Transaction requires a newer PDR: " <> reason
+    Nothing -> executeInUniverse t
+
+executeInUniverse :: TransactionForPeer -> MonadPerspectivesTransaction TransactionOutcome
+executeInUniverse t =
   if (unwrap t).causalEpoch /= Just currentCausalEpoch then do
     id <- lift $ quarantineTransaction "Transaction is outside the active causal epoch" t
     lift $ warnSync $ "Quarantined transaction " <> id <> ": missing or unsupported causal epoch; manual reconciliation required"
+    pure Quarantined
   else executeCurrentTransaction t
 
-executeCurrentTransaction :: TransactionForPeer -> MonadPerspectivesTransaction Unit
+-- | Just a reason when any delta in the transaction (including key deltas and checkpoint winners) requires
+-- | a newer reader than this installation.
+tooNewForThisReader :: TransactionForPeer -> Maybe String
+tooNewForThisReader (TransactionForPeer { deltas, publicKeys }) =
+  findMap tooNew (deltas <> concat (map _.deltas (fromFoldable $ Map.values $ unwrap publicKeys)))
+  where
+  tooNew :: SignedDelta -> Maybe String
+  tooNew (SignedDelta { encryptedDelta }) = case requiresNewerReader encryptedDelta of
+    Just reason -> Just reason
+    Nothing -> checkpoint encryptedDelta >>= \marker -> tooNew marker.winner
+
+executeCurrentTransaction :: TransactionForPeer -> MonadPerspectivesTransaction TransactionOutcome
 executeCurrentTransaction t = do
   transactionNumber <- gets \(Transaction tr) -> tr.transactionNumber
   -- Prevent addDelta/insertDelta from storing deltas in the DeltaStore.
@@ -484,8 +570,64 @@ executeCurrentTransaction t = do
         verifiedKeys <- verifyTransaction incoming
         pure $ Tuple verifiedKeys incoming
     ) >>= case _ of
-    Left e -> lift $ renderPerspectivesError >=> warnSync $ (IncomingTransactionFailed (show e))
-    Right (Tuple verifiedKeys incoming) -> timed "incoming.execute" (show transactionNumber) (executeTransaction' verifiedKeys incoming)
+    Left e -> do
+      lift $ renderPerspectivesError >=> warnSync $ (IncomingTransactionFailed (show e))
+      pure $ Rejected (show e)
+    Right (Tuple verifiedKeys incoming) -> provenUnauthorizedPropertyDeltas incoming >>= case _ of
+      [] -> timed "incoming.execute" (show transactionNumber) (executeTransaction' verifiedKeys t incoming)
+      reasons -> do
+        -- Proven unauthorized: never retried, but kept with the signed (attributable) deltas for audit.
+        let reason = "Unauthorized property delta(s): " <> Str.joinWith "; " reasons
+        id <- lift $ quarantineTransaction reason t
+        lift $ warnSync $ "Quarantined transaction " <> id <> ": " <> reason
+        pure Quarantined
+
+-- | Stage 0 of instance-level property authorization (delta-ordering.md §6.4).
+-- | A signed property delta whose subject role type has no perspective that lets it apply the
+-- | delta's verb(s) to any property is unauthorized on the model alone: no instance evidence that
+-- | may arrive later can change that. Returns a description of each such delta.
+-- | Every other authorization failure may be caused by missing evidence; executeRolePropertyDelta_
+-- | then throws, so the transaction is kept as pending and retried. Missing evidence never permits.
+-- | When the subject type is unknown (e.g. a model is missing), nothing is proven.
+provenUnauthorizedPropertyDeltas :: TransactionForPeer -> MonadPerspectivesTransaction (Array String)
+provenUnauthorizedPropertyDeltas (TransactionForPeer { deltas }) = lift $ catMaybes <$> for deltas \(SignedDelta { author, encryptedDelta }) ->
+  if isCheckpoint encryptedDelta then pure Nothing
+  else case parseIncomingDelta encryptedDelta of
+    Right (RolePropertyEnvelope (RolePropertyDelta { id, property, deltaType, subject, provenance })) -> case propertyDeltaVerbs deltaType of
+      [] -> pure Nothing
+      verbs -> try (maybe (pure false) (refutedPropertyProvenance subject) provenance) >>= case _ of
+        Right true -> pure $ Just $ "author " <> unwrap author <> " as " <> show subject
+          <> " claims an evaluation context whose type cannot hold that subject ("
+          <> show deltaType
+          <> " of "
+          <> unwrap property
+          <> " on "
+          <> unwrap id
+          <> ")"
+        _ -> try (subjectCannotWriteAnyPropertyWith subject verbs) >>= case _ of
+          Right true -> pure $ Just $ "author " <> unwrap author <> " as " <> show subject
+            <> " has no perspective to "
+            <> show verbs
+            <> " any property ("
+            <> show deltaType
+            <> " of "
+            <> unwrap property
+            <> " on "
+            <> unwrap id
+            <> ")"
+          _ -> pure Nothing
+    _ -> pure Nothing
+
+-- | The verbs any of which authorizes a property delta type (compare executeRolePropertyDelta_).
+propertyDeltaVerbs :: RolePropertyDeltaType -> Array Verbs.PropertyVerb
+propertyDeltaVerbs = case _ of
+  -- Historically, properties were set by removing and then adding them.
+  AddProperty -> [ Verbs.AddPropertyValue, Verbs.SetPropertyValue ]
+  RemoveProperty -> [ Verbs.RemovePropertyValue ]
+  DeleteProperty -> [ Verbs.DeleteProperty ]
+  SetProperty -> [ Verbs.SetPropertyValue ]
+  -- Not authorized per delta: only executed for public roles.
+  UploadFile -> []
 
 verifyTransaction :: TransactionForPeer -> MonadPerspectivesTransaction (Map.Map UnschemedResourceIdentifier CryptoKey)
 verifyTransaction (TransactionForPeer { deltas, publicKeys }) = do
@@ -538,6 +680,10 @@ verifyTransaction (TransactionForPeer { deltas, publicKeys }) = do
 
   verifyDelta_ :: SignedDelta -> ST.StateT (Map.Map UnschemedResourceIdentifier CryptoKey) MonadPerspectivesTransaction Unit
   verifyDelta_ d@(SignedDelta { author }) = do
+    -- Every installation signs its deltas (signDeltaMP only omits the signature without a private key).
+    -- An unsigned peer delta cannot be attributed to its author, so it is never accepted (Stage 0).
+    when (isNothing (unwrap d).signature)
+      (throwError (error $ "Unsigned peer delta allegedly by author: " <> show author))
     cryptoKey <- ST.gets (Map.lookup $ unschemePerspectivesUser author)
     (lift $ lift $ verifyDelta' d cryptoKey) >>=
       case _ of
@@ -546,6 +692,9 @@ verifyTransaction (TransactionForPeer { deltas, publicKeys }) = do
           case parseIncomingDelta (unwrap d).encryptedDelta of
             Left message -> throwError $ error $ "Invalid incoming delta: " <> message
             Right _ -> pure unit
+          -- The universe is signed into every delta, so a delta cannot be replayed into another universe.
+          when (deltaUniverseEpoch (unwrap d).encryptedDelta /= Just currentUniverseEpoch)
+            (throwError (error $ "Delta allegedly by author " <> show author <> " is outside the current Perspectives Universe"))
           case validateCausalDelta d of
             Left message -> throwError $ error message
             Right _ -> pure unit
@@ -623,8 +772,10 @@ validatedConstructionBaselines history = do
       throwError $ error message
     Right _ -> pure unit
 
-executeTransaction' :: Map.Map UnschemedResourceIdentifier CryptoKey -> TransactionForPeer -> MonadPerspectivesTransaction Unit
-executeTransaction' verifiedKeys t@(TransactionForPeer { deltas, publicKeys }) = do
+-- | `original` is the transaction as received; it is what a pending record stores, so that a
+-- | blocked and a failed attempt of the same transaction share one pending record.
+executeTransaction' :: Map.Map UnschemedResourceIdentifier CryptoKey -> TransactionForPeer -> TransactionForPeer -> MonadPerspectivesTransaction TransactionOutcome
+executeTransaction' verifiedKeys original t@(TransactionForPeer { deltas, publicKeys }) = do
 
   -- Add all public key information (possibly leading to more TheWorld$PerspectivesUsers instances).
   -- Key deltas are executed directly (not through executeDeltaWithVersionTracking),
@@ -680,13 +831,15 @@ executeTransaction' verifiedKeys t@(TransactionForPeer { deltas, publicKeys }) =
   case gaps of
     [] -> do
       -- No gaps: execute all deltas with version tracking.
-      void $ for (sortBy compareForReplay verifiedDeltas) \{ signedDelta, stringified, resourceKey, resourceVersion, author } ->
+      void $ for (orderWithinResourceKeys replaySlot $ sortBy compareForReplay verifiedDeltas) \{ signedDelta, stringified, resourceKey, resourceVersion, author } ->
         executeDeltaWithVersionTracking baselines signedDelta stringified resourceKey resourceVersion author
+      pure Executed
     _ -> do
       -- Gaps detected: block the entire transaction.
       lift $ renderPerspectivesWarning >=> traceSync $ TransactionBlockedByVersionGaps
       lift $ traceSync $ "Missing peer delta versions: " <> show gaps
-      lift $ storePendingTransaction t gaps
+      lift $ storePendingTransaction original gaps
+      pure $ Blocked gaps
   where
 
   compareForReplay left right =
@@ -702,6 +855,11 @@ executeTransaction' verifiedKeys t@(TransactionForPeer { deltas, publicKeys }) =
         else EQ
     in
       compare (priority left) (priority right) <> propertyOrder
+
+  -- Within one resource key, replay strictly in version order (I-6).
+  replaySlot d =
+    if d.resourceKey == "" then Nothing
+    else Just { key: safeKey d.resourceKey, checkpoint: isCheckpoint d.stringified, version: d.resourceVersion }
 
   executeDeltaWithVersionTracking :: Map.Map String ConstructionBaseline -> SignedDelta -> String -> String -> Int -> PerspectivesUser -> MonadPerspectivesTransaction Unit
   executeDeltaWithVersionTracking baselines s stringified resourceKey resourceVersion author = do
@@ -754,7 +912,7 @@ executeTransaction' verifiedKeys t@(TransactionForPeer { deltas, publicKeys }) =
           persistIncomingDelta false (if obsolete then "SupersededByConstruction" else "ModifyWinsSuppressedDelete")
           pure false
         else do
-          executeDelta s (Just stringified)
+          applyDelta s (Just stringified)
           persistIncomingDelta true "Applied"
           pure true
       baseline = Map.lookup (safeKey resourceKey) baselines
@@ -769,14 +927,40 @@ executeTransaction' verifiedKeys t@(TransactionForPeer { deltas, publicKeys }) =
         Nothing -> false
       applyBaseline b = do
         lift $ recordCausalDelta s
-        executeDelta s (Just stringified)
+        applyDelta s (Just stringified)
         local <- lift $ getResourceVersion resourceKey
         lift $ setResourceVersion resourceKey (max local b.version)
         persistIncomingDelta true "ConstructionBaseline"
+      -- A property delta below the local version may be the winner of a conflict at its
+      -- own version that arrived late (I-4), or fill a version this installation never
+      -- received. When it would win there, the property is re-derived from its full
+      -- version-ordered history, so every installation ends with the same fold of winners.
+      reconsiderLateProperty localVersion = do
+        existing <- lift $ getDeltasForResource resourceKey
+        let
+          floor = foldl
+            ( \v (DeltaStoreRecord r) ->
+                if isCheckpoint (unwrap r.signedDelta).encryptedDelta then max v r.resourceVersion else v
+            )
+            0
+            existing
+          sameVersionDeltas = filter (\(DeltaStoreRecord r) -> r.resourceVersion == resourceVersion) existing
+        if resourceVersion >= floor && not (existingDeltaWins (SignedDelta (unwrap s) { author = author }) sameVersionDeltas) then do
+          lift $ renderPerspectivesWarning >=> traceSync $ (LateWinnerRederivingProperty resourceKey deltaType resourceVersion localVersion)
+          for_ sameVersionDeltas \(DeltaStoreRecord old) ->
+            when (not $ isCheckpoint (unwrap old.signedDelta).encryptedDelta)
+              $ lift
+              $ updateDeltaApplied old._id false
+          persistIncomingDelta true "LateWinner"
+          history <- lift $ getDeltasForResource resourceKey
+          restorePropertyFromHistory history
+        else do
+          lift $ renderPerspectivesWarning >=> traceSync $ (SkippingOutdatedDelta resourceKey deltaType resourceVersion localVersion)
+          persistIncomingDelta false "Outdated"
     case baseline, baselineRecord, contextBaselineRecord, mDuplicate of
       Just b, true, _, _ -> applyBaseline b
       _, _, true, _ -> do
-        executeDelta s (Just stringified)
+        applyDelta s (Just stringified)
         persistIncomingDelta true "ConstructionBaseline"
       _, _, _, Just _ -> pure unit
       _, _, _, Nothing | resourceKey /= "" -> do
@@ -790,13 +974,15 @@ executeTransaction' verifiedKeys t@(TransactionForPeer { deltas, publicKeys }) =
         else if isCheckpoint stringified then do
           -- Never overwrite a peer's equally new or newer state with a baseline.
           when (resourceVersion > localVersion) do
-            executeDelta s (Just stringified)
+            applyDelta s (Just stringified)
             lift $ setResourceVersion resourceKey resourceVersion
             persistIncomingDelta true "Checkpoint"
-        else if resourceVersion < localVersion then do
-          -- Outdated delta: version is behind local version. Store but don't execute.
-          lift $ renderPerspectivesWarning >=> traceSync $ (SkippingOutdatedDelta resourceKey deltaType resourceVersion localVersion)
-          persistIncomingDelta false "Outdated"
+        else if resourceVersion < localVersion then
+          if isPropertyOperation deltaType then reconsiderLateProperty localVersion
+          else do
+            -- Outdated delta: version is behind local version. Store but don't execute.
+            lift $ renderPerspectivesWarning >=> traceSync $ (SkippingOutdatedDelta resourceKey deltaType resourceVersion localVersion)
+            persistIncomingDelta false "Outdated"
         else if resourceVersion == localVersion then do
           -- Check for existing deltas at this version to distinguish a fresh creation from a genuine conflict.
           existingDeltas <- lift $ getDeltasForResource resourceKey
@@ -806,21 +992,21 @@ executeTransaction' verifiedKeys t@(TransactionForPeer { deltas, publicKeys }) =
             -- getResourceVersion returns 0 both for untracked resources and for resources
             -- at version 0, so when there are no existing deltas this is the first mutation,
             -- not a write-write conflict. Execute directly.
-            executeDelta s (Just stringified)
+            applyDelta s (Just stringified)
             persistIncomingDelta true "Applied"
           else do
             -- Genuine version conflict: two deltas claim the same version from different authors.
             -- Resolve deterministically by lexicographic comparison of author IDs:
             -- the author with the highest ID wins on all installations.
             -- Check whether any already-stored delta at this version has an author >= the incoming author.
-            let incomingAuthorWins = not (hasAuthorGreaterOrEqual author sameVersionDeltas)
+            let incomingAuthorWins = not (existingDeltaWins (SignedDelta (unwrap s) { author = author }) sameVersionDeltas)
             if incomingAuthorWins then do
               -- Incoming author wins: execute the delta (overwriting the current value).
               lift $ renderPerspectivesWarning >=> traceSync $ (VersionConflictIncomingWins resourceKey deltaType resourceVersion (show author))
               applied <-
                 if isDeletionDeltaType deltaType then applyDeletion
                 else do
-                  executeDelta s (Just stringified)
+                  applyDelta s (Just stringified)
                   persistIncomingDelta true "Applied"
                   pure true
               when applied do
@@ -868,17 +1054,17 @@ executeTransaction' verifiedKeys t@(TransactionForPeer { deltas, publicKeys }) =
                   restoreRoleFromDeltaStore roleInstanceId
                 else pure unit
                 -- Execute the modification (role should now exist if restored).
-                executeDelta s (Just stringified)
+                applyDelta s (Just stringified)
                 lift $ setResourceVersion resourceKey resourceVersion
                 persistIncomingDelta true "Applied"
               Just _ -> do
                 -- Role exists: execute normally.
-                executeDelta s (Just stringified)
+                applyDelta s (Just stringified)
                 lift $ setResourceVersion resourceKey resourceVersion
                 persistIncomingDelta true "Applied"
           else do
             -- Role-level delta that is not a deletion (e.g. ConstructEmptyRole, AddRoleInstancesToContext).
-            executeDelta s (Just stringified)
+            applyDelta s (Just stringified)
             lift $ setResourceVersion resourceKey resourceVersion
             persistIncomingDelta true "Applied"
       _, _, _, Nothing -> pure unit
@@ -967,24 +1153,20 @@ executeTransaction' verifiedKeys t@(TransactionForPeer { deltas, publicKeys }) =
       executeDelta sd (Just (unwrap sd).encryptedDelta)
     restorePropertyHistories subResourceDeltas
 
-  -- | Returns true if any DeltaStoreRecord in the array has an author >= the given author.
-  hasAuthorGreaterOrEqual :: PerspectivesUser -> Array DeltaStoreRecord -> Boolean
-  hasAuthorGreaterOrEqual _ [] = false
-  hasAuthorGreaterOrEqual incomingAuthor records =
-    case
-      filter
-        ( \(DeltaStoreRecord r) ->
-            let
-              winner = case checkpoint (unwrap r.signedDelta).encryptedDelta of
-                Just marker -> (unwrap marker.winner).author
-                Nothing -> r.author
-            in
-              unschemePerspectivesUser winner >= unschemePerspectivesUser incomingAuthor
-        )
-        records
-      of
-      [] -> false
-      _ -> true
+  -- | Returns true if any DeltaStoreRecord in the array takes precedence over (or equals)
+  -- | the incoming delta according to `conflictPrecedence` (author first, signed content second).
+  -- | A checkpoint competes with the original winner it certifies.
+  existingDeltaWins :: SignedDelta -> Array DeltaStoreRecord -> Boolean
+  existingDeltaWins incoming records = any
+    ( \(DeltaStoreRecord r) ->
+        let
+          winner = case checkpoint (unwrap r.signedDelta).encryptedDelta of
+            Just marker -> marker.winner
+            Nothing -> SignedDelta (unwrap r.signedDelta) { author = r.author }
+        in
+          conflictPrecedence winner incoming /= LT
+    )
+    records
 
   -- | Check whether a resource key is a sub-resource key (i.e. it has a second "#").
   -- | Resource IDs have the form "scheme:#identifier" (one "#" from the scheme separator).
@@ -1022,20 +1204,39 @@ executeTransaction' verifiedKeys t@(TransactionForPeer { deltas, publicKeys }) =
       Nothing -> key -- Only one "#": this IS a role instance key, not a sub-resource key.
       Just p2 -> Str.take (p1 + 1 + p2) key
 
+  -- | Applies a delta on the version-tracked path. Every failure, including an authorisation
+  -- | failure of a non-property delta, propagates: the transaction stays pending and is retried,
+  -- | and the delta is neither recorded as applied nor advances the resource version (I-12).
+  applyDelta :: SignedDelta -> Maybe String -> MonadPerspectivesTransaction Unit
+  applyDelta = executeDeltaWith true
+
+  -- | Tolerant execution, for public-key deltas (executed unconditionally) and for re-executing
+  -- | stored role-level deltas during restoration: failures of non-property deltas are only logged.
   executeDelta :: SignedDelta -> Maybe String -> MonadPerspectivesTransaction Unit
+  executeDelta = executeDeltaWith false
+
+  executeDeltaWith :: Boolean -> SignedDelta -> Maybe String -> MonadPerspectivesTransaction Unit
   -- For now, we fail silently on deltas that cannot be authenticated.
-  executeDelta s Nothing = pure unit
-  executeDelta s (Just stringifiedDelta) = do
+  executeDeltaWith _ s Nothing = pure unit
+  executeDeltaWith strict s (Just stringifiedDelta) = do
     storageSchemes <- lift $ gets _.typeToStorage
     let
+      onUnauthorized = if strict then rejectUnauthorized else handleError
       execute = case parseIncomingDelta stringifiedDelta of
         Right (RolePropertyEnvelope d1) -> lift (addResourceSchemes storageSchemes d1) >>= flip executeRolePropertyDelta s
-        Right (RoleBindingEnvelope d2) -> lift (addResourceSchemes storageSchemes d2) >>= flip executeRoleBindingDelta s
-        Right (ContextEnvelope d3) -> lift (addResourceSchemes storageSchemes d3) >>= flip executeContextDelta s
-        Right (UniverseRoleEnvelope d4) -> lift (addResourceSchemes storageSchemes d4) >>= flip executeUniverseRoleDelta s
-        Right (UniverseContextEnvelope d5) -> lift (addResourceSchemes storageSchemes d5) >>= flip executeUniverseContextDelta s
+        Right (RoleBindingEnvelope d2) -> do
+          binding@(RoleBindingDelta { filled, filler, deltaType }) <- lift $ addResourceSchemes storageSchemes d2
+          when strict $ lift do
+            void $ getPerspectRol filled
+            when (deltaType /= RemoveBinding) case filler of
+              Just role -> void $ getPerspectRol role
+              Nothing -> throwError $ error $ "Incoming " <> show deltaType <> " has no filler for " <> unwrap filled
+          executeRoleBindingDeltaWith onUnauthorized binding s
+        Right (ContextEnvelope d3) -> lift (addResourceSchemes storageSchemes d3) >>= flip (executeContextDeltaWith onUnauthorized) s
+        Right (UniverseRoleEnvelope d4) -> lift (addResourceSchemes storageSchemes d4) >>= flip (executeUniverseRoleDeltaWith onUnauthorized) s
+        Right (UniverseContextEnvelope d5) -> lift (addResourceSchemes storageSchemes d5) >>= flip (executeUniverseContextDeltaWith onUnauthorized) s
         Left _ -> throwError (error "Cannot execute an unparseable incoming delta")
-    if isCheckpoint stringifiedDelta then execute
+    if strict || isCheckpoint stringifiedDelta then execute
     else catchError execute \e -> do
       lift $ renderPerspectivesError >=> warnSync $ (DeltaExecutionError (show e))
       case parseIncomingDelta stringifiedDelta of
@@ -1113,7 +1314,7 @@ executeDeltas deltas = do
     URD s d -> executeUniverseRoleDelta d s
     CDD s d -> executeContextDelta d s
     RBD s d -> executeRoleBindingDelta d s
-    RPD s d -> executeRolePropertyDelta d s
+    RPD s d -> executeRolePropertyDeltaWithOrigin PublicPropertyReplay d s
   where
   isFileUpload (RPD _ (RolePropertyDelta { deltaType: UploadFile })) = true
   isFileUpload _ = false

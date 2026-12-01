@@ -135,6 +135,7 @@ type VariableBindings = Environment (Array String)
 type PouchdbContext f =
   { state :: AVar (PouchdbState f)
   , variableBindings :: Ref VariableBindings
+  , resourceRepairAllowed :: Boolean
   }
 
 -- | A newtype over ReaderT (PouchdbContext f) Aff.
@@ -192,11 +193,19 @@ runMonadPouchdbWithState :: forall f a. MonadPouchdb f a -> AVar (PouchdbState f
 runMonadPouchdbWithState (MonadPouchdb mp) state = do
   -- ENV.empty is a single, shared JS object that ENV.addVariable mutates in place; hence a fresh frame.
   variableBindings <- liftEffect $ Ref.new (ENV._pushFrame ENV.empty)
-  runReaderT mp { state, variableBindings }
+  runReaderT mp { state, variableBindings, resourceRepairAllowed: true }
 
 -- | The Ref holding the variable bindings of the current run of MonadPouchdb.
 variableBindingsRef :: forall f. MonadPouchdb f (Ref VariableBindings)
 variableBindingsRef = MonadPouchdb (asks _.variableBindings)
+
+resourceRepairAllowed :: forall f. MonadPouchdb f Boolean
+resourceRepairAllowed = MonadPouchdb (asks _.resourceRepairAllowed)
+
+-- | Restoration must not wait for another request to the same serial repair worker.
+withoutResourceRepair :: forall f a. MonadPouchdb f a -> MonadPouchdb f a
+withoutResourceRepair (MonadPouchdb action) =
+  MonadPouchdb (withReaderT (\context -> context { resourceRepairAllowed = false }) action)
 
 -----------------------------------------------------------
 -- RUNMONADPOUCHDB

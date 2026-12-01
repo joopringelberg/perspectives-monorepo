@@ -48,7 +48,7 @@ import Perspectives.Sync.DateTime (SerializableDateTime)
 import Perspectives.Sync.SignedDelta (SignedDelta(..))
 import Perspectives.Sync.PropertyHistory (checkpoint)
 import Perspectives.Sync.Transaction (PublicKeyInfo)
-import Perspectives.Sync.VersionedDelta (isPredefinedContextScaffolding)
+import Perspectives.Sync.VersionedDelta (currentUniverseEpoch, isPredefinedContextScaffolding)
 import Prelude (class Ord, class Show, class Eq, bind, compare, map, not, pure, show, ($), (<$>), (<>), (&&), (<<<), (==), (>>=), eq)
 import Simple.JSON (class ReadForeign, class WriteForeign)
 
@@ -56,7 +56,8 @@ import Simple.JSON (class ReadForeign, class WriteForeign)
 -- TRANSACTIE
 -----------------------------------------------------------
 newtype TransactionForPeer = TransactionForPeer
-  { causalEpoch :: Maybe String
+  { universeEpoch :: Maybe String
+  , causalEpoch :: Maybe String
   , author :: PerspectivesUser
   , perspectivesSystem :: ContextInstance
   , timeStamp :: SerializableDateTime
@@ -73,7 +74,8 @@ currentTransactionForPeer
      }
   -> TransactionForPeer
 currentTransactionForPeer r = TransactionForPeer
-  { causalEpoch: Just currentCausalEpoch
+  { universeEpoch: Just currentUniverseEpoch
+  , causalEpoch: Just currentCausalEpoch
   , author: r.author
   , perspectivesSystem: r.perspectivesSystem
   , timeStamp: r.timeStamp

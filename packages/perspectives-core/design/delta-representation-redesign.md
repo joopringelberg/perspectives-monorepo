@@ -497,6 +497,37 @@ These are design consequences only:
 | Delta ordering in IDs | zero-padded version segment |
 | Old/new universe separation | explicit `universeEpoch` |
 
+## Implementation status
+
+Implemented together with Stage 1 of the property-provenance work (see
+`docsources/delta-ordering.md` §6.4, §9.3, §9.4):
+
+- **Hard cut-over:** only delta format 5 (and format-3 property checkpoints)
+  is accepted; formats 1, 2 and 4 are rejected.
+- **Explicit `deltaFamily`** in every format-5 payload; the decoder is chosen
+  by the family instead of by trial parsing.
+- **`universeEpoch`** on `TransactionForPeer` and signed into every delta
+  (`currentUniverseEpoch`); a missing or foreign epoch is rejected, at
+  transaction and at delta level.
+- **`minReaderVersion`** signed into every delta, with the receiver rule:
+  newer formats are read when `minReaderVersion` permits (unknown fields
+  ignored); otherwise, or for an unknown `deltaFamily`, the transaction is
+  kept pending until the installation is upgraded.
+- **`transactionId` and `transactionPosition`** signed into every delta
+  (not yet interpreted; reserved for transaction-atomic undo/rollback).
+- **Signing scope:** the signature covers the whole delta text, as before.
+  The header is derived locally by parsing; the "header + `payloadHash`"
+  variant (§Cryptography 2) is dropped, as changing the signed bytes would
+  require another Universe restart.
+- **Zero-padded version segment** in DeltaStore document IDs. The universe
+  epoch is not part of the ID: one database belongs to one universe.
+- **Multi-recipient fan-out** (one ciphertext, wrapped content keys per
+  recipient; RSA-OAEP transport keys) was implemented earlier.
+
+Deferred: a locally derived, stored header (no wire change needed),
+`baseResourceKey`, the resource-head store, undo status/`before`
+fields, and mandatory property provenance.
+
 ## Verification during implementation
 
 When this design is implemented, verify at least:
@@ -536,7 +567,7 @@ representation changes in this proposal:
 - Structural/binding history, key-establishment proofs, the latest file-upload
   evidence and already queued encrypted transactions remain available.
 
-See [the runtime retention specification](../docsources/delta-ordering.md#10-property-history-retention)
+See [the runtime retention specification](../docsources/delta-ordering.md#81-property-history-retention-and-checkpoints)
 for checkpoint format 3, crash recovery, operational evidence, policy changes and
 rollout constraints. Other sections of this proposal remain proposals unless
 separately implemented.

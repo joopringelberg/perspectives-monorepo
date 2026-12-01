@@ -28,7 +28,7 @@ import Perspectives.ModelDependencies as DEP
 import Perspectives.Parsing.Arc.Position (ArcPosition(..))
 import Perspectives.Persistence.DeltaStore (getDeltasForResource, storeDeltaFromSignedDelta)
 import Perspectives.Persistence.DeltaStoreTypes (DeltaStoreRecord(..))
-import Perspectives.Persistence.ResourceVersionStore (setResourceVersion)
+import Perspectives.Persistence.ResourceVersionStore (resetResourceVersion)
 import Perspectives.Persistent (entityExists, getDomeinFile, getPerspectRol, tryGetPerspectRol)
 import Perspectives.Representation.Class.PersistentType (cacheInDomeinFile, getEnumeratedRole)
 import Perspectives.Representation.Class.Cacheable (cacheEntity)
@@ -46,10 +46,13 @@ import Perspectives.Sync.HandleTransaction (executeTransaction)
 import Perspectives.Sync.SignedDelta (SignedDelta(..))
 import Perspectives.Sync.Transaction (Transaction(..), TransactionDestination(..))
 import Perspectives.Sync.TransactionForPeer (TransactionForPeer(..), currentTransactionForPeer, withoutPredefinedContextScaffolding)
-import Perspectives.Sync.VersionedDelta (isPredefinedContextScaffolding)
+import Perspectives.Sync.VersionedDelta (currentUniverseEpoch, isPredefinedContextScaffolding)
 import Perspectives.UnschemedIdentifiers (unschemePerspectivesUser)
+import Perspectives.Sync.Causal (currentCausalEpoch)
 import Simple.JSON (class WriteForeign, writeJSON)
 import Test.BindingReplacement as Binding
+import Test.VerificationBundles as Verification
+import Perspectives.Authenticate (signDelta)
 import Test.Unit (TestSuite, suite, test)
 import Test.Unit.Assert (assert, equal)
 import Test.Unit.Main (runTest)
@@ -77,26 +80,29 @@ theSuite = suite "Predefined context scaffolding" do
       let deltas = scaffolding (PerspectivesUser "historical") id
       equal deltas (unwrap $ withoutPredefinedContextScaffolding $ peerTransaction deltas).deltas
 
-  test "recognizes ordered unmarked scaffolding for both predefined contexts" do
+  test "recognizes format-5 scaffolding for both predefined contexts" do
     for_ [ "TheWorld", "TheSocialEnvironment" ] \id -> do
       let
-        subject = ENR Binding.userType
+        subject = unwrap Binding.userType
+        subjectKind = "ENR"
+        deltaFormatVersion = 5
         contextType = Binding.contextType
         roleType = externalRoleType contextType
         roleInstance = RoleInstance $ id <> "$External"
         payloads =
-          [ writeJSON { subject, resourceKey: id, resourceVersion: 0, id: ContextInstance id, contextType, deltaType: "ConstructEmptyContext" }
-          , writeJSON { subject, resourceKey: unwrap roleInstance, resourceVersion: 0, id: ContextInstance id, contextType, roleType, roleInstance, deltaType: "ConstructExternalRole" }
-          , writeJSON { subject, resourceKey: unwrap roleInstance, resourceVersion: 0, contextInstance: ContextInstance id, contextType, roleType, roleInstance, deltaType: "AddExternalRole" }
+          [ writeJSON { deltaFormatVersion, universeEpoch: currentUniverseEpoch, deltaFamily: "UniverseContextDelta", subject, subjectKind, resourceKey: id, resourceVersion: 0, id: ContextInstance id, contextType, deltaType: "ConstructEmptyContext" }
+          , writeJSON { deltaFormatVersion, universeEpoch: currentUniverseEpoch, deltaFamily: "UniverseRoleDelta", subject, subjectKind, resourceKey: unwrap roleInstance, resourceVersion: 0, id: ContextInstance id, contextType, roleType, roleInstance, deltaType: "ConstructExternalRole" }
+          , writeJSON { deltaFormatVersion, universeEpoch: currentUniverseEpoch, deltaFamily: "ContextDelta", subject, subjectKind, resourceKey: unwrap roleInstance, resourceVersion: 0, contextInstance: ContextInstance id, contextType, roleType, roleInstance, deltaType: "AddExternalRole" }
           ]
       for_ payloads \payload ->
-        assert "Ordered unmarked scaffolding must be omitted too" $ isPredefinedContextScaffolding payload
+        assert "Scaffolding must be omitted" $ isPredefinedContextScaffolding payload
 
   test "preserves memberships, bindings, and external properties of predefined contexts" do
     let
       deltas =
         [ Binding.signed
-            { deltaFormatVersion: 2
+            { deltaFormatVersion: 5
+            , universeEpoch: currentUniverseEpoch
             , subject: "model://test.example#User@1.0"
             , subjectKind: "ENR"
             , resourceKey: "def:#member"
@@ -106,9 +112,11 @@ theSuite = suite "Predefined context scaffolding" do
             , roleInstance: RoleInstance "member"
             , roleType: "model://test.example#World$Member@1.0"
             , deltaType: "ConstructEmptyRole"
+            , deltaFamily: "UniverseRoleDelta"
             }
         , Binding.signed
-            { deltaFormatVersion: 2
+            { deltaFormatVersion: 5
+            , universeEpoch: currentUniverseEpoch
             , subject: "model://test.example#User@1.0"
             , subjectKind: "ENR"
             , resourceKey: "def:#member"
@@ -118,10 +126,12 @@ theSuite = suite "Predefined context scaffolding" do
             , roleInstance: RoleInstance "member"
             , roleType: "model://test.example#World$Member@1.0"
             , deltaType: "AddRoleInstancesToContext"
+            , deltaFamily: "ContextDelta"
             }
         , Binding.replacementDelta Binding.oldRemotePeer
         , Binding.signed
-            { deltaFormatVersion: 2
+            { deltaFormatVersion: 5
+            , universeEpoch: currentUniverseEpoch
             , subject: "model://test.example#User@1.0"
             , subjectKind: "ENR"
             , resourceKey: "def:#TheSocialEnvironment$External#model://test.example#External$MyIdentity"
@@ -131,6 +141,7 @@ theSuite = suite "Predefined context scaffolding" do
             , property: "model://test.example#External$MyIdentity@1.0"
             , values: [ Value "identity-file" ]
             , deltaType: "SetProperty"
+            , deltaFamily: "RolePropertyDelta"
             }
         ]
     equal deltas (unwrap $ withoutPredefinedContextScaffolding $ peerTransaction deltas).deltas
@@ -204,7 +215,8 @@ theSuite = suite "Predefined context scaffolding" do
         equal (Just $ EM.singleton secondAuthor info) (_.publicKeys <<< unwrap <$> Map.lookup firstDestination customized)
 
   test "incoming scaffolding neither accumulates nor imports incidental identities" $
-    Binding.withFixture Binding.oldRemotePeer [] [] do
+    -- Peer deltas must be signed: sign the property delta with the known key of local.
+    Verification.withSigningFixture true \key -> do
       EnumeratedRole subject <- lift $ getEnumeratedRole Binding.userType
       let
         grant (Perspective p) = Perspective p
@@ -213,25 +225,33 @@ theSuite = suite "Predefined context scaffolding" do
           }
         local = scaffolding (PerspectivesUser "def:#local") "TheWorld"
         incoming = scaffolding (PerspectivesUser "historical") "TheWorld"
-        propertyDelta = over SignedDelta (\d -> d { author = PerspectivesUser "local" }) $ Binding.signed
+        unsignedProperty = Binding.signed
           { resourceKey: unwrap Binding.visibleId <> "#" <> unwrap Binding.visibleProperty
           , resourceVersion: 2
           , deltaType: "SetProperty"
+          , deltaFamily: "RolePropertyDelta"
+          , deltaFormatVersion: 5
+          , universeEpoch: currentUniverseEpoch
+          , subjectKind: "ENR"
           , id: RoleInstance "visible"
           , roleType: Binding.visibleType
           , property: Binding.visibleProperty
           , values: [ Value "updated" ]
-          , subject: ENR Binding.userType
+          , subject: unwrap Binding.userType
+          , causal:
+              { epoch: currentCausalEpoch
+              , dot: { actor: writeJSON [ "local", "scaffolding-test-installation" ], counter: 1 }
+              , context: ([] :: Array { actor :: String, counter :: Int })
+              }
           }
+      propertyDelta <- over SignedDelta (\d -> d { author = PerspectivesUser "local" }) <$> signDelta (unwrap unsignedProperty).encryptedDelta
       lift do
         cacheInDomeinFile Binding.userType $ EnumeratedRole subject { perspectives = map grant subject.perspectives }
-        PerspectRol author <- getPerspectRol Binding.localPeer
-        void $ cacheEntity Binding.localPeer $ PerspectRol author { properties = Object.delete DEP.perspectivesUsersPublicKey author.properties }
         for_ local storeDeltaFromSignedDelta
-        setResourceVersion (unwrap Binding.visibleId <> "#" <> unwrap Binding.visibleProperty) 1
+        resetResourceVersion (unwrap Binding.visibleId <> "#" <> unwrap Binding.visibleProperty) 1
       let
         input = over TransactionForPeer
-          (\t -> t { publicKeys = EM.delete (PerspectivesUser "def:#local") t.publicKeys })
+          (\t -> t { publicKeys = EM.insert (PerspectivesUser "def:#local") { key, transportKey: "unused", deltas: [] } t.publicKeys })
           (peerTransaction $ incoming <> [ propertyDelta ])
       executeTransaction input
       PerspectRol role <- lift $ getPerspectRol Binding.visibleId
@@ -273,7 +293,8 @@ scaffolding author id =
     roleType = "model://test.example#World$External@1.0"
   in
     [ sign
-        { deltaFormatVersion: 2
+        { deltaFormatVersion: 5
+        , universeEpoch: currentUniverseEpoch
         , subject
         , subjectKind: "CR"
         , resourceKey: id
@@ -281,9 +302,11 @@ scaffolding author id =
         , id: ContextInstance id
         , contextType
         , deltaType: "ConstructEmptyContext"
+        , deltaFamily: "UniverseContextDelta"
         }
     , sign
-        { deltaFormatVersion: 2
+        { deltaFormatVersion: 5
+        , universeEpoch: currentUniverseEpoch
         , subject
         , subjectKind: "CR"
         , resourceKey: id <> "$External"
@@ -293,9 +316,11 @@ scaffolding author id =
         , roleType
         , roleInstance: RoleInstance $ id <> "$External"
         , deltaType: "ConstructExternalRole"
+        , deltaFamily: "UniverseRoleDelta"
         }
     , sign
-        { deltaFormatVersion: 2
+        { deltaFormatVersion: 5
+        , universeEpoch: currentUniverseEpoch
         , subject
         , subjectKind: "CR"
         , resourceKey: id <> "$External"
@@ -305,6 +330,7 @@ scaffolding author id =
         , roleType
         , roleInstance: RoleInstance $ id <> "$External"
         , deltaType: "AddExternalRole"
+        , deltaFamily: "ContextDelta"
         }
     ]
 

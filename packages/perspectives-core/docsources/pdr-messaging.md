@@ -188,6 +188,18 @@ type Warning = { message :: String, error :: String, externalRoleId :: String, c
 
 Non-restoration warnings have `externalRoleId = ""` and `contextName = ""`. Restoration notifications have `externalRoleId` set to the external role of the restored context and `contextName` set to its display name.
 
+Missing-resource repair uses a request queue with a separate, typed response AVar
+for each request. Concurrent fetches cannot consume one another's replies.
+Restoration runs with further automatic repair disabled in its fiber-local reader
+context, so incomplete history fails instead of recursively waiting on the same
+serial fixer. Ordinary lookups in other fibers retain automatic repair.
+
+If construction evidence has not arrived, repair reports the resource as
+unavailable and retains its roles, memberships, and bindings. It does not interpret
+absence as deletion or remove references. Incoming processing can therefore keep
+the failed transaction pending and retry it after further synchronization.
+Successful restoration still produces the navigation warning described above.
+
 Three helpers write to this array:
 
 ```purescript

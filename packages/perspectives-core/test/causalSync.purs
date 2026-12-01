@@ -10,9 +10,9 @@ import Prelude
 
 import Control.Monad.AvarMonadAsk as AA
 import Control.Monad.Error.Class (throwError, try)
-import Control.Monad.Reader (runReaderT)
+import Control.Monad.Reader (mapReaderT, runReaderT)
 import Control.Monad.Trans.Class (lift)
-import Data.Array (any, elem, find, head, length, mapMaybe, null)
+import Data.Array (any, elem, find, head, length, mapMaybe, null, reverse, sort, (..))
 import Data.List.NonEmpty as NonEmptyList
 import Data.Either (Either(..), isLeft)
 import Data.Foldable (for_)
@@ -59,9 +59,10 @@ import Perspectives.Persistence.API (addDocument_, deleteDatabase, documentsInRa
 import Perspectives.Persistence.CausalStore (CausalInstallationDoc(..), CausalRoleDoc(..), causalDatabaseName, ensureCausalEpoch, getCausalRole, recordCausalDelta, reserveCausalStamp)
 import Perspectives.Persistence.DeltaStore (getDeltasForResource, pruneDeltasThrough, storeDeltaFromSignedDelta)
 import Perspectives.Persistence.DeltaStoreTypes (DeltaStoreRecord(..))
-import Perspectives.Persistence.PendingTransactionStore (pendingTransactionDatabaseName)
+import Perspectives.Persistence.PendingTransactionStore (PendingTransactionRecord(..), blockedStatus, failedStatus, getAllPendingTransactions, maxFailedAttempts, pendingTransactionDatabaseName, recordFailedTransaction)
 import Perspectives.Persistence.QuarantineStore (QuarantinedTransaction(..), getQuarantinedTransactions, quarantineDatabaseName)
-import Perspectives.Persistence.ResourceVersionStore (getResourceVersion, setResourceVersion)
+import Perspectives.Persistence.ResourceVersionStore (getResourceVersion, resetResourceVersion, setResourceVersion)
+import Perspectives.Persistence.Types (withoutResourceRepair)
 import Perspectives.Persistent (forceSaveContext, forceSaveRole, getPerspectContext, getPerspectRol, saveEntiteit, tryGetPerspectContext, tryGetPerspectRol)
 import Perspectives.Representation.Class.Cacheable (cacheEntity)
 import Perspectives.Representation.ADT (ADT(..))
@@ -74,21 +75,24 @@ import Perspectives.Representation.TypeIdentifiers (EnumeratedPropertyType(..), 
 import Perspectives.Representation.Verbs (RoleVerb(..), RoleVerbList(..))
 import Perspectives.ResourceIdentifiers (takeGuid)
 import Perspectives.RoleAssignment (filledPointsTo)
-import Perspectives.RunMonadPerspectivesTransaction (exitContext, phase2)
+import Perspectives.RunMonadPerspectivesTransaction (exitContext, phase1, phase2)
 import Perspectives.RunPerspectives (runPerspectivesWithoutCouchdb)
 import Perspectives.SaveUserData (removeContextInstance, scheduleContextRemoval, scheduleRoleRemoval, setFirstBinding, synchronise)
 import Perspectives.ScheduledAssignment (ScheduledAssignment(..))
 import Perspectives.SideCar.PhantomTypedNewtypes (ModelUri(..))
 import Perspectives.StrippedDelta (stripResourceSchemes)
 import Perspectives.Sync.Causal (CausalStamp, Clock, currentCausalEpoch, readCausalStamp, validateCausalDelta)
-import Perspectives.Sync.ConstructionBaseline (sameResource, selectRoleBaseline)
+import Perspectives.Sync.ConstructionBaseline (sameResource, selectBootstrapContextConstruction, selectRoleBaseline)
+import Perspectives.Sync.ConstructionHistory (getRoleConstructionHistory)
 import Perspectives.Query.Interpreter.Dependencies (Dependency(..))
 import Perspectives.Sync.DeltaInTransaction (DeltaInTransaction(..))
-import Perspectives.Sync.HandleTransaction (Delta(..), executeDeltas, executeTransaction, executeUniverseRoleDelta)
+import Perspectives.Sync.HandleTransaction (Delta(..), TransactionOutcome(..), executeDeltas, executeTransaction, executeTransactionWithOutcome, executeUniverseRoleDelta)
+import Perspectives.Sync.PropertyHistory (conflictPrecedence)
+import Perspectives.Sync.PendingTransactions (DrainMode(..), discardPendingTransactionById, drainPendingTransactions, escalationDelay, isEscalated, pendingTransactionSummaries, restartPendingTransactionById, settleIncomingTransaction)
 import Perspectives.Sync.SignedDelta (SignedDelta(..))
 import Perspectives.Sync.Transaction (Transaction(..), createTransaction)
-import Perspectives.Sync.TransactionForPeer (TransactionForPeer(..), currentTransactionForPeer)
-import Perspectives.Sync.VersionedDelta (DeltaEnvelope(..), parseIncomingDelta, signVersionedDelta)
+import Perspectives.Sync.TransactionForPeer (TransactionForPeer(..), currentTransactionForPeer, withoutPredefinedContextScaffolding)
+import Perspectives.Sync.VersionedDelta (currentUniverseEpoch, DeltaEnvelope(..), parseIncomingDelta, signVersionedDelta)
 import Perspectives.TypesForDeltas (ContextDelta(..), RoleBindingDelta(..), RoleBindingDeltaType(..), RolePropertyDelta(..), RolePropertyDeltaType(..), UniverseContextDelta(..), UniverseRoleDelta(..), UniverseRoleDeltaType(..))
 import Simple.JSON (class WriteForeign, writeJSON)
 import Test.BindingReplacement as Binding
@@ -105,6 +109,105 @@ main = runTest theSuite
 
 theSuite :: TestSuite
 theSuite = suite "Causal role deletion and coordinated cutover" do
+  for_ [ "TheSocialEnvironment", "TheWorld" ] \name ->
+    test ("publication retains compatible bootstrap scaffolding for " <> name) $
+      withSigningFixture true \key -> do
+        prepare key
+        let
+          context = ContextInstance $ "def:#" <> name
+          external = RoleInstance $ unwrap context <> "$External"
+          database = "https://bootstrap.invalid/cw_bootstrap/"
+          publicContext = ContextInstance $ "pub:" <> database <> "#" <> name
+          publicExternal = RoleInstance $ unwrap publicContext <> "$External"
+          publicRole = RoleInstance $ "pub:" <> database <> "#visible"
+        histories <- map join $ for [ "local", "remote-old" ] \author -> do
+          constructor <- signPayload author
+            { deltaFormatVersion: 5
+            , universeEpoch: currentUniverseEpoch
+            , resourceKey: name
+            , resourceVersion: 0
+            , deltaType: "ConstructEmptyContext"
+            , deltaFamily: "UniverseContextDelta"
+            , id: name
+            , contextType: unwrap Binding.contextType
+            , subject: unwrap Binding.userType
+            , subjectKind: "ENR"
+            }
+          for [ "first", "second" ] \installation -> do
+            let actor = author <> "-" <> installation
+            creation <- constructionFor external true author (stamp actor 1 [])
+            membership <- membershipFor external true author 1 (stamp actor 2 [ dot actor 1 ])
+            pure { constructor, creation, membership }
+        lift do
+          void $ cacheEntity context $ PerspectContext defaultContextRecord
+            { id = context, buitenRol = external, pspType = Binding.contextType }
+          void $ cacheEntity external $ PerspectRol defaultRolRecord
+            { id = external, context = context, pspType = Binding.externalType }
+          for_ histories \h ->
+            for_ [ h.constructor, h.creation, h.membership ] storeDeltaFromSignedDelta
+        records <- lift $ getRoleConstructionHistory external
+        let selected = map (\(DeltaStoreRecord r) -> r.signedDelta) records
+        liftAff do
+          equal 3 (length selected)
+          assert "The triple must come from one compatible construction" $
+            any (\h -> sort selected == sort [ h.constructor, h.creation, h.membership ]) histories
+          equal
+            ( selectBootstrapContextConstruction context external Binding.externalType
+                (map _.constructor histories)
+                (histories >>= \h -> [ h.creation, h.membership ])
+            )
+            ( selectBootstrapContextConstruction context external Binding.externalType
+                (reverse $ map _.constructor histories)
+                (reverse $ histories >>= \h -> [ h.creation, h.membership ])
+            )
+          equal (Right Nothing) $
+            selectBootstrapContextConstruction context external Binding.externalType
+              []
+              (histories >>= \h -> [ h.creation, h.membership ])
+          for_ (head histories) \h -> do
+            let
+              incompatible = SignedDelta $ (unwrap h.constructor) { author = PerspectivesUser "unrelated" }
+            equal (Right Nothing) $
+              selectBootstrapContextConstruction context external Binding.externalType
+                [ incompatible ]
+                [ h.creation, h.membership ]
+        peerPacket <- packet selected
+        liftAff $ equal [] (unwrap $ withoutPredefinedContextScaffolding peerPacket).deltas
+        creation <- constructionFor Binding.visibleId false "local" (stamp "local" 1 [])
+        membership <- membershipFor Binding.visibleId false "local" 1 (stamp "local" 2 [ dot "local" 1 ])
+        let
+          publication = mapMaybe
+            ( \signed -> case parseIncomingDelta (unwrap signed).encryptedDelta of
+                Right (UniverseContextEnvelope (UniverseContextDelta d)) ->
+                  Just $ UCD signed $ UniverseContextDelta d { id = publicContext }
+                Right (UniverseRoleEnvelope (UniverseRoleDelta d)) ->
+                  Just $ URD signed $ UniverseRoleDelta d
+                    { id = publicContext
+                    , roleInstance = if d.deltaType == ConstructExternalRole then publicExternal else publicRole
+                    }
+                Right (ContextEnvelope (ContextDelta d)) ->
+                  Just $ CDD signed $ ContextDelta d
+                    { contextInstance = publicContext
+                    , roleInstance = if sameResource (unwrap d.roleInstance) (unwrap external) then publicExternal else publicRole
+                    }
+                _ -> Nothing
+            )
+            ( map (\(DeltaInTransaction d) -> d.delta) $ sortTransactionDeltas $
+                map (\delta -> DeltaInTransaction { users: [], delta }) (selected <> [ creation, membership ])
+            )
+        lift $ withDatabase "cw_bootstrap" \db ->
+          AA.modify \state -> state { databases = Object.insert database db state.databases }
+        executeDeltas publication
+        executeDeltas publication
+        lift do
+          forceSaveContext publicContext
+          forceSaveRole publicExternal
+          forceSaveRole publicRole
+        PerspectContext published <- lift $ getDocument database name
+        liftAff $ assert "The public context must contain the newly published role" $
+          elem publicRole (join $ Object.values published.rolInContext)
+        lift $ deleteDatabase "cw_bootstrap"
+
   test "construction serialisation excludes obsolete lifecycle removals and memberships" $
     withSigningFixture true \key -> do
       prepare key
@@ -112,10 +215,12 @@ theSuite = suite "Causal role deletion and coordinated cutover" do
       let
         external = RoleInstance $ unwrap Binding.contextId <> "$External"
       context <- signPayload "local"
-        { deltaFormatVersion: 4
+        { deltaFormatVersion: 5
+        , universeEpoch: currentUniverseEpoch
         , resourceKey: takeGuid $ unwrap Binding.contextId
         , resourceVersion: 0
         , deltaType: "ConstructEmptyContext"
+        , deltaFamily: "UniverseContextDelta"
         , id: takeGuid $ unwrap Binding.contextId
         , contextType: unwrap Binding.contextType
         , subject: unwrap Binding.userType
@@ -124,10 +229,12 @@ theSuite = suite "Causal role deletion and coordinated cutover" do
       oldExternalCreation <- constructionFor external true "local" (stamp "local" 1 [])
       oldExternalMembership <- membershipFor external true "local" 1 (stamp "local" 2 [ dot "local" 1 ])
       oldExternalRemoval <- signPayload "local"
-        { deltaFormatVersion: 4
+        { deltaFormatVersion: 5
+        , universeEpoch: currentUniverseEpoch
         , resourceKey: takeGuid $ unwrap external
         , resourceVersion: 2
         , deltaType: "RemoveExternalRoleInstance"
+        , deltaFamily: "UniverseRoleDelta"
         , id: takeGuid $ unwrap Binding.contextId
         , contextType: unwrap Binding.contextType
         , roleType: unwrap Binding.externalType
@@ -315,6 +422,196 @@ theSuite = suite "Causal role deletion and coordinated cutover" do
         equal 1 (length pending.rows)
         equal 1 roleVersion
         equal 1 propertyVersion
+
+  test "a blocked transaction is retried and removed once its gap has been filled" $
+    withSigningFixture true \key -> do
+      prepare key
+      third <- propertyChange "remote-old" 3 $ stamp "remote-old" 2 [ dot "remote-old" 1 ]
+      receive [ third ]
+      blocked <- lift getAllPendingTransactions
+      blockedVersion <- lift $ getResourceVersion History.propertyKey
+      liftAff do
+        equal 1 (length blocked)
+        equal 1 blockedVersion
+      second <- propertyChange "remote-old" 2 $ stamp "remote-old" 1 []
+      receive [ second ]
+      lift $ drainPendingTransactions AfterIncoming
+      remaining <- lift getAllPendingTransactions
+      version <- lift $ getResourceVersion History.propertyKey
+      liftAff do
+        equal 0 (length remaining)
+        equal 3 version
+
+  test "a chain of blocked transactions drains in a single call" $
+    withSigningFixture true \key -> do
+      prepare key
+      fourth <- propertyChange "remote-old" 4 $ stamp "remote-old" 3 [ dot "remote-old" 2 ]
+      third <- propertyChange "remote-old" 3 $ stamp "remote-old" 2 [ dot "remote-old" 1 ]
+      receive [ fourth ]
+      receive [ third ]
+      blocked <- lift getAllPendingTransactions
+      liftAff $ equal 2 (length blocked)
+      second <- propertyChange "remote-old" 2 $ stamp "remote-old" 1 []
+      receive [ second ]
+      lift $ drainPendingTransactions AfterIncoming
+      remaining <- lift getAllPendingTransactions
+      version <- lift $ getResourceVersion History.propertyKey
+      liftAff do
+        equal 0 (length remaining)
+        equal 4 version
+
+  test "a redelivered blocked transaction keeps a single pending record" $
+    withSigningFixture true \key -> do
+      prepare key
+      third <- propertyChange "remote-old" 3 $ stamp "remote-old" 2 [ dot "remote-old" 1 ]
+      incoming <- packet [ third ]
+      executeTransaction incoming
+      executeTransaction incoming
+      pending <- lift $ pendingTransactionDatabaseName >>= \db -> documentsInRange db "" "\xFFFF"
+      liftAff $ equal 1 (length pending.rows)
+
+  test "failed transactions are kept, stop being retried, and are retried at startup" $
+    withSigningFixture true \key -> do
+      prepare key
+      second <- propertyChange "remote-old" 2 $ stamp "remote-old" 1 []
+      incoming <- packet [ second ]
+      for_ (1 .. maxFailedAttempts) \_ -> lift $ recordFailedTransaction incoming "simulated failure"
+      failed <- lift getAllPendingTransactions
+      liftAff case failed of
+        [ PendingTransactionRecord r ] -> do
+          equal maxFailedAttempts r.attempts
+          equal failedStatus r.status
+          equal (Just "simulated failure") r.lastError
+        _ -> assert "Expected exactly one pending record" false
+      lift $ drainPendingTransactions AfterIncoming
+      notRetried <- lift $ getResourceVersion History.propertyKey
+      liftAff $ equal 1 notRetried
+      lift $ drainPendingTransactions AtStartup
+      remaining <- lift getAllPendingTransactions
+      version <- lift $ getResourceVersion History.propertyKey
+      liftAff do
+        equal 0 (length remaining)
+        equal 2 version
+
+  test "a failed transaction that turns out to be blocked keeps a single pending record" $
+    withSigningFixture true \key -> do
+      prepare key
+      third <- propertyChange "remote-old" 3 $ stamp "remote-old" 2 [ dot "remote-old" 1 ]
+      incoming <- packet [ third ]
+      lift $ recordFailedTransaction incoming "simulated failure"
+      lift $ drainPendingTransactions AfterIncoming
+      records <- lift getAllPendingTransactions
+      liftAff case records of
+        [ PendingTransactionRecord r ] -> do
+          equal blockedStatus r.status
+          equal 1 r.attempts
+          assert "The retry must record the gap" (not $ null r.missingDeltas)
+        _ -> assert "Expected exactly one pending record" false
+
+  test "an execution failure is stored as a pending record instead of being lost" $
+    withSigningFixture true \key -> do
+      prepare key
+      second <- propertyChange "remote-old" 2 $ stamp "remote-old" 1 []
+      incoming <- packet [ second ]
+      done <- lift $ settleIncomingTransaction incoming (Left $ error "simulated crash")
+      stored <- lift getAllPendingTransactions
+      liftAff do
+        assert "A failed transaction must not be reported as handled" (not done)
+        equal 1 (length stored)
+      executed <- lift $ settleIncomingTransaction incoming (Right Executed)
+      remaining <- lift getAllPendingTransactions
+      liftAff do
+        assert "An executed transaction is handled" executed
+        equal 0 (length remaining)
+
+  test "a cross-author chain of blocked transactions drains completely (§10.8 test 3)" $
+    withSigningFixture true \key -> do
+      prepare key
+      fourth <- propertyChange "local" 4 $ stamp "local" 2 [ dot "local" 1, dot "remote-old" 1 ]
+      third <- propertyChange "remote-old" 3 $ stamp "remote-old" 1 [ dot "local" 1 ]
+      receive [ fourth ]
+      receive [ third ]
+      blocked <- lift getAllPendingTransactions
+      liftAff $ equal 2 (length blocked)
+      second <- propertyChange "local" 2 $ stamp "local" 1 []
+      receive [ second ]
+      lift $ drainPendingTransactions AfterIncoming
+      remaining <- lift getAllPendingTransactions
+      version <- lift $ getResourceVersion History.propertyKey
+      liftAff do
+        equal 0 (length remaining)
+        equal 4 version
+
+  test "escalation is derived from a pending record's status, gaps and age (§10.7)" $
+    withSigningFixture true \key -> do
+      prepare key
+      third <- propertyChange "remote-old" 3 $ stamp "remote-old" 2 [ dot "remote-old" 1 ]
+      receive [ third ]
+      blocked <- lift getAllPendingTransactions
+      liftAff case blocked of
+        [ record@(PendingTransactionRecord r) ] -> case r.blockedSince of
+          Nothing -> assert "A blocked record must remember when it was first stored" false
+          Just since -> do
+            assert "A recently blocked record is not escalated" $ not $ isEscalated since record
+            assert "A record blocked for a day is escalated" $ isEscalated (since + escalationDelay) record
+            assert "A blocked record without known gaps is not escalated"
+              $ not
+              $ isEscalated (since + escalationDelay) (PendingTransactionRecord r { missingDeltas = [] })
+            assert "A failed record is escalated immediately" $ isEscalated since (PendingTransactionRecord r { status = failedStatus })
+        _ -> assert "Expected exactly one pending record" false
+      summaries <- lift pendingTransactionSummaries
+      liftAff case summaries of
+        [ summary ] -> do
+          equal blockedStatus summary.status
+          assert "A fresh blocked record is not reported as escalated" $ not summary.escalated
+          assert "The summary lists the missing deltas" $ not $ null summary.missingDeltas
+        _ -> assert "Expected exactly one summary" false
+
+  test "a user retry restarts a failed record so that the next drain retries it (§10.7)" $
+    withSigningFixture true \key -> do
+      prepare key
+      second <- propertyChange "remote-old" 2 $ stamp "remote-old" 1 []
+      incoming <- packet [ second ]
+      for_ (1 .. maxFailedAttempts) \_ -> lift $ recordFailedTransaction incoming "simulated failure"
+      failed <- lift getAllPendingTransactions
+      docId <- case failed of
+        [ PendingTransactionRecord r ] -> pure r._id
+        _ -> throwError $ error "Expected exactly one pending record"
+      unknown <- lift $ restartPendingTransactionById "no-such-record"
+      restarted <- lift $ restartPendingTransactionById docId
+      records <- lift getAllPendingTransactions
+      liftAff do
+        assert "Restarting an unknown record reports false" $ not unknown
+        assert "Restarting a known record reports true" restarted
+        case records of
+          [ PendingTransactionRecord r ] -> do
+            equal blockedStatus r.status
+            equal 0 r.attempts
+            assert "A restart resets the escalation clock" $ isJust r.blockedSince
+            equal 0 r.historyRequests
+          _ -> assert "Expected exactly one pending record" false
+      lift $ drainPendingTransactions AfterIncoming
+      remaining <- lift getAllPendingTransactions
+      version <- lift $ getResourceVersion History.propertyKey
+      liftAff do
+        equal 0 (length remaining)
+        equal 2 version
+
+  test "a user discard removes a pending record (§10.7)" $
+    withSigningFixture true \key -> do
+      prepare key
+      third <- propertyChange "remote-old" 3 $ stamp "remote-old" 2 [ dot "remote-old" 1 ]
+      receive [ third ]
+      blocked <- lift getAllPendingTransactions
+      docId <- case blocked of
+        [ PendingTransactionRecord r ] -> pure r._id
+        _ -> throwError $ error "Expected exactly one pending record"
+      lift $ discardPendingTransactionById docId
+      remaining <- lift getAllPendingTransactions
+      version <- lift $ getResourceVersion History.propertyKey
+      liftAff do
+        equal 0 (length remaining)
+        equal 1 version
 
   test "membership alone cannot establish a high-version construction baseline" $
     withSigningFixture true \key -> do
@@ -522,6 +819,71 @@ theSuite = suite "Causal role deletion and coordinated cutover" do
         assert "A concurrent edit must retain the role" present
         equal [ Value "changed" ] value
 
+  -- I-4/I-5: "remote-old" wins a conflict at version 2 over "local"; "local" then builds
+  -- version 3 (a relative AddProperty) on its own losing write. Every delivery order
+  -- must converge on the fold of the winners: remote's v2 followed by local's v3.
+  for_
+    [ { name: "winner first", order: [ "remote2", "local2", "local3" ] }
+    , { name: "late winner after a relative follow-up", order: [ "local2", "local3", "remote2" ] }
+    , { name: "late winner between", order: [ "local2", "remote2", "local3" ] }
+    ]
+    \scenario ->
+      test ("property conflicts converge regardless of delivery order (" <> scenario.name <> ")") $
+        withSigningFixture true \key -> do
+          prepare key
+          remote2 <- propertyOperation "remote-old" 2 "SetProperty" [ "x" ] $ stamp "remote-old" 1 []
+          local2 <- propertyOperation "local" 2 "SetProperty" [ "y" ] $ stamp "local" 1 []
+          local3 <- propertyOperation "local" 3 "AddProperty" [ "z" ] $ stamp "local" 2 [ dot "local" 1 ]
+          let
+            pick = case _ of
+              "remote2" -> remote2
+              "local2" -> local2
+              _ -> local3
+          for_ scenario.order \name -> receive [ pick name ]
+          value <- lift (Binding.visibleId ##= getProperty Binding.visibleProperty)
+          version <- lift $ getResourceVersion History.propertyKey
+          records <- lift $ getDeltasForResource History.propertyKey
+          liftAff do
+            equal [ Value "x", Value "z" ] (sort value)
+            equal 3 version
+            assert "The losing write must not stay applied"
+              $ isJust
+              $ find (\(DeltaStoreRecord r) -> (unwrap r.signedDelta).encryptedDelta == (unwrap local2).encryptedDelta && not r.applied) records
+            assert "The winning write must be applied"
+              $ isJust
+              $ find (\(DeltaStoreRecord r) -> (unwrap r.signedDelta).encryptedDelta == (unwrap remote2).encryptedDelta && r.applied) records
+
+  test "a late conflict loser below the local version stays outdated" $
+    withSigningFixture true \key -> do
+      prepare key
+      remote2 <- propertyOperation "remote-old" 2 "SetProperty" [ "x" ] $ stamp "remote-old" 1 []
+      remote3 <- propertyOperation "remote-old" 3 "AddProperty" [ "w" ] $ stamp "remote-old" 2 [ dot "remote-old" 1 ]
+      local2 <- propertyOperation "local" 2 "SetProperty" [ "y" ] $ stamp "local" 1 []
+      receive [ remote2 ]
+      receive [ remote3 ]
+      receive [ local2 ]
+      value <- lift (Binding.visibleId ##= getProperty Binding.visibleProperty)
+      records <- lift $ getDeltasForResource History.propertyKey
+      liftAff do
+        equal [ Value "w", Value "x" ] (sort value)
+        assert "A late loser is kept as outdated evidence"
+          $ isJust
+          $ find (\(DeltaStoreRecord r) -> (unwrap r.signedDelta).encryptedDelta == (unwrap local2).encryptedDelta && not r.applied && r.disposition == Just "Outdated") records
+
+  -- I-13: two different deltas of one author at one version (counter loss) are ordered by
+  -- their signed content, so the outcome does not depend on arrival order.
+  for_ [ true, false ] \firstX ->
+    test ("same-author conflicts at one version are resolved independently of arrival order (" <> (if firstX then "x first" else "y first") <> ")") $
+      withSigningFixture true \key -> do
+        prepare key
+        x <- propertyOperation "remote-old" 2 "SetProperty" [ "x" ] $ stamp "remote-old" 1 []
+        y <- propertyOperation "remote-old" 2 "SetProperty" [ "y" ] $ stamp "remote-old" 2 []
+        receive [ if firstX then x else y ]
+        receive [ if firstX then y else x ]
+        value <- lift (Binding.visibleId ##= getProperty Binding.visibleProperty)
+        let expected = if conflictPrecedence x y == GT then [ Value "x" ] else [ Value "y" ]
+        liftAff $ equal expected value
+
   test "a concurrent write arriving after deletion restores the role and its property" $
     withSigningFixture true \key -> do
       prepare key
@@ -569,6 +931,98 @@ theSuite = suite "Causal role deletion and coordinated cutover" do
         equal [] state.deletions
         assert "Rejected deletion must leave the role intact" present
 
+  test "an unauthorised role construction fails the transaction and leaves no trace (I-12)" $
+    withSigningFixture true \key -> do
+      prepare key
+      EnumeratedRole metadata <- lift $ getEnumeratedRole Binding.userType
+      let revoke (Perspective p) = Perspective p { roleVerbs = EM.empty }
+      lift $ cacheInDomeinFile Binding.userType $ EnumeratedRole metadata { perspectives = map revoke metadata.perspectives }
+      let
+        intruder = RoleInstance "def:#unauthorised-role"
+        intruderKey = takeGuid $ unwrap intruder
+      construction <- constructionFor intruder false "local" (stamp "local" 1 [])
+      result <- try $ receive [ construction ]
+      version <- lift $ getResourceVersion intruderKey
+      stored <- lift $ getDeltasForResource intruderKey
+      present <- isJust <$> lift (tryGetPerspectRol intruder)
+      liftAff do
+        assert "An unauthorised construction must fail, so the transaction stays pending" $ isLeft result
+        equal 0 version
+        assert "An unauthorised construction must not be recorded as applied" $ null stored
+        assert "An unauthorised construction must not create the role" $ not present
+
+  for_ [ SetFirstBinding, ReplaceBinding ] \deltaType ->
+    test ("a missing filler keeps " <> show deltaType <> " pending until it can apply") $
+      withSigningFixture true \key -> do
+        prepare key
+        EnumeratedRole metadata <- lift $ getEnumeratedRole Binding.userType
+        let
+          grant (Perspective p) = Perspective p
+            { roleVerbs = EM.singleton (ContextState $ StateIdentifier $ unwrap Binding.contextType)
+                (Including [ Create, CreateAndFill, Fill, Remove ])
+            }
+          missing = RoleInstance "def:#late-binding-filler"
+          bindingKey = unwrap Binding.visibleId <> "#binding"
+          original = if deltaType == ReplaceBinding then Just Binding.localPeer else Nothing
+        lift do
+          cacheInDomeinFile Binding.userType $ EnumeratedRole metadata { perspectives = map grant metadata.perspectives }
+          PerspectRol role <- getPerspectRol Binding.visibleId
+          void $ cacheEntity Binding.visibleId $ PerspectRol role { binding = original }
+        binding <- signVersionedDelta $ stripResourceSchemes $ RoleBindingDelta
+          { filled: Binding.visibleId
+          , filledType: Binding.visibleType
+          , filler: Just missing
+          , fillerType: Just Binding.visibleType
+          , oldFiller: original
+          , oldFillerType: if deltaType == ReplaceBinding then Just $ EnumeratedRoleType DEP.perspectivesUsers else Nothing
+          , deltaType
+          , subject: ENR Binding.userType
+          , resourceKey: bindingKey
+          , resourceVersion: 1
+          }
+        incoming <- packet [ binding ]
+        result <- try $ mapReaderT withoutResourceRepair $ executeTransactionWithOutcome incoming
+        done <- lift $ settleIncomingTransaction incoming result
+        pending <- lift getAllPendingTransactions
+        version <- lift $ getResourceVersion bindingKey
+        stored <- lift $ getDeltasForResource bindingKey
+        PerspectRol unchanged <- lift $ getPerspectRol Binding.visibleId
+        liftAff do
+          assert "Missing filler must fail execution" $ isLeft result
+          assert "The transaction must remain pending" $ not done
+          equal 1 (length pending)
+          equal 0 version
+          assert "An unapplied binding must not be recorded as Applied" $ null stored
+          equal original unchanged.binding
+        lift $ void $ cacheEntity missing $ PerspectRol defaultRolRecord
+          { id = missing, context = Binding.contextId, pspType = Binding.visibleType }
+        outcome <- executeTransactionWithOutcome incoming
+        phase1 false (ENR Binding.userType) unit
+        handled <- lift $ settleIncomingTransaction incoming (Right outcome)
+        remaining <- lift getAllPendingTransactions
+        appliedVersion <- lift $ getResourceVersion bindingKey
+        PerspectRol applied <- lift $ getPerspectRol Binding.visibleId
+        liftAff do
+          assert "The retry succeeds once its filler exists" handled
+          equal 0 (length remaining)
+          equal 1 appliedVersion
+          equal (Just missing) applied.binding
+
+  test "the resource version store never lowers a version without an explicit reset (I-11)" $
+    Binding.withFixture Binding.localPeer [] [] do
+      let key = "def:#monotonic-version"
+      lift $ setResourceVersion key 5
+      lift $ setResourceVersion key 3
+      afterLowering <- lift $ getResourceVersion key
+      lift $ setResourceVersion key 7
+      afterRaising <- lift $ getResourceVersion key
+      lift $ resetResourceVersion key 2
+      afterReset <- lift $ getResourceVersion key
+      liftAff do
+        equal 5 afterLowering
+        equal 7 afterRaising
+        equal 2 afterReset
+
   test "reserves persistent installation-specific counters across role storage aliases" $
     Binding.withFixture Binding.localPeer [] [] do
       installation <- lift ensureCausalEpoch
@@ -595,6 +1049,7 @@ theSuite = suite "Causal role deletion and coordinated cutover" do
         , property: Binding.visibleProperty
         , values: [ Value "changed" ]
         , subject: ENR Binding.userType
+        , provenance: Nothing
         }
       binding <- signVersionedDelta $ RoleBindingDelta
         { resourceKey: unwrap Binding.visibleId <> "#binding"
@@ -639,7 +1094,8 @@ theSuite = suite "Causal role deletion and coordinated cutover" do
       selfCovered <- propertyChange "local" 2 $ stamp "local" 1 [ dot "local" 1 ]
       let
         missing = Binding.signed
-          { deltaFormatVersion: 4
+          { deltaFormatVersion: 5
+          , universeEpoch: currentUniverseEpoch
           , id: "visible"
           , property: unwrap Binding.visibleProperty
           }
@@ -670,6 +1126,24 @@ theSuite = suite "Causal role deletion and coordinated cutover" do
         for_ quarantined \(QuarantinedTransaction doc) -> do
           assert "Quarantine must be persistent" $ isJust doc._rev
           equal [ modification ] (unwrap doc.transaction).deltas
+
+  test "transactions from another or no Perspectives Universe are rejected without side effects or quarantine" $
+    withSigningFixture true \key -> do
+      prepare key
+      modification <- propertyChange "local" 2 $ stamp "local" 1 []
+      incoming <- packet [ modification ]
+      outcomes <- for [ Nothing, Just "another-universe" ] \epoch ->
+        executeTransactionWithOutcome $ TransactionForPeer (unwrap incoming) { universeEpoch = epoch }
+      quarantined <- lift getQuarantinedTransactions
+      version <- lift $ getResourceVersion History.propertyKey
+      value <- lift (Binding.visibleId ##= getProperty Binding.visibleProperty)
+      liftAff do
+        for_ outcomes \outcome -> assert "A foreign universe must be rejected" $ case outcome of
+          Rejected reason -> contains (Pattern "outside the current Perspectives Universe") reason
+          _ -> false
+        equal 0 (length quarantined)
+        equal 1 version
+        equal [ Value "visible-value" ] value
 
   test "a conflicting persisted epoch is an explicit failure, not a successful receive" $
     Binding.withFixture Binding.localPeer [] [] do
@@ -705,15 +1179,20 @@ signPayload author payload = do
   pure $ SignedDelta signed { author = PerspectivesUser author }
 
 propertyChange :: String -> Int -> CausalStamp -> MonadPerspectivesTransaction SignedDelta
-propertyChange author version causal = signPayload author
-  { deltaFormatVersion: 4
+propertyChange author version causal = propertyOperation author version "SetProperty" [ "changed" ] causal
+
+propertyOperation :: String -> Int -> String -> Array String -> CausalStamp -> MonadPerspectivesTransaction SignedDelta
+propertyOperation author version deltaType values causal = signPayload author
+  { deltaFormatVersion: 5
+  , universeEpoch: currentUniverseEpoch
   , resourceKey: History.propertyKey
   , resourceVersion: version
-  , deltaType: "SetProperty"
+  , deltaType
+  , deltaFamily: "RolePropertyDelta"
   , id: "visible"
   , roleType: unwrap Binding.visibleType
   , property: unwrap Binding.visibleProperty
-  , values: [ Value "changed" ]
+  , values: map Value values
   , subject: unwrap Binding.otherUserType
   , subjectKind: "ENR"
   , causal
@@ -721,10 +1200,12 @@ propertyChange author version causal = signPayload author
 
 roleDeletion :: CausalStamp -> MonadPerspectivesTransaction SignedDelta
 roleDeletion causal = signPayload "local"
-  { deltaFormatVersion: 4
+  { deltaFormatVersion: 5
+  , universeEpoch: currentUniverseEpoch
   , resourceKey: unwrap Binding.visibleId
   , resourceVersion: 2
   , deltaType: "RemoveRoleInstance"
+  , deltaFamily: "UniverseRoleDelta"
   , id: takeGuid $ unwrap Binding.contextId
   , contextType: unwrap Binding.contextType
   , roleType: unwrap Binding.visibleType
@@ -736,10 +1217,12 @@ roleDeletion causal = signPayload "local"
 
 constructionFor :: RoleInstance -> Boolean -> String -> CausalStamp -> MonadPerspectivesTransaction SignedDelta
 constructionFor role external author causal = signPayload author
-  { deltaFormatVersion: 4
+  { deltaFormatVersion: 5
+  , universeEpoch: currentUniverseEpoch
   , resourceKey: takeGuid $ unwrap role
   , resourceVersion: 0
   , deltaType: if external then "ConstructExternalRole" else "ConstructEmptyRole"
+  , deltaFamily: "UniverseRoleDelta"
   , id: takeGuid $ if external then deconstructBuitenRol $ unwrap role else unwrap Binding.contextId
   , contextType: unwrap Binding.contextType
   , roleType: unwrap $ if external then Binding.externalType else Binding.visibleType
@@ -753,10 +1236,12 @@ constructionFor role external author causal = signPayload author
 
 membershipFor :: RoleInstance -> Boolean -> String -> Int -> CausalStamp -> MonadPerspectivesTransaction SignedDelta
 membershipFor role external author version causal = signPayload author
-  { deltaFormatVersion: 4
+  { deltaFormatVersion: 5
+  , universeEpoch: currentUniverseEpoch
   , resourceKey: takeGuid $ unwrap role
   , resourceVersion: version
   , deltaType: if external then "AddExternalRole" else "AddRoleInstancesToContext"
+  , deltaFamily: "ContextDelta"
   , contextInstance: takeGuid $ if external then deconstructBuitenRol $ unwrap role else unwrap Binding.contextId
   , contextType: unwrap Binding.contextType
   , roleType: unwrap $ if external then Binding.externalType else Binding.visibleType
@@ -812,29 +1297,38 @@ prepare key = do
     { resourceKey: unwrap Binding.visibleId
     , resourceVersion: 0
     , deltaType: "ConstructEmptyRole"
+    , deltaFamily: "UniverseRoleDelta"
+    , deltaFormatVersion: 5
+    , universeEpoch: currentUniverseEpoch
+    , subjectKind: "ENR"
     , id: ContextInstance $ takeGuid $ unwrap Binding.contextId
     , contextType: Binding.contextType
     , roleType: Binding.visibleType
     , roleInstance: RoleInstance "visible"
-    , subject: ENR Binding.userType
+    , subject: unwrap Binding.userType
     }
   initial <- signPayload "local"
     { resourceKey: History.propertyKey
     , resourceVersion: 1
     , deltaType: "SetProperty"
+    , deltaFamily: "RolePropertyDelta"
+    , deltaFormatVersion: 5
+    , universeEpoch: currentUniverseEpoch
+    , subjectKind: "ENR"
     , id: RoleInstance "visible"
     , roleType: Binding.visibleType
     , property: Binding.visibleProperty
     , values: [ Value "visible-value" ]
-    , subject: ENR Binding.userType
+    , subject: unwrap Binding.userType
     }
   for_ [ { key: unwrap Binding.visibleId, signed: creation }, { key: History.propertyKey, signed: initial } ] \baseline -> do
     lift $ storeDeltaFromSignedDelta baseline.signed
     records <- lift $ getDeltasForResource baseline.key
     for_ (find (\(DeltaStoreRecord r) -> r.signedDelta == baseline.signed) records) \(DeltaStoreRecord r) ->
       lift $ pruneDeltasThrough baseline.key 1 r._id
-    lift $ setResourceVersion baseline.key 1
-  lift $ storeDeltaFromSignedDelta $ Binding.membershipDelta Binding.visibleId
+    lift $ resetResourceVersion baseline.key 1
+  membership <- membershipFor Binding.visibleId false "local" 1 (stamp "local" 1 [])
+  lift $ storeDeltaFromSignedDelta membership
   lift $ void $ saveEntiteit Binding.contextId
   lift $ void $ saveEntiteit Binding.visibleId
 

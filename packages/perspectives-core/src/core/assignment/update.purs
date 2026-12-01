@@ -45,7 +45,7 @@ import Data.Array (concat, difference, elemIndex, filter, filterA, foldMap, nub,
 import Data.Array (head) as ARR
 import Data.Either (Either(..))
 import Data.Foldable (for_)
-import Data.Maybe (Maybe(..), fromMaybe, isJust, maybe)
+import Data.Maybe (Maybe(..), fromMaybe, isJust, isNothing, maybe)
 import Data.MediaType (MediaType(..))
 import Data.Monoid.Disj (Disj(..))
 import Data.Newtype (ala, over, unwrap)
@@ -54,9 +54,11 @@ import Data.Tuple (Tuple(..), fst)
 import Effect.Class (liftEffect)
 import Effect.Exception (error)
 import Foreign (Foreign)
-import Foreign.Object (empty, lookup)
+import Foreign.Object (lookup)
 import Partial.Unsafe (unsafePartial)
 import Persistence.Attachment (class Attachment)
+import Perspectives.Assignment.PropertyBearingRole (RoleProp(..), getPropertyBearingRoleInstance)
+import Perspectives.Checking.PropertyProvenance (findPropertyProvenance, verbsForPropertyDeltaType)
 import Perspectives.CollectAffectedContexts (aisInPropertyDelta, usersWithPerspectiveOnRoleInstance)
 import Perspectives.ContextAndRole (addRol_property, changeContext_me, changeContext_preferredUserRoleType, context_pspType, context_rolInContext, deleteRol_property, modifyContext_rolInContext, popContext_state, popRol_state, pushContext_state, pushRol_state, removeRol_property, rol_context, rol_pspType, setRol_property)
 import Perspectives.CoreTypes (class Persistent, InformedAssumption(..), LogLevel(..), LogTopic(..), MonadPerspectives, MonadPerspectivesTransaction, Updater, (###=), (##=), (##>), (##>>))
@@ -67,9 +69,9 @@ import Perspectives.Error.Boundaries (handlePerspectContextError, handlePerspect
 import Perspectives.Error.Pretty (humanizePerspectivesWarning)
 import Perspectives.Identifiers (startsWithSegments, typeUri2LocalName_, typeUri2couchdbFilename)
 import Perspectives.InstanceRepresentation (PerspectContext, PerspectRol(..))
-import Perspectives.Instances.ObjectGetters (binding_, contextType, getProperty, roleType, roleType_)
+import Perspectives.Instances.ObjectGetters (contextType, getProperty, roleType, roleType_)
 import Perspectives.Instances.Values (parsePerspectivesFile, writePerspectivesFile)
-import Perspectives.Logging (debugResource, logWhen, traceDelta, warnResource)
+import Perspectives.Logging (debugResource, infoResource, logWhen, traceDelta, warnAuth, warnResource)
 import Perspectives.Persistence.API (toFile)
 import Perspectives.Persistence.DeltaStore (getDeltasForResourceByDeltaType)
 import Perspectives.Persistence.DeltaStoreTypes (DeltaStoreRecord(..))
@@ -77,21 +79,20 @@ import Perspectives.Persistence.PropertyHistoryStore (storeLocalDeltaWithHistory
 import Perspectives.Persistence.ResourceVersionStore (incrementResourceVersion)
 import Perspectives.Persistent (addAttachment, getPerspectContext, getPerspectRol, saveEntiteit_)
 import Perspectives.Persistent (saveEntiteit) as Instances
+import Perspectives.PerspectivesState (getPerspectivesUser)
 import Perspectives.Query.UnsafeCompiler (getPropertyFromTelescope)
-import Perspectives.Representation.ADT (ADT(..))
 import Perspectives.Representation.Class.Cacheable (EnumeratedPropertyType, EnumeratedRoleType(..), cacheEntity)
-import Perspectives.Representation.Class.Role (allLocallyRepresentedProperties)
 import Perspectives.Representation.InstanceIdentifiers (ContextInstance, RoleInstance, Value(..))
-import Perspectives.Representation.TypeIdentifiers (PropertyType(..), RoleType, StateIdentifier(..))
+import Perspectives.Representation.TypeIdentifiers (RoleType, StateIdentifier(..))
 import Perspectives.ResourceIdentifiers (databaseLocation, resourceIdentifier2DocLocator)
 import Perspectives.Sidecar.ToReadable (toReadable)
 import Perspectives.StrippedDelta (stripResourceSchemes)
-import Perspectives.Sync.DeltaInTransaction (DeltaInTransaction(..))
 import Perspectives.Sync.ConstructionBaseline (selectRoleConstruction)
+import Perspectives.Sync.DeltaInTransaction (DeltaInTransaction(..))
 import Perspectives.Sync.SignedDelta (SignedDelta)
-import Perspectives.Sync.VersionedDelta (signVersionedDelta)
 import Perspectives.Sync.Transaction (Transaction(..))
-import Perspectives.Types.ObjectGetters (getRoleAspectSpecialisations, hasPerspectiveOnRole, isUnlinked_, propertyAliases)
+import Perspectives.Sync.VersionedDelta (signVersionedDelta)
+import Perspectives.Types.ObjectGetters (getRoleAspectSpecialisations, hasPerspectiveOnRole, isUnlinked_)
 import Perspectives.TypesForDeltas (ContextDelta(..), ContextDeltaType(..), RolePropertyDelta(..), RolePropertyDeltaType(..))
 import Perspectives.Warning (PerspectivesWarning(..))
 import Simple.JSON (class WriteForeign)
@@ -292,7 +293,7 @@ addProperty rids propertyName valuesAndDeltas = case ARR.head rids of
           \(propertyBearingInstanceRole :: PerspectRol) -> do
             -- TODO: Only when the property is not Local!
             deltas <- for valuesAndDeltas \(Tuple value msignedDelta) -> do
-              delta <- case msignedDelta of
+              case msignedDelta of
                 Nothing -> do
                   -- Create a delta for each value. The delta is in terms of the 
                   -- replacement property (if any), because that describes the structural change.
@@ -307,10 +308,10 @@ addProperty rids propertyName valuesAndDeltas = case ARR.head rids of
                     , subject
                     , resourceKey: rkey
                     , resourceVersion: rversion
+                    , provenance: Nothing
                     }
-                  signVersionedDelta (stripResourceSchemes delta)
-                Just signedDelta -> pure signedDelta
-              pure (Tuple (unwrap value) delta)
+                  pure $ Left delta
+                Just signedDelta -> pure $ Right signedDelta
             -- Save the property values in the role instance. Do this now because it will affect computing the users.
             -- Apply all changes to the role and then save it:
             --  - change the property values in one go
@@ -327,43 +328,14 @@ addProperty rids propertyName valuesAndDeltas = case ARR.head rids of
               propertyName
               replacementProperty
               (rol_pspType propertyBearingInstanceRole)
-            void $ for deltas \(Tuple _ delta) ->
-              -- TODO: For a Private property, remove users that are not another installation of the own user.
-              -- NOTICE: probably self-synchronisation (keeping installations of the same user up to date) currently doesn't work.
-              addDelta (DeltaInTransaction { users, delta: delta })
+            -- TODO: For a Private property, remove users that are not another installation of the own user.
+            -- NOTICE: probably self-synchronisation (keeping installations of the same user up to date) currently doesn't work.
+            for_ deltas (shipPropertyDelta users)
             -- Look for requests for the original property AND the replacement property (if any).
             (lift $ findPropertyRequests propertyBearingInstance propertyName) >>= addCorrelationIdentifiersToTransactie
             (lift $ findPropertyRequests propertyBearingInstance replacementProperty) >>= addCorrelationIdentifiersToTransactie
             readablePropertyName <- lift $ toReadable propertyName
             lift $ debugResource ("addProperty: add to property " <> unwrap readablePropertyName <> " values " <> show values)
-
--- | Get the property bearing role individual in the chain.
--- | If the property is defined on role instance's type (either directly or by Aspect), return it; otherwise
--- | recursively apply this function to its binding.
--- | Takes (aspect) property replacements into consideration.
-getPropertyBearingRoleInstance :: EnumeratedPropertyType -> RoleInstance -> MonadPerspectives (Maybe RoleProp)
-getPropertyBearingRoleInstance prop roleId = do
-  tp <- roleId ##>> roleType
-  -- NOTE. UP TILL version v0.20.0 we have a very specific problem with the external roles of the specialisations
-  -- of model:System$Model. These roles are fetched before the models themselves are fetched; indeed, we don't mean to 
-  -- get the models until the end user explicitly asks for it.
-  -- This situation will go away in the next version.
-  aliases <- catchError (propertyAliases tp)
-    \e -> pure empty
-  case lookup (unwrap prop) aliases of
-    Just destination -> pure $ Just $ RoleProp roleId destination
-    Nothing -> do
-      allProps <- allLocallyRepresentedProperties (ST tp)
-      if isJust $ elemIndex (ENP prop) allProps then pure $ Just $ RoleProp roleId prop
-      else binding_ roleId >>= maybe (pure Nothing) (getPropertyBearingRoleInstance prop)
-
-data RoleProp = RoleProp RoleInstance EnumeratedPropertyType
-
-roleProp_roleinstance :: RoleProp -> RoleInstance
-roleProp_roleinstance (RoleProp ri _) = ri
-
-roleProp_property :: RoleProp -> EnumeratedPropertyType
-roleProp_property (RoleProp _ pt) = pt
 
 -- | Remove the values from the property's values for the role instance.
 -- | When none of the values are in the list of values of the property for the role instance, this is a no-op.
@@ -387,26 +359,25 @@ removeProperty rids propertyName mdelta values = case ARR.head rids of
               -- Compute the peers first, because otherwise the query interpreter won't find the property values and thus won't find the peers.
               users <- aisInPropertyDelta rid' rid propertyName replacementProperty (rol_pspType pe)
               -- Create a delta for all values at once.
-              signedDelta <- case mdelta of
-                Just d -> pure d
+              delta <- case mdelta of
+                Just d -> pure $ Right d
                 Nothing -> do
                   let rkey = unwrap rid <> "#" <> unwrap replacementProperty
                   rversion <- lift $ incrementResourceVersion rkey
-                  signVersionedDelta
-                    ( stripResourceSchemes
-                        ( RolePropertyDelta
-                            { id: rid
-                            , roleType: rol_pspType pe
-                            , property: replacementProperty
-                            , deltaType: RemoveProperty
-                            , values: values
-                            , subject
-                            , resourceKey: rkey
-                            , resourceVersion: rversion
-                            }
-                        )
+                  pure $ Left
+                    ( RolePropertyDelta
+                        { id: rid
+                        , roleType: rol_pspType pe
+                        , property: replacementProperty
+                        , deltaType: RemoveProperty
+                        , values: values
+                        , subject
+                        , resourceKey: rkey
+                        , resourceVersion: rversion
+                        , provenance: Nothing
+                        }
                     )
-              addDelta (DeltaInTransaction { users, delta: signedDelta })
+              shipPropertyDelta users delta
               (lift $ findPropertyRequests rid propertyName) >>= addCorrelationIdentifiersToTransactie
               (lift $ findPropertyRequests rid replacementProperty) >>= addCorrelationIdentifiersToTransactie
               -- Apply changes to the role and save it.
@@ -439,26 +410,25 @@ deleteProperty rids propertyName mdelta = case ARR.head rids of
               -- Create a delta for all values.
               -- We must add the current values, otherwise a Transaction can only have a single 
               -- DeleteProperty delta.
-              signedDelta <- case mdelta of
-                Just d -> pure d
+              delta <- case mdelta of
+                Just d -> pure $ Right d
                 Nothing -> do
                   let rkey = unwrap rid <> "#" <> unwrap replacementProperty
                   rversion <- lift $ incrementResourceVersion rkey
-                  signVersionedDelta
-                    ( stripResourceSchemes
-                        ( RolePropertyDelta
-                            { id: rid
-                            , roleType: pspType
-                            , property: replacementProperty
-                            , deltaType: DeleteProperty
-                            , values: maybe [] identity (lookup (unwrap replacementProperty) properties)
-                            , subject
-                            , resourceKey: rkey
-                            , resourceVersion: rversion
-                            }
-                        )
+                  pure $ Left
+                    ( RolePropertyDelta
+                        { id: rid
+                        , roleType: pspType
+                        , property: replacementProperty
+                        , deltaType: DeleteProperty
+                        , values: maybe [] identity (lookup (unwrap replacementProperty) properties)
+                        , subject
+                        , resourceKey: rkey
+                        , resourceVersion: rversion
+                        , provenance: Nothing
+                        }
                     )
-              addDelta (DeltaInTransaction { users, delta: signedDelta })
+              shipPropertyDelta users delta
               (lift $ findPropertyRequests rid propertyName) >>= addCorrelationIdentifiersToTransactie
               (lift $ findPropertyRequests rid replacementProperty) >>= addCorrelationIdentifiersToTransactie
               -- Apply changes to the role and save it.
@@ -495,7 +465,7 @@ setProperty rids propertyName mdelta values = do
   setProperty' :: Array RoleInstance -> MonadPerspectivesTransaction Unit
   setProperty' rids' = case ARR.head rids' of
     Nothing -> case ARR.head rids of
-      Just rid -> lift ((show <$> humanizePerspectivesWarning (RoleInstanceAlreadyHasPropertyValue rid propertyName values)) >>= warnResource)
+      Just rid -> lift ((show <$> humanizePerspectivesWarning (RoleInstanceAlreadyHasPropertyValue rid propertyName values)) >>= infoResource)
       Nothing -> pure unit
     Just _ -> do
       subject <- getSubject
@@ -504,7 +474,7 @@ setProperty rids propertyName mdelta values = do
         case mrid of
           Nothing -> do
             readablePropertyName <- lift $ toReadable propertyName
-            lift $ warnResource ("setProperty: property " <> unwrap readablePropertyName <> " not found on role instance " <> unwrap rid')
+            lift $ infoResource ("setProperty: property " <> unwrap readablePropertyName <> " not found on role instance " <> unwrap rid')
             pure unit
           Just (RoleProp rid replacementProperty) -> (lift $ try $ getPerspectRol rid) >>=
             handlePerspectRolError
@@ -513,30 +483,29 @@ setProperty rids propertyName mdelta values = do
                 -- Create a delta for all values.
                 -- We must add the current values, otherwise a Transaction can only have a single 
                 -- DeleteProperty delta.
-                signedDelta <- case mdelta of
-                  Just d -> pure d
+                delta <- case mdelta of
+                  Just d -> pure $ Right d
                   Nothing -> do
                     let rkey = unwrap rid <> "#" <> unwrap replacementProperty
                     rversion <- lift $ incrementResourceVersion rkey
-                    signVersionedDelta
-                      ( stripResourceSchemes
-                          ( RolePropertyDelta
-                              { id: rid
-                              , roleType: pspType
-                              , property: replacementProperty
-                              , deltaType: SetProperty
-                              , values
-                              , subject
-                              , resourceKey: rkey
-                              , resourceVersion: rversion
-                              }
-                          )
+                    pure $ Left
+                      ( RolePropertyDelta
+                          { id: rid
+                          , roleType: pspType
+                          , property: replacementProperty
+                          , deltaType: SetProperty
+                          , values
+                          , subject
+                          , resourceKey: rkey
+                          , resourceVersion: rversion
+                          , provenance: Nothing
+                          }
                       )
                 -- Save the property values in the role instance. Do this now because it will affect computing the users.
                 lift $ void $ cacheAndSave rid (setRol_property pe replacementProperty values)
                 users <- aisInPropertyDelta rid' rid propertyName replacementProperty pspType
                 lift $ traceDelta $ "setProperty: recipients for " <> show replacementProperty <> " on " <> show rid <> " = " <> show users
-                addDelta (DeltaInTransaction { users, delta: signedDelta })
+                shipPropertyDelta users delta
                 (lift $ findPropertyRequests rid propertyName) >>= addCorrelationIdentifiersToTransactie
                 (lift $ findPropertyRequests rid replacementProperty) >>= addCorrelationIdentifiersToTransactie
                 readablePropertyName <- lift $ toReadable propertyName
@@ -601,14 +570,40 @@ saveFile r property arrayBuf mimeType fileName = do
           , subject
           , resourceKey: rkey
           , resourceVersion: rversion
+          , provenance: Nothing
           }
-        signedDelta <- signVersionedDelta (stripResourceSchemes delta)
         setProperty [ rid ] replacementProperty Nothing [ Value usedVal ]
         -- Compute the users for this role. As a side effect, contexts are added to the transaction.
         users <- aisInPropertyDelta r rid property replacementProperty (rol_pspType roleInstance)
-        addDelta (DeltaInTransaction { users, delta: signedDelta })
+        shipPropertyDelta users (Left delta)
         pure usedVal
       else throwError (error ("Could not save file in the database"))
+
+-----------------------------------------------------------
+-- SHIPPING PROPERTY DELTAS WITH PROVENANCE
+-----------------------------------------------------------
+-- | Add a property delta to the transaction. A delta received from a peer (Right) is forwarded as is.
+-- | A locally created delta (Left) is signed first; if it will be shipped to peers, it carries the
+-- | instance-level provenance of the write. The shared outgoing-delta path adds its authority bundle.
+shipPropertyDelta :: Array RoleInstance -> Either RolePropertyDelta SignedDelta -> MonadPerspectivesTransaction Unit
+shipPropertyDelta users (Right signedDelta) = addDelta (DeltaInTransaction { users, delta: signedDelta })
+shipPropertyDelta users (Left (RolePropertyDelta r)) = do
+  provenance <-
+    if null users then pure Nothing
+    else lift do
+      author <- getPerspectivesUser
+      mprovenance <- catchError
+        (findPropertyProvenance author r.subject r.id r.property (verbsForPropertyDeltaType r.deltaType))
+        \e -> do
+          warnAuth $ "Could not compute property provenance: " <> show e
+          pure Nothing
+      when (isNothing mprovenance) $ logWhen Warn AUTH do
+        readableProperty <- toReadable r.property
+        readableSubject <- toReadable r.subject
+        pure $ "No property provenance found for " <> show r.deltaType <> " of " <> unwrap readableProperty <> " on " <> unwrap r.id <> " by subject " <> show readableSubject <> "; receivers fall back to the type-level check."
+      pure mprovenance
+  signedDelta <- signVersionedDelta (stripResourceSchemes (RolePropertyDelta r { provenance = provenance }))
+  addDelta (DeltaInTransaction { users, delta: signedDelta })
 
 -----------------------------------------------------------
 -- CACHEANDSAVE

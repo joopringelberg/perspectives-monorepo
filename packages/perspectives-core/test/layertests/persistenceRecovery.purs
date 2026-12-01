@@ -7,33 +7,57 @@ import Prelude
 
 import Control.Alt ((<|>))
 import Control.Monad.AvarMonadAsk (gets, modify)
-import Control.Parallel (parallel, sequential)
-import Data.Array (elem)
+import Control.Monad.Error.Class (throwError)
+import Control.Monad.Reader (ask)
+import Control.Monad.Trans.Class (lift)
+import Control.Parallel (parallel, parTraverse, sequential)
+import Data.Array (any, elem)
 import Data.Either (Either(..))
+import Data.Foldable (for_)
 import Data.Maybe (Maybe(..), fromMaybe, isJust, isNothing)
+import Data.Newtype (unwrap)
+import Data.String (Pattern(..), contains)
 import Decacheable (decache)
 import Effect (Effect)
-import Effect.Aff (Milliseconds(..), delay, try)
+import Effect.Aff (Aff, Milliseconds(..), bracket, delay, error, forkAff, killFiber, message, try)
 import Effect.Aff.Class (liftAff)
 import Effect.Aff.Compat (fromEffectFnAff)
 import Effect.Class (liftEffect)
-import Foreign.Object (insert)
+import Foreign.Object (insert, singleton)
+import Main (forkReferentialIntegrityFixer)
 import Perspectives.ContextAndRole (defaultContextRecord, defaultRolRecord)
 import Perspectives.CoreTypes (ResourceToBeStored(..))
 import Perspectives.Couchdb.Revision (changeRevision, rev)
+import Perspectives.Data.EncodableMap as EM
 import Perspectives.InstanceRepresentation (PerspectContext(..), PerspectRol(..))
+import Perspectives.Parsing.Arc.PhaseThree (trueCondition)
 import Perspectives.Persistence.API (addDocument, addDocumentImpl, deleteDatabase, getDocumentWithConflictsImpl, withDatabase, withForce)
+import Perspectives.Persistence.DeltaStore (storeDeltaFromSignedDelta)
 import Perspectives.Persistence.RunEffectAff (runEffectFnAff3)
-import Perspectives.Persistence.Types (PouchdbDatabase, runMonadPouchdb)
-import Perspectives.Persistent (entitiesDatabaseName, forceSaveRole, getPerspectRol, removeEntiteit, saveEntiteit_, saveMarkedResources)
+import Perspectives.Persistence.Types (PouchdbDatabase, runMonadPouchdb, withoutResourceRepair)
+import Perspectives.Persistent (entitiesDatabaseName, forceSaveRole, getPerspectContext, getPerspectRol, removeEntiteit, saveEntiteit_, saveMarkedResources)
+import Perspectives.PerspectivesState (getMissingResource)
+import Perspectives.Query.QueryTypes (Calculation(..), Domain(..), RoleInContext(..))
+import Perspectives.ReferentialIntegrity (fixReferences)
+import Perspectives.Representation.ADT (ADT(..))
 import Perspectives.Representation.Class.Cacheable (cacheEntity, tryReadEntiteitFromCache)
+import Perspectives.Representation.Class.PersistentType (cacheInDomeinFile, getEnumeratedRole)
+import Perspectives.Representation.EnumeratedRole (EnumeratedRole(..))
 import Perspectives.Representation.InstanceIdentifiers (ContextInstance(..), PerspectivesUser(..), RoleInstance(..))
+import Perspectives.Representation.Perspective (Perspective(..), StateSpec(..))
+import Perspectives.Representation.State (StateFulObject(..), constructState)
+import Perspectives.Representation.Verbs (RoleVerb(..), RoleVerbList(..))
 import Perspectives.Representation.TypeIdentifiers (EnumeratedRoleType(..), RoleType(..), StateIdentifier(..))
 import Perspectives.RunMonadPerspectivesTransaction (computeStateEvaluations)
-import Perspectives.RunPerspectives (runPerspectivesWithoutCouchdb)
+import Perspectives.RunPerspectives (runPerspectivesWithState, runPerspectivesWithoutCouchdb)
 import Perspectives.ScheduledAssignment (StateEvaluation(..))
 import Perspectives.Sync.InvertedQueryResult (InvertedQueryResult(..))
+import Perspectives.StrippedDelta (stripResourceSchemes)
+import Perspectives.Sync.VersionedDelta (signVersionedDelta)
+import Perspectives.TypesForDeltas (ContextDelta(..), ContextDeltaType(..), UniverseRoleDelta(..), UniverseRoleDeltaType(..))
 import Simple.JSON (read, write)
+import Test.BindingReplacement as Binding
+import Test.VerificationBundles as Verification
 import Test.Unit (TestSuite, suite, test)
 import Test.Unit.Assert (assert, equal)
 import Test.Unit.Main (runTest)
@@ -45,6 +69,122 @@ main = runTest theSuite
 
 theSuite :: TestSuite
 theSuite = suite "Persistence recovery" do
+  test "restores a role from retained construction history and emits its navigation warning" $ withinRepairTimeout $
+    Verification.withSigningFixture true \_ -> do
+      let
+        restoredId = RoleInstance "def:#repair-probe"
+        rootStateId = StateIdentifier $ unwrap Binding.userType
+        rootState = constructState rootStateId "User"
+          (Q $ trueCondition $ RDOM $ UET $ RoleInContext { context: Binding.contextType, role: Binding.userType })
+          (Srole Binding.userType)
+          []
+        grantCreation (Perspective perspective) =
+          if perspective.roleTypes == [ ENR Binding.userType ] then Perspective perspective
+            { roleVerbs = EM.singleton (ContextState $ StateIdentifier $ unwrap Binding.contextType) (Including [ Create ]) }
+          else Perspective perspective
+      construction <- signVersionedDelta $ stripResourceSchemes $ UniverseRoleDelta
+        { id: Binding.contextId
+        , contextType: Binding.contextType
+        , roleInstance: restoredId
+        , roleType: Binding.userType
+        , authorizedRole: Nothing
+        , deltaType: ConstructEmptyRole
+        , subject: ENR Binding.userType
+        , resourceKey: unwrap restoredId
+        , resourceVersion: 0
+        }
+      membership <- signVersionedDelta $ stripResourceSchemes $ ContextDelta
+        { contextInstance: Binding.contextId
+        , contextType: Binding.contextType
+        , roleType: Binding.userType
+        , roleInstance: restoredId
+        , destinationContext: Nothing
+        , destinationContextType: Nothing
+        , deltaType: AddRoleInstancesToContext
+        , subject: ENR Binding.userType
+        , resourceKey: unwrap restoredId
+        , resourceVersion: 1
+        }
+      lift do
+        EnumeratedRole subject <- getEnumeratedRole Binding.userType
+        void $ cacheInDomeinFile Binding.userType $ EnumeratedRole subject { perspectives = grantCreation <$> subject.perspectives }
+        void $ cacheInDomeinFile rootStateId rootState
+        for_ [ construction, membership ] storeDeltaFromSignedDelta
+      restored <- lift $ fixReferences (Rle restoredId)
+      PerspectRol role <- lift $ getPerspectRol restoredId
+      warnings <- lift $ gets _.warnings
+      liftAff do
+        equal true restored
+        equal Binding.contextId role.context
+        equal Binding.userType role.pspType
+        assert "Successful restoration must retain its navigation notification" $
+          any (\warning -> warning.message == "RestoredMissingResource" && warning.externalRoleId == unwrap Binding.externalId) warnings
+
+  test "retains roles in a context whose construction has not arrived" $ withinRepairTimeout do
+    runPerspectivesWithoutCouchdb "incomplete-context-recovery" do
+      let
+        missingContext = ContextInstance "def:#not-yet-received"
+        orphanId = RoleInstance "def:#waiting-for-context"
+        orphan = PerspectRol defaultRolRecord
+          { _id = "waiting-for-context", id = orphanId, context = missingContext, binding = Just roleId }
+      void $ saveEntiteit_ orphanId orphan
+      saveMarkedResources
+      restored <- fixReferences (Ctxt missingContext)
+      retained <- getPerspectRol orphanId
+      liftAff do
+        equal false restored
+        equal orphan retained
+      void $ saveEntiteit_ missingContext $
+        PerspectContext defaultContextRecord { _id = "not-yet-received", id = missingContext }
+      saveMarkedResources
+      retainedAfterDelivery <- getPerspectRol orphanId
+      liftAff $ equal orphan retainedAfterDelivery
+
+  test "retains memberships and bindings to a role whose construction has not arrived" $ withinRepairTimeout do
+    runPerspectivesWithoutCouchdb "incomplete-role-recovery" do
+      let
+        contextId = ContextInstance "def:#waiting-context"
+        missingRole = RoleInstance "def:#not-yet-received"
+        context = PerspectContext defaultContextRecord
+          { _id = "waiting-context", id = contextId, rolInContext = singleton "model://test#Role" [ missingRole ] }
+        referringRole = PerspectRol defaultRolRecord { _id = "manifest", id = roleId, context = contextId, binding = Just missingRole }
+      void $ saveEntiteit_ contextId context
+      void $ saveEntiteit_ roleId referringRole
+      saveMarkedResources
+      restored <- fixReferences (Rle missingRole)
+      retainedContext <- getPerspectContext contextId
+      retainedRole <- getPerspectRol roleId
+      liftAff do
+        equal false restored
+        equal context retainedContext
+        equal referringRole retainedRole
+
+  test "routes concurrent missing-resource requests to their own replies" $ withinRepairTimeout do
+    runPerspectivesWithoutCouchdb "concurrent-resource-recovery" do
+      state <- ask
+      requests <- getMissingResource
+      liftAff $ bracket
+        (forkAff $ forkReferentialIntegrityFixer requests state)
+        (killFiber $ error "Integrity-fixer regression test finished")
+        \_ -> flip runPerspectivesWithState state do
+          let missing = [ ContextInstance "def:#missing-one", ContextInstance "def:#missing-two" ]
+          outcomes <- parTraverse
+            (\context -> try (getPerspectContext context) <#> \result -> { context, result })
+            missing
+          liftAff $ for_ outcomes \{ context, result } -> case result of
+            Right _ -> assert "Missing resources must not be reported as restored" false
+            Left failure -> do
+              assert "Each caller must receive its own resource identifier" $ contains (Pattern $ unwrap context) (message failure)
+              assert "Unavailable evidence must not be reported as deletion" $ contains (Pattern "references are retained") (message failure)
+
+  test "fails nested restoration lookups without waiting for another repair request" $ withinRepairTimeout do
+    runPerspectivesWithoutCouchdb "nested-resource-recovery" do
+      result <- try $ withoutResourceRepair $ getPerspectContext (ContextInstance "def:#missing-during-restoration")
+      liftAff $ case result of
+        Right _ -> assert "Missing construction must not be reported as restored" false
+        Left failure -> assert "Nested lookups must fail explicitly instead of calling the fixer" $
+          contains (Pattern "unavailable during restoration") (message failure)
+
   test "updates stale revisions without creating conflict branches" do
     runMonadPouchdb "test" "test" (PerspectivesUser "test") "test" Nothing do
       let database = "persistence_conflict_regression"
@@ -177,3 +317,12 @@ theSuite = suite "Persistence recovery" do
   publicContext = PerspectContext defaultContextRecord { _id = "publication@2.0", id = publicContextId }
   roleId = RoleInstance "def:#manifest"
   role = PerspectRol defaultRolRecord { _id = "manifest", id = roleId }
+
+withinRepairTimeout :: Aff Unit -> Aff Unit
+withinRepairTimeout action = do
+  result <- sequential $
+    parallel (delay (Milliseconds 3000.0) *> pure Nothing) <|> parallel (Just <$> try action)
+  case result of
+    Nothing -> assert "Resource restoration must finish without recursive repair or crossed replies" false
+    Just (Left failure) -> throwError failure
+    Just (Right _) -> pure unit

@@ -75,11 +75,11 @@ import Data.Newtype (unwrap)
 import Data.String.Regex (Regex, test)
 import Data.String.Regex.Flags (noFlags)
 import Data.String.Regex.Unsafe (unsafeRegex)
-import Effect.Aff.AVar (AVar, put, read, take)
+import Effect.Aff.AVar (AVar, empty, put, read, take)
 import Effect.Aff.Class (liftAff)
 import Effect.Exception (error)
 import Persistence.Attachment (class Attachment)
-import Perspectives.CoreTypes (class Persistent, IntegrityFix(..), MP, MonadPerspectives, ResourceToBeStored(..), addPublicResource, removeInternally, representInternally, resourceToBeStored, retrieveInternally, typeOfInstance)
+import Perspectives.CoreTypes (class Persistent, IntegrityFix(..), IntegrityFixResult(..), MP, MonadPerspectives, ResourceToBeStored(..), addPublicResource, removeInternally, representInternally, resourceToBeStored, retrieveInternally, typeOfInstance)
 import Perspectives.Couchdb (DeleteCouchdbDocument(..))
 import Perspectives.DomeinFile (DomeinFile)
 import Perspectives.InstanceRepresentation (PerspectContext, PerspectRol)
@@ -88,6 +88,7 @@ import Perspectives.Parsing.Messages (PerspectivesError(..))
 import Perspectives.Persistence.API (AttachmentName, AuthoritySource(..), MonadPouchdb, addDocument, deleteDocument, ensureAuthentication, getDocument, isOffLine, retrieveDocumentVersion, startsWithDatabaseEndpoint)
 import Perspectives.Persistence.API (addAttachment) as P
 import Perspectives.Persistence.State (getSystemIdentifier)
+import Perspectives.Persistence.Types (resourceRepairAllowed)
 import Perspectives.PerspectivesState (getMissingResource)
 import Perspectives.Representation.Class.Cacheable (Revision_, cacheEntity, changeRevision, readEntiteitFromCache, rev, setRevision, takeEntiteitFromCache, tryReadEntiteitFromCache)
 import Perspectives.Representation.Class.Identifiable (identifier, identifier_)
@@ -207,6 +208,10 @@ fetchEntiteit tryToFix id = ensureAuthentication (Resource $ unwrap id) \_ ->
         throwError $ error ("fetchEntiteit: failed to retrieve resource " <> unwrap id <> " from couchdb.")
       -- Try to fix by restoring the resource
       else if tryToFix then do
+        repairAllowed <- resourceRepairAllowed
+        unless repairAllowed
+          $ throwError
+          $ error ("fetchEntiteit: resource " <> unwrap id <> " is unavailable during restoration; references are retained.")
         offLine <- internetRequiredButMissing (unwrap id)
         if offLine then do
           errorPersistence (show $ Custom ("fetchEntiteit: failed to retrieve resource " <> unwrap id <> ", but there is no internet. Will not try to fix."))
@@ -215,27 +220,18 @@ fetchEntiteit tryToFix id = ensureAuthentication (Resource $ unwrap id) \_ ->
           warnPersistence
             ("fetchEntiteit: failed to retrieve resource " <> unwrap id <> " from couchdb: " <> show e)
           missingResourceAVar <- getMissingResource
-          liftAff $ put (Missing $ typeOfInstance id) missingResourceAVar
-          response <- liftAff $ take missingResourceAVar
-          case response of
-            FixingHotLine av -> do
-              result <- liftAff $ take av
-              case result of
-                FixRestored -> do
-                  warnResource ("fetchEntiteit: resource " <> unwrap id <> " restored successfully, retrying fetch.")
-                  -- The resource has been restored; retry the fetch (with tryToFix=false to avoid infinite loop).
-                  fetchEntiteit doNotFix id
-                FixDeleted -> do
-                  warnResource ("fetchEntiteit: resource " <> unwrap id <> " was deleted during fixing, so cannot be retrieved.")
-                  throwError $ error ("fetchEntiteit: user deleted resource " <> unwrap id <> " from couchdb.")
-                FixFailed s -> do
-                  errorPersistence (show $ Custom ("fetchEntiteit: cannot fix resource " <> unwrap id <> ": " <> s))
-                  throwError $ error ("fetchEntiteit: failed to retrieve resource " <> unwrap id <> " from couchdb.")
-                _ -> do
-                  errorPersistence (show $ Custom "fetchEntiteit: received unexpected message from fixer.")
-                  throwError $ error ("fetchEntiteit: failed to retrieve resource " <> unwrap id <> " from couchdb.")
-            _ -> do
-              errorPersistence (show $ Custom "fetchEntiteit: received unexpected message from fixer.")
+          response <- liftAff empty
+          liftAff $ put (Missing (typeOfInstance id) response) missingResourceAVar
+          result <- liftAff $ take response
+          case result of
+            FixRestored -> do
+              warnResource ("fetchEntiteit: resource " <> unwrap id <> " restored successfully, retrying fetch.")
+              fetchEntiteit doNotFix id
+            FixUnavailable -> do
+              warnResource ("fetchEntiteit: resource " <> unwrap id <> " could not be restored; references are retained for later synchronization.")
+              throwError $ error ("fetchEntiteit: resource " <> unwrap id <> " is not available yet; references are retained.")
+            FixFailed s -> do
+              errorPersistence (show $ Custom ("fetchEntiteit: cannot fix resource " <> unwrap id <> ": " <> s))
               throwError $ error ("fetchEntiteit: failed to retrieve resource " <> unwrap id <> " from couchdb.")
       else
         throwError $ error ("fetchEntiteit: failed to retrieve resource " <> unwrap id <> " from couchdb.")

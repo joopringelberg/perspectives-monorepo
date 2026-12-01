@@ -65,9 +65,10 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
   case Test
     -- The automatic actions are contextualised in their specialisations,
     -- meaning that specialisation of Tester is created.
-    on entry 
-      do for Initializer
-        bind me to Tester
+    state NoTester = not exists Tester
+      on entry
+        do for Initializer
+          bind me to Tester
 
     external
       property TestName (String)
@@ -151,7 +152,7 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
       perspective on extern
       
       -- Same perspective as cm:CouchdbManagementApp$Manager
-      perspective on cm:CouchdbManagementApp$CouchdbServers
+      perspective on cm:MyCouchdbApp >> CouchdbServers
         only (CreateAndFill, RemoveContext, DeleteContext, Create, Fill)
         props (Name) verbs (Consult)
         props (Url, CouchdbServers$CouchdbPort, AdminUserName, AdminPassword, Name) verbs (SetPropertyValue)
@@ -197,7 +198,7 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
       perspective on extern
 
       -- Same perspective as cm:CouchdbServer$Admin      
-      perspective on cm:CouchdbServer$Repositories
+      perspective on cm:MyCouchdbApp >> CouchdbServers >> binding >> context >> Repositories
         all roleverbs
         props (Repositories$NameSpace, AdminEndorses, IsPublic, AdminLastName) verbs (Consult)
         props (IsPublic, NameSpace_, HasDatabases) verbs (SetPropertyValue)
@@ -244,7 +245,7 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
       perspective on extern
 
       -- Same perspective as cm:CouchdbServer$Admin      
-      perspective on cm:CouchdbServer$Repositories
+      perspective on cm:MyCouchdbApp >> CouchdbServers >> binding >> context >> Repositories
         all roleverbs
         props (Repositories$NameSpace, AdminEndorses, IsPublic, AdminLastName) verbs (Consult)
         props (IsPublic, NameSpace_, HasDatabases) verbs (SetPropertyValue)
@@ -289,11 +290,11 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
       perspective on extern
         props (Finished) verbs (SetPropertyValue, Consult)
 
-      perspective on cm:CouchdbServer$BespokeDatabases
+      perspective on cm:MyCouchdbApp >> CouchdbServers >> binding >> context >> BespokeDatabases
         only (CreateAndFill)
         props (Endorsed, Public, EnteredDatabaseName) verbs (SetPropertyValue, Consult)
 
-      perspective on cm:BespokeDatabase$Owner
+      perspective on cm:MyCouchdbApp >> CouchdbServers >> binding >> context >> BespokeDatabases >> binding >> context >> Owner
         only (Create, Fill)
 
       action RunTest
@@ -404,7 +405,7 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
         only (CreateAndFill)
 
       -- Same perspective as cm:Repository$Admin      
-      perspective on cm:Repository$Manifests
+      perspective on Repository >> binding >> context >> Manifests
         only (Create, Fill, Delete, Remove, RemoveContext, DeleteContext, CreateAndFill)
         props (DomeinFileName, LocalModelName, EnteredModelCuid) verbs (SetPropertyValue, Consult)
         props (Description, ModelCuid) verbs (Consult)
@@ -412,14 +413,14 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
           props (ModelCuid) verbs (SetPropertyValue)
       
       -- Same perspective as cm:ModelManifest$Author
-      perspective on cm:ModelManifest$Versions
+      perspective on Manifest >> binding >> context >> Versions
         only (Create, Fill, RemoveContext, CreateAndFill, Delete, DeleteContext)
         props (Versions$Version, Description, Patch, Build) verbs (Consult, SetPropertyValue)
 
-      perspective on cm:VersionedModelManifest$External
+      perspective on Manifest >> binding >> context >> Versions >> binding
         props (ArcFile, AutoUpload, Store) verbs (Consult, SetPropertyValue)
 
-      perspective on cm:VersionedModelManifest$Translation
+      perspective on Manifest >> binding >> context >> Versions >> binding >> context >> Translation
         props (GenerateYaml) verbs (Consult, SetPropertyValue)
       
       action RunTestTemplate

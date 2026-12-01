@@ -40,12 +40,6 @@ domain model://perspectives.domains#System@7.0
         -- Add the perspectives.domains repository as BaseRepository:
         -- bind publicrole pub:https://perspectives.domains/cw_servers_and_repositories/#perspectives_domains$External to BaseRepository in sys:MySystem
 
-  state FirstInstallation = (callExternal util:SystemParameter( "IsFirstInstallation" ) returns Boolean) and (exists sys:MySocialEnvironment)
-    on entry
-      do for sys:PerspectivesSystem$Installer
-        -- SocialEnvironment was created by the PDR in initSystem; just bind it into PerspectivesSystem.
-        bind sys:MySocialEnvironment >> extern to SocialEnvironment in sys:MySystem
-
   -- PDRDEPENDENCY
   aspect user sys:PerspectivesSystem$Installer
 
@@ -351,6 +345,8 @@ domain model://perspectives.domains#System@7.0
           bind sys:MySocialEnvironment >> extern to SocialEnvironment
 
     -- TODO: User is niet beschikbaar als PerspectivesSystem wordt opgestart. Controleer of deze on entry acties wel worden uitgevoerd.
+    aspect user sys:Upgrader
+
     on entry
       do for User
         create role RecoveryPoint
@@ -457,13 +453,13 @@ domain model://perspectives.domains#System@7.0
         in
           bind me to Inviter in invitation >> binding >> context
       perspective on External
-        props (ShowLibraries, CurrentLanguage, PreviousLanguage, ShowSystemApps, OnStartup, Restart, MaxHistoryLength) verbs (Consult, SetPropertyValue)
+        props (ShowLibraries, CurrentLanguage, PreviousLanguage, ShowSystemApps, OnStartup, Restart, MaxHistoryLength, ConnectedToAMQPBroker) verbs (Consult, SetPropertyValue)
         props (MyContextsVersion, PDRVersion, CurrentDate, CurrentHour) verbs (Consult)
       -- Notice that these roles are filled with the public version of VersionedModelManifest$External.
       -- We can actually only show properties that are in that perspective.
       perspective on ModelsInUse
         only (Create, CreateAndFill, Fill, RemoveFiller, Remove)
-        props (ModelName, Description, Version, Patch, Build, ShouldNotBeRemoved, ModelToRemove) verbs (Consult)
+        props (ModelName, Description, Version, Patch, Build, ShouldNotBeRemoved, ModelToRemove, VersionName) verbs (Consult)
         props (InstalledPatch, InstalledBuild, UpdateOnBuild, DetachedFiller, ModelToRemove) verbs (SetPropertyValue)
         in object state Filled
           action Detach
@@ -633,6 +629,8 @@ domain model://perspectives.domains#System@7.0
 
     -- PDRDEPENDENCY
     user Installer
+      perspective on Installer
+        only (Create, Fill)
       perspective on StartContexts
         only (Create, CreateAndFill, Remove, RemoveContext, Fill)
         props (Name, IsSystemModel) verbs (SetPropertyValue)
@@ -646,6 +644,11 @@ domain model://perspectives.domains#System@7.0
         only (CreateAndFill)
       perspective on SocialEnvironment
         only (CreateAndFill, Fill)
+      perspective on ModelsInUse
+        only (Create, CreateAndFill, Fill)
+        props (InstalledPatch, InstalledBuild) verbs (SetPropertyValue)
+        props (ModelToRemove) verbs (SetPropertyValue, Consult)
+
 
     user WWWUser = me
       perspective on User
@@ -665,14 +668,14 @@ domain model://perspectives.domains#System@7.0
 
     context OutgoingInvitations (relational) filledBy Invitation
 
-    context BaseRepository filledBy ManifestCollection
+    context BaseRepository filledBy public ManifestCollection
 
-    context Repositories (relational) filledBy ManifestCollection
+    context Repositories (relational) filledBy public ManifestCollection
 
     context AllRepositories = BaseRepository union Repositories
 
     -- PDRDEPENDENCY
-    context ModelsInUse (relational) filledBy sys:VersionedModelManifest
+    context ModelsInUse (relational) filledBy public sys:VersionedModelManifest
       -- Includes a semantic version number. 
       -- The PDR will set this value to the value of VersionedModelManifest$External$VersionedModelURI, a ModelUri Stable.
       -- PDRDEPENDENCY

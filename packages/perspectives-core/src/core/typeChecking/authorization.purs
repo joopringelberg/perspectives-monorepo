@@ -25,34 +25,29 @@ module Perspectives.Checking.Authorization where
 import Prelude
 
 import Control.Monad.State (StateT, get)
-import Data.Array (elem, filterA, foldMap, nub, uncons)
+import Data.Array (foldMap)
 import Data.Either (Either(..))
-import Data.Foldable (foldM)
-import Data.Maybe (Maybe(..), isJust)
+import Data.Foldable (any)
+import Data.Maybe (Maybe(..), isJust, isNothing)
 import Data.Monoid.Disj (Disj(..))
 import Data.Newtype (ala, unwrap)
-import Data.Traversable (traverse)
 import Partial.Unsafe (unsafePartial)
-import Perspectives.Assignment.Update (RoleProp(..), getPropertyBearingRoleInstance)
-import Perspectives.CoreTypes (MonadPerspectives, (##=), (##>>), (###=))
-import Perspectives.Error.Pretty (humanizePerspectivesError)
-import Perspectives.Instances.ObjectGetters (binding_, context_, contextType_, deltaAuthor2ResourceIdentifier, getAllFilledRoles_, roleType)
-import Perspectives.Logging (warnAuth)
+import Perspectives.Checking.PropertyProvenance (checkPropertyProvenance, findWitness, witnessSearchDiagnostics)
+import Perspectives.CoreTypes (LogLevel(..), LogTopic(..), MonadPerspectives, (###=), (##>>))
+import Perspectives.Error.Pretty (humanizePerspectivesError, renderPerspectivesError)
+import Perspectives.Instances.ObjectGetters (roleType)
+import Perspectives.Logging (logWhen, warnAuth)
 import Perspectives.Parsing.Arc.Position (ArcPosition)
 import Perspectives.Parsing.Messages (PerspectivesError(..))
-import Perspectives.PerspectivesState (addBinding, withFrame)
-import Perspectives.Persistent (entityExists)
-import Perspectives.Query.UnsafeCompiler (compileFunction, getRoleInstances, withQueryAuthor)
-import Perspectives.Representation.ADT (ADT(..))
-import Perspectives.Representation.Class.Role (adtOfRole, contextOfRoleType, getRole)
-import Perspectives.Representation.InstanceIdentifiers (PerspectivesUser(..), RoleInstance(..), perspectivesUser2RoleInstance, roleInstance2PerspectivesUser)
-import Perspectives.Representation.Perspective (Perspective(..), perspectiveSupportsOneOfRoleVerbs)
+import Perspectives.Representation.Class.Role (adtOfRole, getRole)
+import Perspectives.Representation.InstanceIdentifiers (PerspectivesUser, RoleInstance)
+import Perspectives.Representation.ExplicitSet (ExplicitSet(..), isElementOf)
+import Perspectives.Representation.Perspective (Perspective(..), PropertyVerbs(..), perspectiveSupportsOneOfRoleVerbs)
 import Perspectives.Representation.TypeIdentifiers (EnumeratedPropertyType, EnumeratedRoleType, PropertyType(..), RoleType(..))
 import Perspectives.Representation.Verbs (PropertyVerb, RoleVerb)
 import Perspectives.Sidecar.ToReadable (toReadable)
-import Perspectives.Sidecar.ToStable (toStable)
-import Perspectives.Types.ObjectGetters (equalsOrGeneralisesContextADT, findPerspective, hasPerspectiveOnPropertyWithVerb, hasPerspectiveOnRoleWithVerbs, isPerspectiveOnADT, propertiesInPerspective, supportsPropertyForVerb)
-import Perspectives.UnschemedIdentifiers (unschemePerspectivesUser)
+import Perspectives.TypesForDeltas (PropertyProvenance)
+import Perspectives.Types.ObjectGetters (findPerspective, hasPerspectiveOnPropertyWithVerbByImplication, hasPerspectiveOnRoleWithVerbs, isPerspectiveOnADT)
 
 type Found a = StateT Boolean MonadPerspectives a
 
@@ -60,89 +55,91 @@ hasBeenFound :: Found Boolean
 hasBeenFound = get
 
 -- | True iff the user role represented by the subject argument has a perspective
--- | on the RoleType (in any state) with PropertyVerbs
+-- | on an object implying the property's declaring role (in any state) with PropertyVerbs
 -- |  * whose properties include the property,
 -- |  * whose verbs include the given Verb.
 roleHasPerspectiveOnPropertyWithVerb :: PerspectivesUser -> RoleType -> RoleInstance -> EnumeratedPropertyType -> PropertyVerb -> MonadPerspectives (Either PerspectivesError Boolean)
 roleHasPerspectiveOnPropertyWithVerb author subject roleInstance property verb' = do
   roleType' <- roleInstance ##>> roleType
-  typePermission <- unsafePartial $ hasPerspectiveOnPropertyWithVerb subject roleType' property verb'
-  permitted <-
-    if typePermission then pure true
-    else hasInstancePropertyPermission author subject roleInstance property verb'
-  if permitted then pure $ Right true
-  else pure $ Left $ UnauthorizedForProperty "Auteur" subject (ENR roleType') (ENP property) verb' Nothing Nothing
+  typePermission <- unsafePartial $ hasPerspectiveOnPropertyWithVerbByImplication subject property verb'
+  if typePermission then pure $ Right true
+  else hasInstancePropertyPermission author subject roleInstance property verb' >>= case _ of
+    Right _ -> pure $ Right true
+    Left instanceFailure -> do
+      typeFailure <- renderPerspectivesError $
+        UnauthorizedForProperty "Auteur" subject (ENR roleType') (ENP property) verb' Nothing Nothing
+      pure $ Left $ Custom $ "Type-level property authorization failed: " <> typeFailure
+        <> " "
+        <> instanceFailure
+
+-- | True iff no perspective of the subject role type (or its aspects) lets it apply any of the
+-- | given verbs to any property at all. Then neither the type-level grant nor an instance witness
+-- | (hasInstancePropertyPermission) can ever authorize a property delta of this subject with one
+-- | of these verbs: the lack of authority follows from the model alone and does not depend on
+-- | instance evidence that may still be missing. See delta-ordering.md §6.4 (Stage 0).
+-- | This is deliberately conservative: it does not try to prove that a granted property cannot
+-- | resolve to the delta's property, as that depends on aliases and filler chains.
+subjectCannotWriteAnyPropertyWith :: RoleType -> Array PropertyVerb -> MonadPerspectives Boolean
+subjectCannotWriteAnyPropertyWith subject verbs = do
+  readableSubject <- toReadable subject
+  isNothing <$> findPerspective readableSubject
+    ( \(Perspective { propertyVerbs }) -> pure $ any
+        ( any \(PropertyVerbs properties pverbs) ->
+            properties /= Empty && properties /= PSet [] && any (flip isElementOf pverbs) verbs
+        )
+        (unwrap propertyVerbs)
+    )
 
 -- | A disjunctive filler restriction cannot prove where a property is stored.
 -- | Instead, witness the signed author's subject role, its selected object and
 -- | the exact property storage reached by the same resolver used for writes.
-hasInstancePropertyPermission :: PerspectivesUser -> RoleType -> RoleInstance -> EnumeratedPropertyType -> PropertyVerb -> MonadPerspectives Boolean
+hasInstancePropertyPermission :: PerspectivesUser -> RoleType -> RoleInstance -> EnumeratedPropertyType -> PropertyVerb -> MonadPerspectives (Either String Unit)
 hasInstancePropertyPermission author subject storage property verb = do
-  let
-    identities = nub $ perspectivesUser2RoleInstance <<< deltaAuthor2ResourceIdentifier <$>
-      [ PerspectivesUser $ unwrap $ unschemePerspectivesUser author, author ]
-  roots <- filterA entityExists identities
-  let
-    queryAuthor = case uncons roots of
-      Nothing -> author
-      Just { head } -> roleInstance2PerspectivesUser head
-  authorRoles <- filledRolesClosure [] roots
-  contexts <- nub <<< join <$> traverse context_ authorRoles
-  subjectContexts <- contextOfRoleType subject
-  readableSubject <- toReadable subject
-  withQueryAuthor queryAuthor $ isJust <$> findPerspective readableSubject
-    ( \perspective@(Perspective p) -> do
-        properties <- propertiesInPerspective perspective
-        writableProperties <- filterA (\prop -> toReadable prop >>= \readable -> supportsPropertyForVerb perspective readable verb) properties
-        if writableProperties == [] then pure false
-        else anyM
-          ( \ctx -> do
-              contextType <- contextType_ ctx
-              compatible <- equalsOrGeneralisesContextADT subjectContexts (ST contextType)
-              if not compatible then pure false
-              else do
-                actors <- ctx ##= getRoleInstances subject
-                anyM
-                  ( \actor ->
-                      if not $ elem actor authorRoles then pure false
-                      else withFrame do
-                        addBinding "currentactor" [ unwrap actor ]
-                        addBinding "currentcontext" [ unwrap ctx ]
-                        getter <- compileFunction p.object
-                        objects <- unwrap ctx ##= getter
-                        anyM
-                          ( \object ->
-                              if p.selfOnly && object /= unwrap actor then pure false
-                              else anyM (resolvesToStorage $ RoleInstance object) writableProperties
-                          )
-                          objects
-                  )
-                  actors
-          )
-          contexts
-    )
-  where
-  anyM :: forall a. (a -> MonadPerspectives Boolean) -> Array a -> MonadPerspectives Boolean
-  anyM predicate = foldM (\found value -> if found then pure true else predicate value) false
+  findWitness author subject storage property verb >>= case _ of
+    Just _ -> pure $ Right unit
+    Nothing -> do
+      diagnostics <- witnessSearchDiagnostics author
+      readableProperty <- toReadable property
+      let
+        message = "Instance property authorization failed for author " <> unwrap author
+          <> " writing "
+          <> unwrap readableProperty
+          <> " on "
+          <> unwrap storage
+          <> ": no author-linked subject role and permitted perspective object could be witnessed resolving to this exact property-bearing instance and property. "
+          <> diagnostics
+      warnAuth message
+      pure $ Left message
 
-  resolvesToStorage :: RoleInstance -> PropertyType -> MonadPerspectives Boolean
-  resolvesToStorage object (ENP prop) = do
-    stableProperty <- toStable prop
-    resolved <- getPropertyBearingRoleInstance stableProperty object
-    pure $ case resolved of
-      Just (RoleProp target targetProperty) -> target == storage && targetProperty == property
-      Nothing -> false
-  resolvesToStorage _ (CP _) = pure false
+-- | Authorize an incoming property delta (Stage 1, delta-ordering.md §6.5).
+-- | With signed provenance, the signed witness is checked directly; if it cannot be established, a witness is
+-- | searched in the author's filled-role closure. The self-declared subject type alone no longer suffices.
+-- | Without provenance, the legacy type-level check and instance witness search still apply.
+authorizePropertyDelta :: PerspectivesUser -> RoleType -> RoleInstance -> EnumeratedPropertyType -> Maybe PropertyProvenance -> PropertyVerb -> MonadPerspectives (Either PerspectivesError Boolean)
+authorizePropertyDelta = authorizePropertyDeltaWithOrigin PeerPropertyDelta
 
-  filledRolesClosure :: Array RoleInstance -> Array RoleInstance -> MonadPerspectives (Array RoleInstance)
-  filledRolesClosure visited remaining = case uncons remaining of
-    Nothing -> pure visited
-    Just { head: role, tail } ->
-      if elem role visited then filledRolesClosure visited tail
-      else do
-        candidates <- getAllFilledRoles_ role
-        filled <- filterA (\candidate -> (_ == Just role) <$> binding_ candidate) candidates
-        filledRolesClosure (visited <> [ role ]) (tail <> filled)
+data PropertyDeltaOrigin = PeerPropertyDelta | PublicPropertyReplay
+
+authorizePropertyDeltaWithOrigin :: PropertyDeltaOrigin -> PerspectivesUser -> RoleType -> RoleInstance -> EnumeratedPropertyType -> Maybe PropertyProvenance -> PropertyVerb -> MonadPerspectives (Either PerspectivesError Boolean)
+authorizePropertyDeltaWithOrigin origin author subject storage property mprovenance verb = case mprovenance of
+  Nothing -> do
+    let
+      level = case origin of
+        PeerPropertyDelta -> Warn
+        PublicPropertyReplay -> Debug
+    logWhen level AUTH do
+      readableProperty <- toReadable property
+      let
+        message = case origin of
+          PeerPropertyDelta -> "Property delta without provenance by "
+          PublicPropertyReplay -> "Public property replay with intentionally omitted provenance by "
+      pure $ message <> unwrap author <> " on " <> unwrap storage <> " for " <> unwrap readableProperty <> "; using the type-level check."
+    roleHasPerspectiveOnPropertyWithVerb author subject storage property verb
+  Just provenance -> checkPropertyProvenance author subject storage property verb provenance >>= case _ of
+    Right _ -> pure $ Right true
+    Left provenanceFailure -> hasInstancePropertyPermission author subject storage property verb >>= case _ of
+      Right _ -> pure $ Right true
+      Left instanceFailure -> pure $ Left $ Custom $ "Signed property provenance could not be established: " <> provenanceFailure <> ". " <> instanceFailure
 
 -- | True if the user role represented by the subject argument has a perspective
 -- | on the RoleType that includes an Action with the given Verb,

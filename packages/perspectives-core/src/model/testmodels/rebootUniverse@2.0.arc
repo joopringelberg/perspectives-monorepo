@@ -744,10 +744,10 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
     user Tester filledBy (sys:TheWorld$PerspectivesUsers)
       aspect mm:Test$Tester
 
-      perspective on bs:BrokerService$External
+      perspective on bs:MyBrokers >> ManagedBrokers >> binding
         props (Url, Exchange, ManagementEndpoint, SelfRegisterEndpoint, Name) verbs (SetPropertyValue, Consult)
 
-      perspective on bs:BrokerServices$ManagedBrokers
+      perspective on bs:MyBrokers >> ManagedBrokers
         only (Create)
         props (StorageLocation, GivenIdentifier) verbs (SetPropertyValue, Consult)
 
@@ -993,18 +993,18 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       perspective on extern
         props (CreateStartPage, CreateHelpPage) verbs (SetPropertyValue, Consult)
 
-      perspective on hyp:HyperTexts$PublicPageCollections
+      perspective on hyp:HyperTextApp >> PublicPageCollections
         only (CreateAndFill)
         props (Name) verbs (SetPropertyValue, Consult)
 
-      perspective on hyp:PublicPageCollection$Author
+      perspective on hyp:HyperTextApp >> PublicPageCollections >> binding >> context >> Author
         only (Create, Fill)
       
-      perspective on hyp:PublicPageCollection$PublicPages
+      perspective on hyp:HyperTextApp >> PublicPageCollections >> binding >> context >> PublicPages
         only (CreateAndFill)
         props (Title) verbs (SetPropertyValue, Consult)
       
-      perspective on hyp:Page$TextBlocks
+      perspective on hyp:HyperTextApp >> PublicPageCollections >> binding >> context >> PublicPages >> binding >> context >> TextBlocks
         only (Create)
         props (Title, MD, Condition) verbs (SetPropertyValue, Consult)
 
@@ -1033,17 +1033,17 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
     user Tester filledBy (sys:TheWorld$PerspectivesUsers)
       aspect mm:Test$Tester
 
-      perspective on rr:RepositoryOverview$TheRegistry
+      perspective on rr:MyRepositoryOverview >> TheRegistry
         only (CreateAndFill)
         props (Name) verbs (Consult, SetPropertyValue)
       
-      perspective on rr:PublicRepositoryOverview$Manager
+      perspective on rr:MyRepositoryOverview >> TheRegistry >> binding >> context >> Manager
         only (Create, Fill)
       
-      perspective on rr:PublicRepositoryOverview$Repositories
+      perspective on rr:MyRepositoryOverview >> TheRegistry >> binding >> context >> Repositories
         only (Create, Fill)
       
-      perspective on ru:RebootUniverseApp >> External
+      perspective on extern >> binder ru:TestApp$Tests >> context >> extern
         props (BigBangFinished) verbs (SetPropertyValue)
 
       action RunTest
@@ -1060,7 +1060,8 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
             TestSucceeded = true for extern
             -- NOTICE THAT WE SIGNAL THAT THE BIG BANG HAS FINISHED WHEN WE HAVE THE PUBLIC PAGES.
             -- THIS SIGNPOST MAY BE MOVED, EG TO AFTER SIGNING UP TO THE BROKER SERVICE.
-            BigBangFinished = true for ru:RebootUniverseApp >> extern
+            -- Reinstallation can replace the indexed app; finish the app that owns this test.
+            BigBangFinished = true for extern >> binder ru:TestApp$Tests >> context >> extern
 
     user Owner = mm:RepositoryToolsApp >> mm:TestApp$BespokeDatabaseOwner
 
