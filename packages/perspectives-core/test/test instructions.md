@@ -94,6 +94,8 @@ The runner compiles the current System, BrokerServices, RepositoryTools and
 RebootUniverse sources, storing their types, stable-mapping sidecars and inverted
 queries in process-local databases. It registers fixture app contexts without
 installing models or executing their installation entry actions.
+It also verifies Installer's self-creation and filling permissions, needed for
+peers to replay the installation's Installer witness.
 
 Thirty-eight concrete witnesses cover Installer registration metadata, credentials, server names, repository
 namespaces, database endorsement, upgrade bookkeeping, broker configuration,

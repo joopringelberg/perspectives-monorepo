@@ -261,6 +261,13 @@ When the transaction is sharing (`share = true`), `distributeTransaction` is cal
 `phase2` then:
 - For each `PublicDestination` (selected with `publicRoleTransactions`): `expandDeltas` decorates the deltas with the public-resource storage URL, then `executeDeltas` applies them locally. These deltas are *not* sent anywhere.
 - Saves the public resources that are marked for storage (`saveMarkedPublicResources`), so they are in the public CouchDB store before any peer can learn about them. Without this, they would wait for the periodic persistence pass, and a peer could see, say, an External role without its context.
+
+Publication replay also runs automatic model actions on the public copies.
+Upgrade actions must therefore not replace published bindings with installation-local
+references such as `me`. The obsolete BrokerService `Upgrade3_0_73` action was removed
+because it could replace the public Administrator's filler with a private identity.
+Removing the action does not repair previously published bindings; those require
+explicit correction or regeneration.
 - For each `Peer` destination: sends the `TransactionForPeer` via AMQP (or saves to the outgoing post database if not connected), using `sendPeerTransactions`. Peers are sent their transactions even if publishing failed; the failure is rethrown afterwards.
 - `deltas` is cleared from the Transaction to prevent re-execution.
 

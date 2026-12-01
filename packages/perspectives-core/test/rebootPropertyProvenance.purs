@@ -85,7 +85,13 @@ main = runTest $ suite "Big Bang provenance and completion without reboot operat
         author <- getPerspectivesUser
         linkRole installerActor (perspectivesUser2RoleInstance author)
         registration <- newRole registrationContext.context $ system <> "$PerspectivesSystem$ModelsInUse"
-        installerType <- ENR <$> toStable (EnumeratedRoleType $ system <> "$PerspectivesSystem$Installer")
+        installerRoleType <- toStable $ EnumeratedRoleType $ system <> "$PerspectivesSystem$Installer"
+        let installerType = ENR installerRoleType
+        for_ [ Verbs.Create, Verbs.Fill ] \verb -> do
+          permission <- roleHasPerspectiveOnRoleWithVerb installerType installerRoleType [ verb ] Nothing Nothing
+          liftAff $ assert ("Installer must authorize its own bootstrap verb " <> show verb) case permission of
+            Right true -> true
+            _ -> false
         registrationType <- toStable $ EnumeratedRoleType $ system <> "$PerspectivesSystem$ModelsInUse"
         for_ [ Verbs.Create, Verbs.CreateAndFill, Verbs.Fill ] \verb -> do
           permission <- roleHasPerspectiveOnRoleWithVerb installerType registrationType [ verb ] Nothing Nothing

@@ -629,6 +629,8 @@ domain model://perspectives.domains#System@7.0
 
     -- PDRDEPENDENCY
     user Installer
+      perspective on Installer
+        only (Create, Fill)
       perspective on StartContexts
         only (Create, CreateAndFill, Remove, RemoveContext, Fill)
         props (Name, IsSystemModel) verbs (SetPropertyValue)
@@ -666,14 +668,14 @@ domain model://perspectives.domains#System@7.0
 
     context OutgoingInvitations (relational) filledBy Invitation
 
-    context BaseRepository filledBy ManifestCollection
+    context BaseRepository filledBy public ManifestCollection
 
-    context Repositories (relational) filledBy ManifestCollection
+    context Repositories (relational) filledBy public ManifestCollection
 
     context AllRepositories = BaseRepository union Repositories
 
     -- PDRDEPENDENCY
-    context ModelsInUse (relational) filledBy sys:VersionedModelManifest
+    context ModelsInUse (relational) filledBy public sys:VersionedModelManifest
       -- Includes a semantic version number. 
       -- The PDR will set this value to the value of VersionedModelManifest$External$VersionedModelURI, a ModelUri Stable.
       -- PDRDEPENDENCY

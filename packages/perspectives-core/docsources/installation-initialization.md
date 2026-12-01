@@ -108,6 +108,15 @@ If `isFirstInstallation = false` and an identity document is available:
 2. Marks the `PerspectivesUsers` role as `isMe = true` in the local cache.
 3. After this step, `computeMe_` can find the `SocialEnvironment$Persons` instance (via the filler relationship to the user's CUID), so `me` is available for Step 5.
 
+### Step 4c – Create the installation's `Installer` witness (PDR, `initSystem`)
+
+`initSystem` creates an `Installer` role in `MySystem`, filled by the current
+`PerspectivesUsers` identity, under `PerspectivesSystem$Installer` authority.
+Installer therefore has a self-perspective granting `Create` and `Fill`.
+Peers need both permissions when replaying this role's construction, context
+membership and binding as evidence for Installer-authored property writes.
+This witness is separate from the model-root Installers described in Step 7.
+
 ### Step 5 – Create `PerspectivesSystem$User` and bind to `me` (PDR, `initSystem → createSystemUser`)
 
 After the first/subsequent installation block, `initSystem` calls `createSystemUser` with `PerspectivesSystem$User` (`DEP.sysUser`) as the authoring role:

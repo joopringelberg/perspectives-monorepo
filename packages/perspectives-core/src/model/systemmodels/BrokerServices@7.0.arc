@@ -241,13 +241,6 @@ domain model://perspectives.domains#BrokerServices@7.0
       on entry
         do for Upgrader
           LastHandledUpgrade = "3.0.68"
-      -- Next upgrade to version 3.0.73
-      state Upgrade3_0_73 = callExternal util:IsUpgradeTo( "3.0.73", LastHandledUpgrade ) returns Boolean
-        on entry
-          do for Upgrader
-            LastHandledUpgrade = "3.0.73"
-          do for Administrator
-            bind_ me to context >> Administrator
     -----------------
 
     user Administrator filledBy (sys:TheWorld$PerspectivesUsers + sys:SocialEnvironment$Persons)
