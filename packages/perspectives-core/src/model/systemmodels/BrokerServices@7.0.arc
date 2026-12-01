@@ -79,7 +79,7 @@ domain model://perspectives.domains#BrokerServices@7.0
           do for Manager
             create_ context BrokerService named ActualIdentifier bound to origin
     
-    context PublicBrokers (relational) filledBy BrokerService
+    context PublicBrokers (relational) filledBy public BrokerService
       state NoContract = not exists (filter binding >> context >> Accounts with binding >> context >> AccountHolder >> binding == me)
     
     -- A contract for the BrokerService I use.

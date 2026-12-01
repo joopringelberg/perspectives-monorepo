@@ -439,13 +439,23 @@ re-applied on top of the winner.
 
 ### 5.4 Execution errors
 
-On the version-tracked path (`applyDelta`), every execution error propagates,
-including an authorisation failure of a non-property delta (context
+On the version-tracked path (`applyDelta`), the dispatcher propagates execution
+errors, including authorisation failures of non-property deltas (context
 membership, binding, role and context construction, role removal) (I-12).
 Nothing of the failing delta is recorded and its counter does not advance; the
 exception aborts the incoming transaction, which is kept as pending and retried
 (§10.5). Earlier deltas of that transaction are not rolled back: they are
 stored with their `deltaId` and skipped as duplicates on the retry.
+
+Binding replay also requires the filled role to load and, for `SetFirstBinding`
+and `ReplaceBinding`, requires a new filler to be specified and to load before
+calling the local binding helpers. Normal resource recovery remains enabled.
+If recovery cannot supply either resource, replay fails before recording the
+binding as applied or scheduling its replacement. Once the missing resource
+arrives, retry can apply the binding. The preflight does not require the removed
+filler for `RemoveBinding`. This check prevents the local helpers' tolerant
+missing-resource boundaries from turning an unapplied binding into success;
+it does not change those helpers for local operations.
 
 Three paths stay tolerant (authorisation failures and non-property errors are
 only logged), through the `handleError` variants of the `execute*Delta`
@@ -658,11 +668,16 @@ With every shipped property delta the shared outgoing-delta path also adds an
 the transaction for the same peers. This applies to newly created writes,
 stored-property exports (including invitations), forwarding and history
 responses, and to the signed winner retained in a property checkpoint. The
-original property delta and signature remain unchanged. For each
-role in the binding chains of the subject instance and of the object instance
-(the latter down to the storage), its construction baseline
-(`getRoleConstructionHistory`) and its `#binding` history, plus the construction
-history of the evaluation context. Records are deduplicated and the usual
+original property delta and signature remain unchanged. The bundle contains
+the construction baseline (`getRoleConstructionHistory`) for each role in the
+subject instance's binding chain and the object instance's chain down to storage,
+plus the construction history of the evaluation context. Binding histories
+(`role#binding`) are included only for sources of edges actually traversed by
+either chain. In particular, an outgoing binding beyond property storage is not
+exported merely because that role stores the property: a QueueName witness must
+not disclose Queue's otherwise unnecessary binding to its local installation.
+If the same role's binding is needed by the subject chain, it is still included.
+Records are deduplicated and the usual
 `PeerDelivery` knowledge suppresses resending. Only construction and binding
 evidence is included, not other properties of the author's private context.
 Missing required construction history on the sender fails the export explicitly
@@ -1469,7 +1484,7 @@ can cause wrong intermediate state or lost work under plausible conditions;
 | I-9 | M | **Fixed** for stored-history paths (§8.3): a checkpoint is withheld only from peers whose contiguous watermark reaches it. `addStoredDeltas` always receives the full retained history, so no other part of a range is skipped. Live `addDelta` paths still ship v(n+k) without v(n..); the resulting gap is repaired by a history request (§10.6). Non-initial shipping paths (state-dependent or filtered perspectives, perspective assumptions in `collectAffectedContexts.purs`) can send version n+k to a peer that never received n..n+k-1, relying on knowledge (I-7). | `collectAffectedContexts.purs`, `serialiseAsDeltas.purs` | Same as I-7; optionally ship a checkpoint whenever knowledge's `maxVersion` is below the first shipped version - 1. |
 | I-10 | H | **Fixed** (§4.1, §10.5): execution failures become pending records, and AMQP messages are acknowledged (individually) only after durable settlement; the CouchDB post path deletes its document only after storage. Messages that can never be read are still acknowledged and dropped (logged). Current-epoch AMQP messages are acknowledged before execution. If `storePendingTransaction` fails (I-3) or execution throws (§5.4, §6.4), the transaction is gone; only the sender's knowledge remains, which says "delivered". | `amqpTransport/incomingPost.purs` | Store failed executions as pending (§10.5); alternatively acknowledge only after execution or pending storage. |
 | I-11 | L | **Fixed** (§2.2): `setResourceVersion` is monotonic; `resetResourceVersion` is used only by the data upgrade and tests. `setResourceVersion` was unconditional; most callers guard with `max`, some rely on the branch condition. A future caller can lower a counter and reopen applied versions. | `resourceVersionStore.purs` | Make `setResourceVersion` monotonic (`max`) and add an explicit `resetResourceVersion` if ever needed. |
-| I-12 | M | **Fixed** on the version-tracked path (§5.4): non-property errors and authorisation failures propagate, so the transaction stays pending and is retried (after 5 attempts it is `Failed`). Key deltas, restoration and public-role publishing stay tolerant. Unauthorised non-property deltas are not quarantined; a permanently unauthorised one ends as a failed pending record. Non-property execution errors are swallowed: the delta is stored as `Applied` and the counter advanced although nothing happened. The peer silently diverges and later deltas build on a state that does not exist. | `executeDelta` | Treat like property errors: propagate, and rely on §10.5 for retry. |
+| I-12 | M | **Fixed** on the version-tracked path (§5.4): the dispatcher propagates non-property errors and authorisation failures. Binding replay preflights the filled role and new filler, preventing tolerant local helpers from accepting a binding that could not apply. The failed delta is not stored as `Applied` and its counter does not advance; the transaction stays pending and is retried (after 5 attempts it is `Failed`). Key deltas, restoration and public-role publishing stay tolerant. Unauthorised non-property deltas are not quarantined; a permanently unauthorised one ends as a failed pending record. | `applyDelta`, `executeDeltaWith` | Propagate errors, preflight binding resources, and rely on §10.5 for retry. |
 | I-13 | L | **Fixed** (§6.1, `conflictPrecedence`): signed content is the secondary tiebreak, shared by arrival-time resolution and history reconstruction. `hasAuthorGreaterOrEqual` used `>=`, so the same author at the same version counts as a winner over itself. Duplicates are normally caught by `deltaId`; of two *different* deltas of one author at one version (only possible after counter loss, e.g. restore from backup) the later arrival always loses, so the outcome depends on arrival order. | `executeDeltaWithVersionTracking` | Compare `deltaId` as a secondary tiebreak. |
 | I-14 | L | Concurrent version-0 constructors by different authors for the same deterministic identifier: the first is executed as "fresh", the second resolved by author tiebreak; context constructors carry no causal stamp. Constructors are idempotent so state converges, but the recorded winner may differ between peers. | §5.3 | Accept; document that constructor winners are not significant. |
 | I-15 | L | **Partly mitigated**: what a restored peer lost is repaired by history requests (§10.6). Counter reuse remains. Restoring a peer from backup reuses its counters for new writes (resource versions and causal counters), creating same-author same-version deltas at its peers. The doc warns against two live copies, but not against restore-then-continue. | §9.3 | Rotate the installation nonce on restore and announce it, which triggers a knowledge reset (I-7). |

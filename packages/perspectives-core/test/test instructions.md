@@ -40,6 +40,35 @@ pnpm exec rollup -c rollup.node.config.js
 node dist/test.bindingReplacement.node.js
 ```
 
+### Property authority bundles and incoming binding replay
+
+The focused `Test.VerificationBundles` suite checks authority evidence for stored
+exports, initial visibility, forwarding and checkpoints. Only bindings traversed
+by the subject or object-to-storage chain are exported; storage's unrelated
+outgoing binding is excluded, while a binding shared with the subject chain is
+retained.
+
+`Test.CausalSync` checks that missing fillers keep both first bindings and
+replacements pending, without advancing the binding version, recording the delta
+as applied, or changing the old binding. Retry succeeds once the filler exists.
+Missing-resource cases disable automatic repair in their reader scope because
+these synthetic fixtures have no repair worker.
+
+```bash
+pnpm exec spago build --offline
+ROLLUP_INPUT=./output/Test.VerificationBundles/index.js \
+ROLLUP_OUTPUT=./dist/test.verificationBundles.node.js \
+pnpm exec rollup -c rollup.node.config.js
+node dist/test.verificationBundles.node.js
+ROLLUP_INPUT=./output/Test.CausalSync/index.js \
+ROLLUP_OUTPUT=./dist/test.causalSync.node.js \
+pnpm exec rollup -c rollup.node.config.js
+node dist/test.causalSync.node.js
+```
+
+Require the final `All N tests passed!` summary, not just exit code zero:
+an unresolved Aff/AVar wait can otherwise let Node exit without finishing a suite.
+
 ---
 
 ## Isolated RepositoryTools publication

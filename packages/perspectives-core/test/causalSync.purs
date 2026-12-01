@@ -10,7 +10,7 @@ import Prelude
 
 import Control.Monad.AvarMonadAsk as AA
 import Control.Monad.Error.Class (throwError, try)
-import Control.Monad.Reader (runReaderT)
+import Control.Monad.Reader (mapReaderT, runReaderT)
 import Control.Monad.Trans.Class (lift)
 import Data.Array (any, elem, find, head, length, mapMaybe, null, reverse, sort, (..))
 import Data.List.NonEmpty as NonEmptyList
@@ -62,6 +62,7 @@ import Perspectives.Persistence.DeltaStoreTypes (DeltaStoreRecord(..))
 import Perspectives.Persistence.PendingTransactionStore (PendingTransactionRecord(..), blockedStatus, failedStatus, getAllPendingTransactions, maxFailedAttempts, pendingTransactionDatabaseName, recordFailedTransaction)
 import Perspectives.Persistence.QuarantineStore (QuarantinedTransaction(..), getQuarantinedTransactions, quarantineDatabaseName)
 import Perspectives.Persistence.ResourceVersionStore (getResourceVersion, resetResourceVersion, setResourceVersion)
+import Perspectives.Persistence.Types (withoutResourceRepair)
 import Perspectives.Persistent (forceSaveContext, forceSaveRole, getPerspectContext, getPerspectRol, saveEntiteit, tryGetPerspectContext, tryGetPerspectRol)
 import Perspectives.Representation.Class.Cacheable (cacheEntity)
 import Perspectives.Representation.ADT (ADT(..))
@@ -74,7 +75,7 @@ import Perspectives.Representation.TypeIdentifiers (EnumeratedPropertyType(..), 
 import Perspectives.Representation.Verbs (RoleVerb(..), RoleVerbList(..))
 import Perspectives.ResourceIdentifiers (takeGuid)
 import Perspectives.RoleAssignment (filledPointsTo)
-import Perspectives.RunMonadPerspectivesTransaction (exitContext, phase2)
+import Perspectives.RunMonadPerspectivesTransaction (exitContext, phase1, phase2)
 import Perspectives.RunPerspectives (runPerspectivesWithoutCouchdb)
 import Perspectives.SaveUserData (removeContextInstance, scheduleContextRemoval, scheduleRoleRemoval, setFirstBinding, synchronise)
 import Perspectives.ScheduledAssignment (ScheduledAssignment(..))
@@ -949,6 +950,63 @@ theSuite = suite "Causal role deletion and coordinated cutover" do
         equal 0 version
         assert "An unauthorised construction must not be recorded as applied" $ null stored
         assert "An unauthorised construction must not create the role" $ not present
+
+  for_ [ SetFirstBinding, ReplaceBinding ] \deltaType ->
+    test ("a missing filler keeps " <> show deltaType <> " pending until it can apply") $
+      withSigningFixture true \key -> do
+        prepare key
+        EnumeratedRole metadata <- lift $ getEnumeratedRole Binding.userType
+        let
+          grant (Perspective p) = Perspective p
+            { roleVerbs = EM.singleton (ContextState $ StateIdentifier $ unwrap Binding.contextType)
+                (Including [ Create, CreateAndFill, Fill, Remove ])
+            }
+          missing = RoleInstance "def:#late-binding-filler"
+          bindingKey = unwrap Binding.visibleId <> "#binding"
+          original = if deltaType == ReplaceBinding then Just Binding.localPeer else Nothing
+        lift do
+          cacheInDomeinFile Binding.userType $ EnumeratedRole metadata { perspectives = map grant metadata.perspectives }
+          PerspectRol role <- getPerspectRol Binding.visibleId
+          void $ cacheEntity Binding.visibleId $ PerspectRol role { binding = original }
+        binding <- signVersionedDelta $ stripResourceSchemes $ RoleBindingDelta
+          { filled: Binding.visibleId
+          , filledType: Binding.visibleType
+          , filler: Just missing
+          , fillerType: Just Binding.visibleType
+          , oldFiller: original
+          , oldFillerType: if deltaType == ReplaceBinding then Just $ EnumeratedRoleType DEP.perspectivesUsers else Nothing
+          , deltaType
+          , subject: ENR Binding.userType
+          , resourceKey: bindingKey
+          , resourceVersion: 1
+          }
+        incoming <- packet [ binding ]
+        result <- try $ mapReaderT withoutResourceRepair $ executeTransactionWithOutcome incoming
+        done <- lift $ settleIncomingTransaction incoming result
+        pending <- lift getAllPendingTransactions
+        version <- lift $ getResourceVersion bindingKey
+        stored <- lift $ getDeltasForResource bindingKey
+        PerspectRol unchanged <- lift $ getPerspectRol Binding.visibleId
+        liftAff do
+          assert "Missing filler must fail execution" $ isLeft result
+          assert "The transaction must remain pending" $ not done
+          equal 1 (length pending)
+          equal 0 version
+          assert "An unapplied binding must not be recorded as Applied" $ null stored
+          equal original unchanged.binding
+        lift $ void $ cacheEntity missing $ PerspectRol defaultRolRecord
+          { id = missing, context = Binding.contextId, pspType = Binding.visibleType }
+        outcome <- executeTransactionWithOutcome incoming
+        phase1 false (ENR Binding.userType) unit
+        handled <- lift $ settleIncomingTransaction incoming (Right outcome)
+        remaining <- lift getAllPendingTransactions
+        appliedVersion <- lift $ getResourceVersion bindingKey
+        PerspectRol applied <- lift $ getPerspectRol Binding.visibleId
+        liftAff do
+          assert "The retry succeeds once its filler exists" handled
+          equal 0 (length remaining)
+          equal 1 appliedVersion
+          equal (Just missing) applied.binding
 
   test "the resource version store never lowers a version without an explicit reset (I-11)" $
     Binding.withFixture Binding.localPeer [] [] do

@@ -1224,7 +1224,14 @@ executeTransaction' verifiedKeys original t@(TransactionForPeer { deltas, public
       onUnauthorized = if strict then rejectUnauthorized else handleError
       execute = case parseIncomingDelta stringifiedDelta of
         Right (RolePropertyEnvelope d1) -> lift (addResourceSchemes storageSchemes d1) >>= flip executeRolePropertyDelta s
-        Right (RoleBindingEnvelope d2) -> lift (addResourceSchemes storageSchemes d2) >>= flip (executeRoleBindingDeltaWith onUnauthorized) s
+        Right (RoleBindingEnvelope d2) -> do
+          binding@(RoleBindingDelta { filled, filler, deltaType }) <- lift $ addResourceSchemes storageSchemes d2
+          when strict $ lift do
+            void $ getPerspectRol filled
+            when (deltaType /= RemoveBinding) case filler of
+              Just role -> void $ getPerspectRol role
+              Nothing -> throwError $ error $ "Incoming " <> show deltaType <> " has no filler for " <> unwrap filled
+          executeRoleBindingDeltaWith onUnauthorized binding s
         Right (ContextEnvelope d3) -> lift (addResourceSchemes storageSchemes d3) >>= flip (executeContextDeltaWith onUnauthorized) s
         Right (UniverseRoleEnvelope d4) -> lift (addResourceSchemes storageSchemes d4) >>= flip (executeUniverseRoleDeltaWith onUnauthorized) s
         Right (UniverseContextEnvelope d5) -> lift (addResourceSchemes storageSchemes d5) >>= flip (executeUniverseContextDeltaWith onUnauthorized) s

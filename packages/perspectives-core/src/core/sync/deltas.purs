@@ -438,23 +438,26 @@ addPropertyAuthorityBundle users storage provenance = do
   records <- lift do
     subjectChain <- fillerChain (const false) provenance.subjectInstance
     objectChain <- fillerChain (_ == storage) provenance.objectInstance
-    roleRecords <- for (nub $ subjectChain <> objectChain) \role -> do
+    let bindings = nub $ subjectChain.bindings <> objectChain.bindings
+    roleRecords <- for (nub $ subjectChain.roles <> objectChain.roles) \role -> do
       construction <- getRoleConstructionHistory role
-      filling <- getDeltasForResource (unwrap role <> "#binding")
+      filling <- if elem role bindings then getDeltasForResource (unwrap role <> "#binding") else pure []
       pure $ construction <> filling
     contextRecords <- getContextConstructionHistory provenance.evaluationContext
     pure $ nubByEq (\(DeltaStoreRecord a) (DeltaStoreRecord b) -> a._id == b._id) (concat roleRecords <> contextRecords)
   addStoredDeltas users records
   where
-  fillerChain :: (RoleInstance -> Boolean) -> RoleInstance -> MonadPerspectives (Array RoleInstance)
-  fillerChain stop = go []
+  fillerChain :: (RoleInstance -> Boolean) -> RoleInstance -> MonadPerspectives { roles :: Array RoleInstance, bindings :: Array RoleInstance }
+  fillerChain stop = go { roles: [], bindings: [] }
     where
-    go visited role =
-      if elem role visited then pure visited
-      else if stop role then pure (snoc visited role)
-      else binding_ role >>= case _ of
-        Nothing -> pure (snoc visited role)
-        Just filler -> go (snoc visited role) filler
+    go chain role =
+      if elem role chain.roles then pure chain
+      else do
+        let visited = chain { roles = snoc chain.roles role }
+        if stop role then pure visited
+        else binding_ role >>= case _ of
+          Nothing -> pure visited
+          Just filler -> go (visited { bindings = snoc chain.bindings role }) filler
 
 -- | Instrumental for QUERY UPDATES.
 addCorrelationIdentifiersToTransactie :: Array CorrelationIdentifier -> MonadPerspectivesTransaction Unit

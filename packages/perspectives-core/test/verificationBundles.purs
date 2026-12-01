@@ -7,6 +7,7 @@ import Prelude
 
 import Control.Monad.AvarMonadAsk as AA
 import Control.Monad.Error.Class (try)
+import Control.Monad.Reader (mapReaderT)
 import Control.Monad.Trans.Class (lift)
 import Crypto.Subtle.Constants.EC (ecdsa, p384)
 import Crypto.Subtle.Key.Generate (ec, generateKeyPair)
@@ -30,11 +31,12 @@ import Perspectives.Authenticate (signDelta)
 import Perspectives.Assignment.Update (shipPropertyDelta)
 import Perspectives.CoreTypes (MonadPerspectivesTransaction)
 import Perspectives.Data.EncodableMap as EM
-import Perspectives.Deltas (addPublicKeysToTransaction, addStoredDeltas, addStoredDeltaForInitialVisibility)
+import Perspectives.Deltas (addPropertyAuthorityBundle, addPublicKeysToTransaction, addStoredDeltas, addStoredDeltaForInitialVisibility)
 import Perspectives.InstanceRepresentation (PerspectRol(..))
 import Perspectives.ModelDependencies as DEP
 import Perspectives.Persistence.ResourceVersionStore (resetResourceVersion)
 import Perspectives.Persistence.DeltaStore (getDeltasForResource, storeDeltaFromSignedDelta)
+import Perspectives.Persistence.Types (withoutResourceRepair)
 import Perspectives.Persistent (getPerspectRol)
 import Perspectives.Representation.Class.Cacheable (cacheEntity)
 import Perspectives.Representation.Class.PersistentType (cacheInDomeinFile, getEnumeratedRole)
@@ -73,18 +75,10 @@ theSuite = suite "Verification bundle identities" do
         lift do
           PerspectRol actor <- getPerspectRol Binding.userId
           void $ cacheEntity Binding.userId $ PerspectRol actor { binding = Just Binding.localPeer }
-        filling <- signVersionedDelta $ stripResourceSchemes $ RoleBindingDelta
-          { filled: Binding.userId
-          , filledType: Binding.userType
-          , filler: Just Binding.localPeer
-          , fillerType: Just $ EnumeratedRoleType DEP.perspectivesUsers
-          , oldFiller: Nothing
-          , oldFillerType: Nothing
-          , deltaType: SetFirstBinding
-          , subject: ENR Binding.userType
-          , resourceKey: unwrap Binding.userId <> "#binding"
-          , resourceVersion: 1
-          }
+          PerspectRol storage <- getPerspectRol Binding.visibleId
+          void $ cacheEntity Binding.visibleId $ PerspectRol storage { binding = Just Binding.hiddenId }
+        filling <- signAuthorityBinding Binding.userId Binding.localPeer
+        unrelatedBinding <- signAuthorityBinding Binding.visibleId Binding.hiddenId
         signed <- signPropertyWithProvenance Binding.userId
         outgoing <-
           if mode /= "checkpoint" then pure signed
@@ -96,7 +90,7 @@ theSuite = suite "Verification bundle identities" do
               Object.insert "historyCheckpoint"
                 (write { beforeValues: ([] :: Array Value), winner: signed })
                 (Object.insert "deltaFormatVersion" (write 3) payload)
-        lift $ for_ [ filling, outgoing ] storeDeltaFromSignedDelta
+        lift $ for_ [ filling, unrelatedBinding, outgoing ] storeDeltaFromSignedDelta
         records <- lift $ getDeltasForResource (unwrap Binding.visibleId <> "#" <> unwrap Binding.visibleProperty)
         AA.modify $ over Transaction \t -> t { deltas = [] }
         let recipients = [ Binding.newRemotePeer ]
@@ -125,14 +119,57 @@ theSuite = suite "Verification bundle identities" do
           for_ expected \delta -> assert ("Missing authority record for " <> mode) $ elem delta sent
           assert "The property delta must retain its signature" $ isJust (unwrap outgoing).signature
           for_ deltas \(DeltaInTransaction delta) -> equal recipients delta.users
+          assert "The storage role's unused outgoing binding must not be disclosed" $ not $ elem unrelatedBinding sent
           assert "Unrelated private roles must not be disclosed" $ not $ elem (Binding.roleDelta Binding.hiddenId) sent
+
+  test "includes traversed object bindings but stops at the property storage" $
+    withSigningFixture true \_ -> do
+      lift do
+        PerspectRol object <- getPerspectRol Binding.hiddenId
+        void $ cacheEntity Binding.hiddenId $ PerspectRol object { binding = Just Binding.visibleId }
+        PerspectRol storage <- getPerspectRol Binding.visibleId
+        void $ cacheEntity Binding.visibleId $ PerspectRol storage { binding = Just Binding.externalId }
+      traversed <- signAuthorityBinding Binding.hiddenId Binding.visibleId
+      unused <- signAuthorityBinding Binding.visibleId Binding.externalId
+      lift $ for_ [ traversed, unused ] storeDeltaFromSignedDelta
+      AA.modify $ over Transaction \t -> t { deltas = [] }
+      addPropertyAuthorityBundle [ Binding.newRemotePeer ] Binding.visibleId
+        { subjectInstance: Binding.userId
+        , subjectInstanceType: Binding.userType
+        , evaluationContext: Binding.contextId
+        , evaluationContextType: Binding.contextType
+        , objectInstance: Binding.hiddenId
+        , objectInstanceType: Binding.hiddenType
+        }
+      Transaction { deltas } <- AA.get
+      let sent = map (_.delta <<< unwrap) deltas
+      liftAff do
+        assert "The object-to-storage binding is required evidence" $ elem traversed sent
+        assert "The binding beyond storage is not required evidence" $ not $ elem unused sent
+
+  test "keeps a subject binding when that subject is also the object's storage endpoint" $
+    withSigningFixture true \_ -> do
+      filling <- signAuthorityBinding Binding.userId Binding.oldRemotePeer
+      lift $ storeDeltaFromSignedDelta filling
+      AA.modify $ over Transaction \t -> t { deltas = [] }
+      addPropertyAuthorityBundle [ Binding.newRemotePeer ] Binding.userId
+        { subjectInstance: Binding.userId
+        , subjectInstanceType: Binding.userType
+        , evaluationContext: Binding.contextId
+        , evaluationContextType: Binding.contextType
+        , objectInstance: Binding.userId
+        , objectInstanceType: Binding.userType
+        }
+      Transaction { deltas } <- AA.get
+      liftAff $ assert "Stopping the object chain must not truncate the author-to-subject evidence" $
+        elem filling (map (_.delta <<< unwrap) deltas)
 
   test "fails stored export explicitly when the signed provenance evidence is missing" $
     withSigningFixture true \_ -> do
       signed <- signPropertyWithProvenance (RoleInstance "def:#missing-subject")
       lift $ storeDeltaFromSignedDelta signed
       records <- lift $ getDeltasForResource (unwrap Binding.visibleId <> "#" <> unwrap Binding.visibleProperty)
-      result <- try $ addStoredDeltas [ Binding.newRemotePeer ] records
+      result <- try $ mapReaderT withoutResourceRepair $ addStoredDeltas [ Binding.newRemotePeer ] records
       liftAff $ assert "Missing subject history must not silently produce an incomplete export" $ isLeft result
 
   test "combines aliases while preserving public lookup, distinct identities and signed evidence" do
@@ -405,6 +442,23 @@ transaction deltas publicKeys = currentTransactionForPeer
 
 signAs :: PerspectivesUser -> MonadPerspectivesTransaction SignedDelta
 signAs = signAsWith identity
+
+signAuthorityBinding :: RoleInstance -> RoleInstance -> MonadPerspectivesTransaction SignedDelta
+signAuthorityBinding filled filler = do
+  PerspectRol filledRole <- lift $ getPerspectRol filled
+  PerspectRol fillerRole <- lift $ getPerspectRol filler
+  signVersionedDelta $ stripResourceSchemes $ RoleBindingDelta
+    { filled
+    , filledType: filledRole.pspType
+    , filler: Just filler
+    , fillerType: Just fillerRole.pspType
+    , oldFiller: Nothing
+    , oldFillerType: Nothing
+    , deltaType: SetFirstBinding
+    , subject: ENR Binding.userType
+    , resourceKey: unwrap filled <> "#binding"
+    , resourceVersion: 1
+    }
 
 signPropertyWithProvenance :: RoleInstance -> MonadPerspectivesTransaction SignedDelta
 signPropertyWithProvenance actor = signVersionedDelta $ stripResourceSchemes $ RolePropertyDelta
