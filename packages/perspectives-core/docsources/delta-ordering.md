@@ -683,6 +683,21 @@ evidence is included, not other properties of the author's private context.
 Missing required construction history on the sender fails the export explicitly
 rather than silently emitting an incomplete authority bundle.
 
+**Compile-time check of provenance paths.** The receiver evaluates the signed
+witness on its own data: the subject role (for a calculated user role, its
+calculation) and the object query of the author's perspective, starting from the
+evaluation context. The authority bundle only supplies the subject and object
+filler chains and the evaluation context. Every other role instance those queries
+visit must already be present at the receiver. During phase three of model
+compilation, `checkPropertyProvenancePaths` (`Perspectives.Parsing.Arc.CheckSynchronization`)
+checks each perspective that grants a property-modifying verb. It collects the enumerated role
+types that the author's calculation and the perspective's object query visit,
+expanding calculated roles and excluding the result type. For each of these role types, it
+then emits a `PropertyProvenanceUnverifiable` warning for every receiver of the
+modified properties (from their `onPropertyDelta` inverted queries) that receives no
+instance deltas of that role type. Such receivers would leave the delta pending.
+To fix the model, give those receivers a perspective on the role.
+
 The receiver (`authorizePropertyDelta`) then decides:
 
 1. **Provenance present** — `checkPropertyProvenance` verifies the claimed
@@ -704,6 +719,15 @@ The receiver (`authorizePropertyDelta`) then decides:
    instance search, with an `AUTH` warning. The type check trusts the
    self-declared `subject` type; this remains a documented gap until provenance
    is mandatory.
+
+Verified identity-key bootstrap replay is logged at `Debug`, not `Warn`, when
+provenance is absent. This origin is assigned only while replaying the verified
+`publicKeys` bundle, for `PublicKey` or `TransportPublicKey` writes to the signed
+author's own identity (comparing GUIDs across storage schemes). Signature, format,
+universe and property-authorization checks remain unchanged. Other bundle
+properties and ordinary peer property replay retain the warning, even for these
+key properties. Local public-publication replay also uses `Debug` for its
+intentionally omitted provenance.
 
 Not yet implemented: targeted evidence requests for a missing author chain
 (the history-request mechanism of §10.6 could carry them), mandatory

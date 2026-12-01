@@ -1206,8 +1206,7 @@ domain model://perspectives.domains#CouchdbManagement@12.4
           on entry
             do for Author once settled
               -- This will upload an empty Translations table, too. VersionedModelURI should be Stable.
-              callEffect p:UploadToRepository( VersionedModelURI, 
-                callExternal util:ReplaceR( "bind publicrole.*in sys:MySystem", "", ArcSource ) returns String, context >> BasedOnVersion >> VersionedModelURI)
+              callEffect p:UploadToRepository( VersionedModelURI, ArcSource, context >> BasedOnVersion >> VersionedModelURI)
               
               once settled
                 Build = Build + 1

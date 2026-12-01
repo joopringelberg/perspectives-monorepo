@@ -66,6 +66,19 @@ pnpm exec rollup -c rollup.node.config.js
 node dist/test.causalSync.node.js
 ```
 
+`Test.InheritedPropertyAuthorization` also checks the actual verified key-bundle
+receive path for both identity keys, at first contact and with a known signing
+key: absent provenance is logged at `Debug`, while ordinary peer key replay and
+other bundle properties still warn. Unauthorized key writes and tampered
+signatures remain rejected.
+
+```bash
+ROLLUP_INPUT=./output/Test.InheritedPropertyAuthorization/index.js \
+ROLLUP_OUTPUT=./dist/test.inheritedPropertyAuthorization.node.js \
+pnpm exec rollup -c rollup.node.config.js
+node dist/test.inheritedPropertyAuthorization.node.js
+```
+
 Require the final `All N tests passed!` summary, not just exit code zero:
 an unresolved Aff/AVar wait can otherwise let Node exit without finishing a suite.
 

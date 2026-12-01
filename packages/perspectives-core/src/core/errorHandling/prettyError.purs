@@ -228,6 +228,11 @@ humanizePerspectivesWarning w = case w of
     source' <- toReadable source
     destinations' <- traverse toReadable destinations
     pure (PropertySynchronizationIncomplete prop' source' destinations')
+  PropertyProvenanceUnverifiable author perspective role receivers -> do
+    author' <- toReadable author
+    role' <- toReadable role
+    receivers' <- traverse toReadable receivers
+    pure (PropertyProvenanceUnverifiable author' perspective role' receivers')
   RoleSynchronizationIncomplete role source destinations -> do
     role' <- toReadable role
     source' <- toReadable source

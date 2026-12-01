@@ -46,7 +46,23 @@ import Perspectives.Representation.EnumeratedRole (EnumeratedRole(..))
 import Perspectives.Representation.TypeIdentifiers (ContextType, EnumeratedPropertyType, EnumeratedRoleType, PropertyType(..), RoleKind(..), RoleType(..), roletype2string)
 import Perspectives.Representation.UserGraph (UserGraph(..), getUserEdges, isInGraph, usersInGraph)
 import Perspectives.Warning (PerspectivesWarning(..))
-import Prelude (Unit, bind, discard, identity, pure, unit, void, ($), (&&), (<$>), (<<<), (<>), (==))
+import Control.Monad.Error.Class (try)
+import Data.Array (concat, elem, fromFoldable, nub) as A
+import Data.Either (Either(..), either)
+import Data.Foldable (any)
+import Foreign.Object (values)
+import Perspectives.Query.QueryTypes (Calculation(..), QueryFunctionDescription(..), roleInContext2Role, roleRange)
+import Perspectives.Representation.ADT (allLeavesInADT)
+import Perspectives.Representation.CalculatedRole (CalculatedRole(..))
+import Perspectives.Representation.Class.PersistentType (getCalculatedRole)
+import Perspectives.Representation.ExplicitSet (ExplicitSet(..))
+import Perspectives.Representation.Perspective (Perspective(..), PropertyVerbs(..))
+import Perspectives.Types.ObjectGetters (propertyVerbs2PropertyArray)
+import Perspectives.CoreTypes (MP)
+import Perspectives.Representation.TypeIdentifiers (CalculatedRoleType)
+import Perspectives.Representation.Verbs (PropertyVerb(..))
+import Perspectives.Representation.QueryFunction (QueryFunction(..)) as QF
+import Prelude (Unit, bind, discard, identity, not, pure, unit, void, ($), (&&), (<$>), (<<<), (<>), (==), (>>=), (<*>), (=<<))
 
 -----------------------------------------------------------
 -- PROJECT THE USER ROLE GRAPH
@@ -278,6 +294,7 @@ checkAllStartpoints (UserGraphProjection { startpoints, graph, modifiedUserRole 
 -----------------------------------------------------------
 checkSynchronization :: PhaseThree Unit
 checkSynchronization = do
+  checkPropertyProvenancePaths
   -- For all EnumeratedProperties, project the UserGraph and construct its subGraphs.
   -- Warn the modeller if there are more than one.
   { contexts, enumeratedRoles } <- lift $ gets _.dfr
@@ -307,3 +324,93 @@ checkSynchronization = do
           none | null none -> pure unit
           failures -> lift $ lift $ for_ failures \(Tuple source destinations) -> warnModellerPretty (RoleBindingSynchronizationIncomplete roleId source destinations)
       otherwise -> pure unit
+
+-----------------------------------------------------------
+-- CHECK PROPERTY PROVENANCE PATHS
+-----------------------------------------------------------
+-- | A receiver of a property delta verifies its signed provenance (Perspectives.Checking.PropertyProvenance)
+-- | by evaluating, on its own data, the author's subject role and the object query of the author's perspective,
+-- | starting from the evaluation context. The sender only ships the construction (and binding) history of the
+-- | subject instance's filler chain, of the object instance's filler chain and of the evaluation context.
+-- | Every other role instance visited by these queries must already be present at the receiver, which requires
+-- | that the receiver has a perspective on its role type.
+-- | For each perspective that allows modifying properties, warn the modeller about each receiver of those
+-- | modifications that does not receive instances of a role type that lies on such a path.
+checkPropertyProvenancePaths :: PhaseThree Unit
+checkPropertyProvenancePaths = do
+  { enumeratedRoles, calculatedRoles } <- lift $ gets _.dfr
+  for_ enumeratedRoles \(EnumeratedRole { id, kindOfRole: k, perspectives }) ->
+    if k == UserRole then checkAuthor (ENR id) [] perspectives else pure unit
+  for_ calculatedRoles \(CalculatedRole { id, kindOfRole: k, perspectives, calculation }) ->
+    if k == UserRole then do
+      subjectPath <- case calculation of
+        Q qfd -> lift $ lift $ intermediateRoles qfd
+        _ -> pure []
+      checkAuthor (CR id) subjectPath perspectives
+    else pure unit
+  where
+  checkAuthor :: RoleType -> Array EnumeratedRoleType -> Array Perspective -> PhaseThree Unit
+  checkAuthor author subjectPath perspectives = for_ perspectives \p@(Perspective { object, displayName }) -> do
+    writableProps <- lift $ lift $ writableProperties p
+    if null writableProps then pure unit
+    else do
+      receivers <- A.nub <<< A.concat <$> for writableProps (lift <<< lift <<< propertyDeltaReceivers)
+      objectPath <- lift $ lift $ intermediateRoles object
+      for_ (A.nub (subjectPath <> objectPath)) \role -> do
+        seeing <- unsafePartial usersWithAPerspective =<< roleInstanceQueries role
+        let missing = filter (\r -> not (r == author) && not (A.elem r seeing)) receivers
+        if null missing then pure unit
+        else lift $ lift $ warnModellerPretty (PropertyProvenanceUnverifiable author displayName role missing)
+
+  roleInstanceQueries :: EnumeratedRoleType -> PhaseThree (Array InvertedQuery)
+  roleInstanceQueries role = do
+    contextQueries <- storedQueriesMatching "RTContextKey" case _ of
+      RTContextKey { role_origin } -> role_origin == role
+      _ -> false
+    roleQueries <- storedQueriesMatching "RTRoleKey" case _ of
+      RTRoleKey { role_destination } -> role_destination == role
+      _ -> false
+    pure $ contextQueries <> roleQueries
+
+-- | The properties that the perspective allows to modify (in some state).
+writableProperties :: Perspective -> MP (Array EnumeratedPropertyType)
+writableProperties (Perspective { object, propertyVerbs: EncodableMap pvs }) = do
+  props <- A.concat <$> for (A.concat $ A.fromFoldable pvs) \pv ->
+    if modifies pv then propertyVerbs2PropertyArray object pv else pure []
+  pure $ A.nub $ A.concat $
+    ( \p -> case p of
+        ENP e -> [ e ]
+        _ -> []
+    ) <$> props
+  where
+  modifies (PropertyVerbs _ verbs) = case verbs of
+    Universal -> true
+    Empty -> false
+    PSet vs -> any (\v -> A.elem v [ RemovePropertyValue, DeleteProperty, AddPropertyValue, SetPropertyValue ]) vs
+
+-- | The user role types that receive modifications of the property.
+propertyDeltaReceivers :: EnumeratedPropertyType -> MP (Array RoleType)
+propertyDeltaReceivers prop = try (getEnumeratedProperty prop) >>= either (\_ -> pure [])
+  \(EnumeratedProperty { onPropertyDelta }) -> pure $ A.nub $ A.concat $
+    (\(InvertedQuery { users }) -> users) <$> A.concat (values onPropertyDelta)
+
+-- | The enumerated role types visited by the query (expanding calculated roles), except those in its result type.
+-- | Instances of the result type are shipped with the provenance.
+intermediateRoles :: QueryFunctionDescription -> MP (Array EnumeratedRoleType)
+intermediateRoles qfd = do
+  visited <- rolesInQuery [] qfd
+  let results = roleInContext2Role <$> allLeavesInADT (unsafePartial roleRange qfd)
+  pure $ filter (\r -> not (A.elem r results)) (A.nub visited)
+
+rolesInQuery :: Array CalculatedRoleType -> QueryFunctionDescription -> MP (Array EnumeratedRoleType)
+rolesInQuery visited qfd = case qfd of
+  SQD _ (QF.RolGetter (ENR r)) _ _ _ -> pure [ r ]
+  SQD _ (QF.RolGetter (CR c)) _ _ _ ->
+    if A.elem c visited then pure []
+    else try (getCalculatedRole c) >>= case _ of
+      Right (CalculatedRole { calculation: Q q }) -> rolesInQuery (cons c visited) q
+      _ -> pure []
+  SQD _ _ _ _ _ -> pure []
+  UQD _ _ q _ _ _ -> rolesInQuery visited q
+  BQD _ _ q1 q2 _ _ _ -> (<>) <$> rolesInQuery visited q1 <*> rolesInQuery visited q2
+  MQD _ _ qs _ _ _ -> A.concat <$> for qs (rolesInQuery visited)
