@@ -22,7 +22,8 @@
 -- END LICENSE
 
 module Test.Layer3ScaffoldTests
-  ( scaffoldTests
+  ( main
+  , scaffoldTests
   , installerBootstrapTests
   ) where
 
@@ -36,6 +37,7 @@ import Data.Newtype (unwrap)
 import Data.Time.Duration (Milliseconds(..))
 import Data.Traversable (for)
 import Effect.Aff (Aff)
+import Effect (Effect)
 import Effect.Class (liftEffect)
 import Perspectives.Cuid2 (cuid2)
 import Perspectives.Checking.PropertyProvenance (findPropertyProvenance)
@@ -58,12 +60,16 @@ import Perspectives.Representation.TypeIdentifiers (EnumeratedPropertyType(..), 
 import Perspectives.Representation.Verbs (PropertyVerb(..))
 import Perspectives.ResourceIdentifiers (createDefaultIdentifier, stripNonPublicIdentifiers)
 import Perspectives.Sync.VersionedDelta (DeltaEnvelope(..), parseIncomingDelta)
-import Perspectives.TypesForDeltas (RolePropertyDelta(..))
+import Perspectives.TypesForDeltas (ContextDelta(..), RoleBindingDelta(..), RolePropertyDelta(..), UniverseRoleDelta(..))
 import Partial.Unsafe (unsafePartial)
 import Test.PDRInstance (connectPDRs, noBus, pollUntil, testPouchdbUser, withPDR, withTwoPDRs)
 import Test.PDRInstance.Types (runInPDR)
 import Test.Unit (TestSuite, suite, test, testOnly, testSkip)
 import Test.Unit.Assert (assert, equal)
+import Test.Unit.Main (runTest)
+
+main :: Effect Unit
+main = runTest installerBootstrapTests
 
 scaffoldTests :: TestSuite
 scaffoldTests = suite "PDRInstance scaffold" do
@@ -198,7 +204,28 @@ installerBootstrapTests = suite "Installer bootstrap authority" do
           assertInstallerProvenance system installer nameDeltas
           models <- runInPDR pdr (system ##= getRoleInstances (ENR $ EnumeratedRoleType DEP.modelsInUse))
           modelDeltas <- join <$> for models \model -> do
+            construction <- runInPDR pdr $ getDeltasForResource (unwrap model)
+            equal 2 (length construction)
+            for_ construction \(DeltaStoreRecord record) ->
+              case parseIncomingDelta (unwrap record.signedDelta).encryptedDelta of
+                Right (UniverseRoleEnvelope (UniverseRoleDelta delta)) -> equal installerType delta.subject
+                Right (ContextEnvelope (ContextDelta delta)) -> equal installerType delta.subject
+                Left failure -> assert failure false
+                Right _ -> assert "Expected registration construction history" false
+            filler <- runInPDR pdr $ binding_ model
+            for_ filler \_ -> do
+              bindings <- runInPDR pdr $ getDeltasForResource (unwrap model <> "#binding")
+              assert "A filled registration must retain its binding delta" $ not $ null bindings
+              for_ bindings \(DeltaStoreRecord record) ->
+                case parseIncomingDelta (unwrap record.signedDelta).encryptedDelta of
+                  Right (RoleBindingEnvelope (RoleBindingDelta delta)) -> equal installerType delta.subject
+                  Left failure -> assert failure false
+                  Right _ -> assert "Expected registration binding history" false
             assertWitness model (EnumeratedPropertyType DEP.modelToRemove)
+            for_ [ DEP.installedPatch, DEP.installedBuild, DEP.modelToRemove ] \property -> do
+              metadata <- runInPDR pdr $ getDeltasForResource (unwrap model <> "#" <> property)
+              assert ("A registration must initialize " <> property) $ not $ null metadata
+              assertInstallerProvenance system installer metadata
             runInPDR pdr $ getDeltasForResource (unwrap model <> "#" <> DEP.modelToRemove)
           assert "Installed dependencies must have ModelToRemove deltas" $ not $ null modelDeltas
           assertInstallerProvenance system installer modelDeltas

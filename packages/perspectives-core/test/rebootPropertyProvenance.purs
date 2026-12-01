@@ -30,6 +30,7 @@ import Node.Encoding (Encoding(..))
 import Node.FS.Aff (readTextFile)
 import Partial.Unsafe (unsafePartial)
 import Perspectives.Checking.PropertyProvenance (checkPropertyProvenance, findPropertyProvenance, refutedPropertyProvenance)
+import Perspectives.Checking.Authorization (roleHasPerspectiveOnRoleWithVerb)
 import Perspectives.CompileAssignment (compileAssignment)
 import Perspectives.ContextAndRole (defaultContextRecord, defaultRolRecord)
 import Perspectives.CoreTypes (MonadPerspectives, (##=), (###=))
@@ -52,9 +53,10 @@ import Perspectives.Representation.Class.Role (perspectivesOfRoleType)
 import Perspectives.Representation.Action (Action(..), ActionEffect(..))
 import Perspectives.Representation.Perspective (Perspective(..))
 import Perspectives.Representation.State (State(..))
-import Perspectives.Representation.InstanceIdentifiers (ContextInstance(..), RoleInstance(..), Value(..))
+import Perspectives.Representation.InstanceIdentifiers (ContextInstance(..), RoleInstance(..), Value(..), perspectivesUser2RoleInstance)
 import Perspectives.Representation.TypeIdentifiers (CalculatedRoleType(..), ContextType(..), EnumeratedPropertyType(..), EnumeratedRoleType(..), IndexedContext(..), RoleType(..), StateIdentifier(..))
 import Perspectives.Representation.Verbs (PropertyVerb(..))
+import Perspectives.Representation.Verbs as Verbs
 import Perspectives.ResourceIdentifiers (resourceIdentifier2WriteDocLocator)
 import Perspectives.RunMonadPerspectivesTransaction (doNotShareWithPeers, runMonadPerspectivesTransaction')
 import Perspectives.Sidecar.StableIdMapping (ModelUri(..), fromLocalModels, fromRepository, loadStableMapping)
@@ -78,6 +80,20 @@ main = runTest $ suite "Big Bang provenance and completion without reboot operat
       runInPDR pdr do
         brokerType <- toStable $ ContextType broker
         compileModel system "model://perspectives.domains#tiodn6tcyc" "7.0" "src/model/systemmodels/perspectivesSysteem@7.0.arc"
+        registrationContext <- newContext $ system <> "$PerspectivesSystem"
+        installerActor <- newRole registrationContext.context $ system <> "$PerspectivesSystem$Installer"
+        author <- getPerspectivesUser
+        linkRole installerActor (perspectivesUser2RoleInstance author)
+        registration <- newRole registrationContext.context $ system <> "$PerspectivesSystem$ModelsInUse"
+        installerType <- ENR <$> toStable (EnumeratedRoleType $ system <> "$PerspectivesSystem$Installer")
+        registrationType <- toStable $ EnumeratedRoleType $ system <> "$PerspectivesSystem$ModelsInUse"
+        for_ [ Verbs.Create, Verbs.CreateAndFill, Verbs.Fill ] \verb -> do
+          permission <- roleHasPerspectiveOnRoleWithVerb installerType registrationType [ verb ] Nothing Nothing
+          liftAff $ assert ("Installer must authorize registration verb " <> show verb) case permission of
+            Right true -> true
+            _ -> false
+        for_ [ "InstalledPatch", "InstalledBuild", "ModelToRemove" ] \property ->
+          witness installerType registration (system <> "$PerspectivesSystem$ModelsInUse$" <> property) registrationContext.context
         compileModel broker (unwrap brokerType) "7.0" "src/model/systemmodels/BrokerServices@7.0.arc"
         compileModel tools "model://joopringelberg.nl#ncr77pkxia" "1.0" "src/model/testmodels/repositoryTools@1.0.arc"
         toolsApp <- newContext $ tools <> "$TestApp"
@@ -208,7 +224,7 @@ main = runTest $ suite "Big Bang provenance and completion without reboot operat
                 liftAff $ equal (Just [ Value "true" ]) (Object.lookup (unwrap succeeded) storedBigBang.properties)
               Nothing -> throwError $ error "Missing registry completion stage"
           Nothing -> throwError $ error "Missing registry completion action"
-        log "Confirmed 35 property witnesses, owning-app completion and persisted Big Bang TestSucceeded."
+        log "Confirmed 38 property witnesses, owning-app completion and persisted Big Bang TestSucceeded."
 
 -- Store types and sidecars without installation, which would run model entry actions.
 compileModel :: String -> String -> String -> String -> MonadPerspectives Unit

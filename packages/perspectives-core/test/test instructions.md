@@ -95,7 +95,7 @@ RebootUniverse sources, storing their types, stable-mapping sidecars and inverte
 queries in process-local databases. It registers fixture app contexts without
 installing models or executing their installation entry actions.
 
-Thirty-five concrete witnesses cover credentials, server names, repository
+Thirty-eight concrete witnesses cover Installer registration metadata, credentials, server names, repository
 namespaces, database endorsement, upgrade bookkeeping, broker configuration,
 public pages and compiled conditions, the repository-registry name and the
 owning app's completion flag. Each

@@ -56,7 +56,7 @@ import Perspectives.Api (resumeApi, setupApi) as API
 import Perspectives.ApiTypes (PropertySerialization(..), RolSerialization(..))
 import Perspectives.Assignment.Update (setProperty)
 import Perspectives.Authenticate (getPrivateKey, getTransportPrivateKey)
-import Perspectives.CoreTypes (IndexedResource(..), IntegrityFix(..), JustInTimeModelLoad(..), LogLevel(..), LogTopic(..), MonadPerspectivesTransaction, PerspectivesState, RepeatingTransaction(..), RuntimeOptions, MonadPerspectives, (##=), (##>>))
+import Perspectives.CoreTypes (IndexedResource(..), IntegrityFix(..), IntegrityFixResult(..), JustInTimeModelLoad(..), LogLevel(..), LogTopic(..), MonadPerspectivesTransaction, PerspectivesState, RepeatingTransaction(..), RuntimeOptions, MonadPerspectives, (##=), (##>>))
 import Perspectives.Couchdb (SecurityDocument(..))
 import Perspectives.DataUpgrade (runDataUpgrades)
 import Perspectives.DataUpgrade.RecompileLocalModels as RECOMPILE
@@ -616,21 +616,10 @@ forkReferentialIntegrityFixer missingResourceAVar state = run
   where
   run :: Aff Unit
   run = do
-    -- Create an AVar for communication between the requester and the fiber we'll fork shortly:
-    hotline <- empty
     integrityFix <- take missingResourceAVar
     case integrityFix of
-      Missing missingResource -> do
-        -- Return the hotline to the requester. It will take it from the missingResourceAVar and stop execution until we put something in the HotLine.
-        put (FixingHotLine hotline) missingResourceAVar
-        -- now fork a process that will actually load the model (and it will use the HotLine to 
-        -- return the results to the requester):
-        fixingProcess <- forkAff $ do
-          runPerspectivesWithState
-            (fixReferences missingResource)
-            state
-        -- This blocks until the fiber completes.
-        result <- try (joinFiber fixingProcess)
+      Missing missingResource hotline -> do
+        result <- try $ runPerspectivesWithState (fixReferences missingResource) state
         case result of
           Left e -> do
             logPerspectivesError $ Custom $ "Fixing referential integrity failed, because: " <> show e
@@ -639,12 +628,11 @@ forkReferentialIntegrityFixer missingResourceAVar state = run
           -- MonadPerspectives has been executed.
           Right restored ->
             if restored then liftAff $ put FixRestored hotline
-            else liftAff $ put (FixDeleted) hotline
+            else liftAff $ put FixUnavailable hotline
         -- and repeat
         run
       -- This we never send, currently.
       StopFixing -> pure unit
-      _ -> run
 
 handleError :: forall a. (Either Error a -> Effect Unit)
 handleError (Left e) = logPerspectivesError $ Custom $ "An error condition: " <> (show e)

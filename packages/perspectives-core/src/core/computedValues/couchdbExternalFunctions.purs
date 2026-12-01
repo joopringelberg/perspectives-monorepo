@@ -520,7 +520,7 @@ createInitialInstances unversionedModelname versionedModelName patch build versi
     _ -> pure unit
 
   if unversionedModelname == DEP.systemModelName then pure unit
-  else do
+  else withAuthoringRole (ENR $ EnumeratedRoleType DEP.installer) do
     mySystem <- lift getMySystem
     -- When we update a model M, we search all ModelsInUse for inverted queries that apply to M, and reapply them.
     -- Therefore, the model we load here on demand should be in ModelsInUse.
@@ -540,8 +540,7 @@ createInitialInstances unversionedModelname versionedModelName patch build versi
           }
       )
     for_ mModelInUse \modelInUse ->
-      withAuthoringRole (ENR $ EnumeratedRoleType DEP.installer) $
-        setProperty [ modelInUse ] (EnumeratedPropertyType DEP.modelToRemove) Nothing [ Value versionedModelName ]
+      setProperty [ modelInUse ] (EnumeratedPropertyType DEP.modelToRemove) Nothing [ Value versionedModelName ]
 
 createVersionedModelManifestDependency :: ContextInstance -> ModelDependency -> MonadPerspectivesTransaction Unit
 createVersionedModelManifestDependency manifestContext dependency =

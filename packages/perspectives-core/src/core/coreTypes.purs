@@ -43,6 +43,7 @@ module Perspectives.CoreTypes
   , IndexedResource(..)
   , InformedAssumption(..)
   , IntegrityFix(..)
+  , IntegrityFixResult(..)
   , JustInTimeModelLoad(..)
   , class MonadPerspectivesWithState
   , LibEffect2
@@ -890,7 +891,9 @@ class (Cacheable v i, WriteForeign v, ReadForeign v) <= Persistent v i | i -> v,
   resourceIdToBeStored :: i -> ResourceToBeStored
   typeOfInstance :: i -> ResourceToBeStored
 
-data IntegrityFix = Missing ResourceToBeStored | FixRestored | FixDeleted | FixFailed String | StopFixing | FixingHotLine (AVar IntegrityFix)
+data IntegrityFix = Missing ResourceToBeStored (AVar IntegrityFixResult) | StopFixing
+
+data IntegrityFixResult = FixRestored | FixUnavailable | FixFailed String
 
 data ResourceToBeStored
   = Ctxt ContextInstance

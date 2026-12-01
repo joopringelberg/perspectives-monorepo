@@ -643,6 +643,8 @@ domain model://perspectives.domains#System@7.0
       perspective on SocialEnvironment
         only (CreateAndFill, Fill)
       perspective on ModelsInUse
+        only (Create, CreateAndFill, Fill)
+        props (InstalledPatch, InstalledBuild) verbs (SetPropertyValue)
         props (ModelToRemove) verbs (SetPropertyValue, Consult)
 
 
