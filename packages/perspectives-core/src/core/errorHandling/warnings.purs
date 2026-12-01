@@ -37,6 +37,8 @@ data PerspectivesWarning
   | PropertySynchronizationIncomplete EnumeratedPropertyType RoleType (Array RoleType)
   | RoleSynchronizationIncomplete EnumeratedRoleType RoleType (Array RoleType)
   | RoleBindingSynchronizationIncomplete EnumeratedRoleType RoleType (Array RoleType)
+  -- | Author, display name of the author's perspective, a role on the perspective's path, receivers lacking it.
+  | PropertyProvenanceUnverifiable RoleType String EnumeratedRoleType (Array RoleType)
   | PeerPerspectiveOnIndexedRootContext RoleType ContextType
   | NotificationError StateIdentifier
   | AutomaticActionError StateIdentifier
@@ -95,6 +97,7 @@ instance showPerspectivesWarning :: Show PerspectivesWarning where
   show (PropertySynchronizationIncomplete prop source destinations) = "(PropertySynchronizationIncomplete) Modifications to property:\n\t'" <> (unwrap prop) <> "'\n by:\n\t'" <> roletype2string source <> "'\n cannot be sent to:\n\t* " <> intercalate "\n\t* " (map roletype2string destinations) <> "."
   show (RoleSynchronizationIncomplete role source destinations) = "(RoleSynchronizationIncomplete) New (and removed) instances of role type:\n\t'" <> (unwrap role) <> "'\n by:\n\t'" <> roletype2string source <> "'\n cannot be sent to:\n\t* " <> intercalate "\n\t* " (map roletype2string destinations) <> "."
   show (RoleBindingSynchronizationIncomplete role source destinations) = "(RoleBindingSynchronizationIncomplete) Filling (and emptying) instances of role type:\n\t'" <> (unwrap role) <> "'\n by:\n\t'" <> roletype2string source <> "'\n cannot be communicated with:\n\t* " <> intercalate "\n\t* " (map roletype2string destinations) <> "."
+  show (PropertyProvenanceUnverifiable author perspective role receivers) = "(PropertyProvenanceUnverifiable) Property modifications by:\n\t'" <> roletype2string author <> "'\n through its perspective '" <> perspective <> "' are authorized by a path through instances of role type:\n\t'" <> unwrap role <> "'\n but these receivers have no perspective on that role, so they cannot verify the provenance of these modifications and will reject them:\n\t* " <> intercalate "\n\t* " (map roletype2string receivers) <> "."
   show (PeerPerspectiveOnIndexedRootContext user context) = "(PeerPerspectiveOnIndexedRootContext) User role '" <> roletype2string user <> "' has a perspective with properties on a role of indexed root context '" <> unwrap context <> "'. This can lead to synchronization with peers and is not recommended. Use a calculated user role that reduces to 'me' for local-only access."
   show (NotificationError stateId) = "(NotificationError) Error on notifying in state " <> unwrap stateId
   show (AutomaticActionError stateId) = "(AutomaticActionError) Error on executing automatic action in state " <> unwrap stateId
