@@ -707,6 +707,11 @@ modified properties (from their `onPropertyDelta` inverted queries) that receive
 instance deltas of that role type. Such receivers would leave the delta pending.
 To fix the model, give those receivers a perspective on the role.
 
+Indexed-name lookups introduce an additional installation-relative limitation:
+the receiver's indexed resource need not be the sender's. The proposed
+[proof-carrying authorization environments](proof-carrying-authorization-environments.md)
+design addresses that limitation; it is not implemented by the current checks.
+
 The receiver (`authorizePropertyDelta`) then decides:
 
 1. **Provenance present** — `checkPropertyProvenance` verifies the claimed
