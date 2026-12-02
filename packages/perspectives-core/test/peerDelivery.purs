@@ -74,7 +74,7 @@ theSuite = suite "Durable incremental peer delivery" do
       liftAff $ equal first second
 
   test "failed outbox persistence leaves the original delta unknown" $
-    Binding.withFixture Binding.newRemotePeer [] [] do
+    Binding.withFixture Binding.newRemotePeer [] [] do 
       encrypted <- packet
       result <- lift $ try $ savePeerTransactionInOutgoingPost destination "_invalid" encrypted [ Binding.visiblePropertyDelta ]
       unknown <- lift $ signedDeltaDeliveryId Binding.visiblePropertyDelta >>= unknownToPeer destination propertyKey

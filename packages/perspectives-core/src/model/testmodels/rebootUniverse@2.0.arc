@@ -27,7 +27,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
           -- of StartContexts with it.
           bind_ app >> extern to start
           Name = "Reboot Universe Tests App" for start
-          IsSystemModel = false for start
+          IsSystemModel = true for start
 
   on exit
     do for sys:PerspectivesSystem$Installer

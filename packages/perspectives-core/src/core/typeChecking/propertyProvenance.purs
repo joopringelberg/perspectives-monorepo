@@ -52,12 +52,13 @@ import Data.Either (Either(..))
 import Data.Foldable (foldM)
 import Data.Maybe (Maybe(..), isJust)
 import Data.Newtype (unwrap)
+import Data.String (joinWith)
 import Data.Traversable (traverse)
 import Effect.Class (liftEffect)
 import Effect.Ref as Ref
 import Perspectives.Assignment.PropertyBearingRole (RoleProp(..), getPropertyBearingRoleInstance)
-import Perspectives.CoreTypes (MonadPerspectives, (##=), (###=))
-import Perspectives.Instances.ObjectGetters (binding_, context_, contextType_, deltaAuthor2ResourceIdentifier, externalRole, getAllFilledRoles_, roleType_)
+import Perspectives.CoreTypes (MonadPerspectives, (##=), (##>>), (###=))
+import Perspectives.Instances.ObjectGetters (binding_, context, context_, contextType_, deltaAuthor2ResourceIdentifier, externalRole, getAllFilledRoles_, roleType_)
 import Perspectives.PerspectivesState (addBinding, withFrame)
 import Perspectives.Persistent (entityExists)
 import Perspectives.Query.UnsafeCompiler (compileFunction, getRoleInstances, withQueryAuthor)
@@ -191,14 +192,31 @@ witnessSearchDiagnostics :: PerspectivesUser -> MonadPerspectives String
 witnessSearchDiagnostics author = do
   roots <- authorRoots author
   authorRoles <- filledRolesClosure [] roots
-  contexts <- nub <<< join <$> traverse context_ authorRoles
+  rootDetails <- traverse describeRole roots
+  roleDetails <- traverse describeRole authorRoles
   pure $ "Author identity found: "
-    <> show (unwrap <$> roots)
+    <> "["
+    <> joinWith "; " rootDetails
+    <> "]"
     <> "; roles (transitively) filled by the author: "
-    <> show (unwrap <$> authorRoles)
-    <> "; their contexts: "
-    <> show (unwrap <$> contexts)
+    <> "["
+    <> joinWith "; " roleDetails
+    <> "]"
     <> "."
+  where
+  describeRole role = do
+    readableRoleType <- roleType_ role >>= toReadable
+    contextId <- role ##>> context
+    contextTypeResult <- try $ contextType_ contextId >>= toReadable
+    let
+      contextDescription = case contextTypeResult of
+        Right readableContextType -> "type " <> unwrap readableContextType
+        Left err -> "type unavailable: " <> show err
+    pure $ unwrap role <> " (type " <> unwrap readableRoleType <> ") in context "
+      <> unwrap contextId
+      <> " ("
+      <> contextDescription
+      <> ")"
 
 -- | The sender side: find a witness for the first verb that has one and describe it as signed provenance.
 findPropertyProvenance :: PerspectivesUser -> RoleType -> RoleInstance -> EnumeratedPropertyType -> Array PropertyVerb -> MonadPerspectives (Maybe PropertyProvenance)

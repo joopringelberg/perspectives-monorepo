@@ -593,8 +593,11 @@ arrived with the subject role. If it did not (for example because it was
 serialised by a runtime that failed to compute construction baselines in
 `TheWorld`/`TheSocialEnvironment`), every retry fails in the same way and the
 transaction stays pending until `maxFailedAttempts` (I-17). When the instance
-check fails, it logs (`AUTH`) the author identities found, the roles the author
-transitively fills and their contexts, so the missing link can be identified.
+check fails, it logs (`AUTH`) the author identities found and the roles the author
+transitively fills. Each role instance is paired with its containing context
+instance, with readable types for both, so the missing link can be identified.
+If a context's type cannot be retrieved, its identifier and the lookup error
+remain explicit in that entry.
 The incoming transaction error includes both the type-level permission failure
 and the instance-witness failure, including that same author-chain evidence.
 Failure to establish a witness does not by itself prove which link is missing.

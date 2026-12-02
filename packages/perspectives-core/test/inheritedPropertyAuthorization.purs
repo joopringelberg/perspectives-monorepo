@@ -40,7 +40,7 @@ import Foreign.Object as Object
 import Partial.Unsafe (unsafePartial)
 import Perspectives.Checking.Authorization (authorizePropertyDelta, hasInstancePropertyPermission, roleHasPerspectiveOnPropertyWithVerb)
 import Perspectives.Authenticate (signDelta)
-import Perspectives.Checking.PropertyProvenance (checkPropertyProvenance, findPropertyProvenance, refutedPropertyProvenance)
+import Perspectives.Checking.PropertyProvenance (checkPropertyProvenance, findPropertyProvenance, refutedPropertyProvenance, witnessSearchDiagnostics)
 import Perspectives.ContextAndRole (defaultContextRecord, defaultRolRecord)
 import Perspectives.CoreTypes (LogLevel(..), LogTopic(..), MonadPerspectives, MonadPerspectivesTransaction, (##=))
 import Perspectives.Error.Pretty (renderPerspectivesError)
@@ -758,6 +758,46 @@ theSuite = suite "Instance-aware inherited property authorization" do
               contains (Pattern "property verb SetPropertyValue") message
             assert "The warning must include the same details as the returned failure" $
               any (contains $ Pattern $ "[WARN] [AUTH] " <> message) logs
+
+  test "author-chain diagnostics pair each role with its context and readable types" $
+    Binding.withFixture Binding.localPeer [] [] do
+      let
+        readableUser = EnumeratedRoleType $ Binding.model <> "$Context$ReadableTester"
+        readableContext = ContextType $ Binding.model <> "$ReadableTestContext"
+        rootContextId = ContextInstance "def:#author-context"
+        rootContextType = ContextType $ Binding.model <> "$AuthorContext"
+        readableRootContext = ContextType $ Binding.model <> "$ReadableAuthorContext"
+        rootType = EnumeratedRoleType DEP.perspectivesUsers
+        readableRootType = EnumeratedRoleType $ Binding.model <> "$ReadableAuthor"
+        entry role roleType context contextType =
+          unwrap role <> " (type " <> unwrap roleType <> ") in context "
+            <> unwrap context
+            <> " (type "
+            <> unwrap contextType
+            <> ")"
+      lift do
+        EnumeratedRole user <- getEnumeratedRole Binding.userType
+        cacheInDomeinFile Binding.userType $ EnumeratedRole user { readableName = readableUser }
+        EnumeratedRole root <- getEnumeratedRole rootType
+        cacheInDomeinFile rootType $ EnumeratedRole root { readableName = readableRootType }
+        Context context <- getContext Binding.contextType
+        cacheInDomeinFile Binding.contextType $ Context context { readableName = readableContext }
+        cacheInDomeinFile rootContextType $ Context context { id = rootContextType, readableName = readableRootContext }
+        testContext <- getPerspectContext Binding.contextId
+        void $ cacheEntity rootContextId $ over PerspectContext (_ { id = rootContextId, pspType = rootContextType }) testContext
+        author <- getPerspectRol Binding.localPeer
+        void $ cacheEntity Binding.localPeer $ over PerspectRol (_ { context = rootContextId }) author
+        filledPointsTo Binding.userId Binding.localPeer
+        fillerPointsTo Binding.localPeer Binding.userId
+      diagnostic <- lift $ witnessSearchDiagnostics Verification.localAuthor
+      liftAff do
+        assert "The author identity must be paired with its own typed context" $
+          contains (Pattern $ "Author identity found: [" <> entry Binding.localPeer readableRootType rootContextId readableRootContext <> "]") diagnostic
+        assert "The filled Tester must be paired with its own typed context" $
+          contains (Pattern $ entry Binding.userId readableUser Binding.contextId readableContext) diagnostic
+        assert "Separate context lists must no longer obscure role-context correspondence"
+          $ not
+          $ contains (Pattern "; their contexts:") diagnostic
 
   test "reports both authorization failures and absent author evidence together" $
     Binding.withFixture Binding.localPeer [] [] do
