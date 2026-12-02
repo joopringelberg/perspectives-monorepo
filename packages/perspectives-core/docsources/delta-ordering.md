@@ -1458,9 +1458,12 @@ retry and user discard of §10.7. `test/propertyHistory.purs` covers test 6.
 of I-9, forgetting and lowering knowledge, rejection of unsigned history
 requests, and the pure and in-fixture parts of §10.6 (ranges, back-off,
 selection, lost-record repair).
-`test/stompTransport.test.mjs` covers the STOMP wrapper. Test 8 (two PDRs)
-and an end-to-end test of late acknowledgement against a broker remain to be
-written.
+`test/stompTransport.test.mjs` covers the STOMP wrapper.
+`test/stompBroker.integration.mjs` checks against RabbitMQ that individual
+acknowledgements do not acknowledge an earlier unacknowledged message and
+that the latter is redelivered after reconnect. It does not exercise the PDR
+consumer or durable settlement. Test 8 (two PDRs) and an end-to-end test of
+late acknowledgement through the PDR against a broker remain to be written.
 The original list:
 
 1. `T2` (v2) blocked; `T1` (v1) arrives → `T2` executes after `T1` settles and
