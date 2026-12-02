@@ -401,7 +401,7 @@ theSuite = suite "Durable incremental peer delivery" do
       knowledge <- lift $ peerDeliveryKnowledge destination propertyKey
       missingId <- lift $ signedDeltaDeliveryId missing
       loweredMissing <- lift $ unknownToPeer destination propertyKey missingId
-      lift $ pruneDeltasThrough propertyKey 1
+      lift $ pruneDeltasThrough propertyKey 1 "no-checkpoint"
       records <- lift $ getDeltasForResource propertyKey
       liftAff do
         assert "The author keeps the delivery bound after lowering" $ knowledge.maxVersion == Just 5

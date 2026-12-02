@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useEffect, useState } from 'react';
 import { Alert, Button, Card, Spinner, Table } from 'react-bootstrap';
-import { SharedWorkerChannelPromise as PDRHandler, PendingTransactionSummary } from 'perspectives-proxy';
+import { PDRproxy, PendingTransactionSummary } from 'perspectives-proxy';
 
 const PendingTransactions: React.FC = () => {
   const [records, setRecords] = useState<PendingTransactionSummary[]>([]);
@@ -10,7 +10,7 @@ const PendingTransactions: React.FC = () => {
 
   const refresh = async () => {
     try {
-      const proxy = await PDRHandler;
+      const proxy = await PDRproxy;
       setRecords(await proxy.getPendingTransactions());
       setError(undefined);
     } catch (err) {
@@ -27,7 +27,7 @@ const PendingTransactions: React.FC = () => {
   }, []);
 
   const retry = async (id: string) => {
-    const proxy = await PDRHandler;
+    const proxy = await PDRproxy;
     await proxy.retryPendingTransaction(id);
     await refresh();
   };
@@ -36,7 +36,7 @@ const PendingTransactions: React.FC = () => {
     if (!window.confirm('Discard this pending transaction and accept the loss of its changes?')) {
       return;
     }
-    const proxy = await PDRHandler;
+    const proxy = await PDRproxy;
     await proxy.discardPendingTransaction(id);
     await refresh();
   };
