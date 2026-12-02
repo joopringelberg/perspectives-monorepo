@@ -1476,8 +1476,45 @@ selection, lost-record repair).
 `test/stompBroker.integration.mjs` checks against RabbitMQ that individual
 acknowledgements do not acknowledge an earlier unacknowledged message and
 that the latter is redelivered after reconnect. It does not exercise the PDR
-consumer or durable settlement. Test 8 (two PDRs) and an end-to-end test of
-late acknowledgement through the PDR against a broker remain to be written.
+consumer or durable settlement.
+
+`pnpm run test:amqp:ack` runs `test/lateAcknowledgement.purs` and its JavaScript
+FFI against the real `incomingPost` consumer and a local RabbitMQ broker. This
+test has been run against the broker and covers:
+
+- A signed, encrypted property write with signed instance provenance. A barrier
+  pauses its actual resource-version persistence; the message remains
+  unacknowledged at the broker until release. The property is applied and the
+  transaction is not redelivered after reconnect.
+- A real version gap. A barrier pauses the pending-record write; acknowledgement
+  follows durable storage even though settlement returns `false`. Reconnect
+  does not redeliver the transaction.
+- Failure of both pending-record persistence and the execution-error fallback.
+  The broker retains the message, redelivers it after reconnect, and settlement
+  succeeds once the failure is removed. Repeated delivery leaves one pending
+  record without advancing the property's version.
+- A temporarily missing transport private key versus a missing recipient key,
+  failed decryption, an invalid decrypted payload, and a malformed envelope.
+  Only the temporarily unreadable message is redelivered.
+- An unsettled message followed by individually acknowledged unreadable
+  messages. Reconnect redelivers only the unsettled message; restoring its key
+  allows execution and the consumer continues. Applied history contains the
+  original executed delta exactly once.
+
+The test restores `test/pdr-snapshot/universe/bob` as a read-only input and
+keeps keys and databases in memory. It creates a unique vhost, user, queue and
+topic and removes its broker resources on success or failure; background fibers
+are supervised. Synchronization uses persistence barriers, actual delivery and
+handling callbacks, subscription receipts and broker queue counts, not fixed
+delays. Each run uses a fresh Node process. Prerequisites are local model
+routing, the completed Bob snapshot, `rabbitmqctl` with permission to manage
+the local node, Web STOMP on `localhost:15674`, the management API on
+`localhost:15672`, Node with WebSocket support, and the local certificate setup
+used by `test:amqp`.
+
+A separate execution-exception case with successful pending storage and
+history-request acknowledgement (including answer failure) are not covered by
+this broker test. Test 8 (two PDRs) also remains to be written.
 The original list:
 
 1. `T2` (v2) blocked; `T1` (v1) arrives → `T2` executes after `T1` settles and
