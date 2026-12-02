@@ -711,27 +711,53 @@ theSuite = suite "Instance-aware inherited property authorization" do
         equal [ Value "updated" ] retried
         equal 1 retriedVersion
 
-  test "instance authorization diagnostics use readable property names and retain instance identifiers" $
-    Binding.withFixture Binding.localPeer [] [] do
-      let readableProperty = EnumeratedPropertyType $ Binding.model <> "$Context$Visible$ReadableValue"
-      lift do
-        EnumeratedProperty property <- getEnumeratedProperty Binding.visibleProperty
-        cacheInDomeinFile Binding.visibleProperty $ EnumeratedProperty property { readableName = readableProperty }
-      result <- lift $ hasInstancePropertyPermission (PerspectivesUser "unknown-author")
-        (ENR Binding.otherUserType)
-        Binding.visibleId
-        Binding.visibleProperty
-        SetPropertyValue
-      case result of
-        Right _ -> liftAff $ assert "An unknown author must not be authorized" false
-        Left message -> liftAff do
-          assert "The AUTH diagnostic must use the readable property name" $
-            contains (Pattern $ unwrap readableProperty) message
-          assert "The stable property name must not appear in the AUTH diagnostic"
-            $ not
-            $ contains (Pattern $ unwrap Binding.visibleProperty <> " ") message
-          assert "The resource instance must remain identifiable" $
-            contains (Pattern $ unwrap Binding.visibleId) message
+  test "instance authorization warnings include readable type details and retain instance identifiers" $
+    bracket (liftEffect captureLogs) (liftEffect <<< _.restore) \captured ->
+      Binding.withFixture Binding.localPeer [] [] do
+        let
+          readableProperty = EnumeratedPropertyType $ Binding.model <> "$Context$Visible$ReadableValue"
+          readableSubject = EnumeratedRoleType $ Binding.model <> "$Context$ReadableSubject"
+          readableStorage = EnumeratedRoleType $ Binding.model <> "$Context$ReadableStorage"
+          readableContext = ContextType $ Binding.model <> "$ReadableContext"
+        lift do
+          setTopicLogLevel AUTH Warn
+          EnumeratedProperty property <- getEnumeratedProperty Binding.visibleProperty
+          cacheInDomeinFile Binding.visibleProperty $ EnumeratedProperty property { readableName = readableProperty }
+          EnumeratedRole subject <- getEnumeratedRole Binding.otherUserType
+          cacheInDomeinFile Binding.otherUserType $ EnumeratedRole subject { readableName = readableSubject }
+          cacheInDomeinFile readableSubject $ EnumeratedRole subject { id = readableSubject, readableName = readableSubject }
+          EnumeratedRole storage <- getEnumeratedRole Binding.visibleType
+          cacheInDomeinFile Binding.visibleType $ EnumeratedRole storage { readableName = readableStorage }
+          cacheInDomeinFile readableStorage $ EnumeratedRole storage { id = readableStorage, readableName = readableStorage }
+          Context context <- getContext Binding.contextType
+          cacheInDomeinFile Binding.contextType $ Context context { readableName = readableContext }
+          cacheInDomeinFile readableContext $ Context context { id = readableContext, readableName = readableContext }
+        result <- lift $ hasInstancePropertyPermission (PerspectivesUser "unknown-author")
+          (ENR Binding.otherUserType)
+          Binding.visibleId
+          Binding.visibleProperty
+          SetPropertyValue
+        logs <- liftEffect captured.read
+        case result of
+          Right _ -> liftAff $ assert "An unknown author must not be authorized" false
+          Left message -> liftAff do
+            assert "The AUTH diagnostic must use the readable property name" $
+              contains (Pattern $ unwrap readableProperty) message
+            assert "The stable property name must not appear in the AUTH diagnostic"
+              $ not
+              $ contains (Pattern $ unwrap Binding.visibleProperty <> " ") message
+            assert "The resource instance must remain identifiable" $
+              contains (Pattern $ unwrap Binding.visibleId) message
+            assert "The subject role type must be readable" $
+              contains (Pattern $ "subject role " <> show (ENR readableSubject)) message
+            assert "The storage role type must be readable" $
+              contains (Pattern $ "storage role " <> unwrap readableStorage) message
+            assert "The storage context type must be readable" $
+              contains (Pattern $ "storage context " <> unwrap readableContext) message
+            assert "The requested property verb must be explicit" $
+              contains (Pattern "property verb SetPropertyValue") message
+            assert "The warning must include the same details as the returned failure" $
+              any (contains $ Pattern $ "[WARN] [AUTH] " <> message) logs
 
   test "reports both authorization failures and absent author evidence together" $
     Binding.withFixture Binding.localPeer [] [] do

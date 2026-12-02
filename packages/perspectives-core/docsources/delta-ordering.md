@@ -549,6 +549,12 @@ for a concrete witness:
    storage instance and property must match the incoming operation. This also
    respects aspect-property replacements and properties shadowing a filler.
 
+Failed instance witness searches log and return the author and storage instance
+identifiers alongside the readable property, subject role, storage role and
+storage context types, and the requested property verb. The author-chain
+diagnostics remain included. These type-level details describe the attempted
+operation; they do not independently assert that the type-level check failed.
+
 For calculated subjects, context compatibility uses the context where the role
 is declared, not the contexts of its query results. For example, `WWWUser = me`
 in `PerspectivesSystem` may select a Person from `SocialEnvironment`, while its

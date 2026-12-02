@@ -35,7 +35,7 @@ import Partial.Unsafe (unsafePartial)
 import Perspectives.Checking.PropertyProvenance (checkPropertyProvenance, findWitness, witnessSearchDiagnostics)
 import Perspectives.CoreTypes (LogLevel(..), LogTopic(..), MonadPerspectives, (###=), (##>>))
 import Perspectives.Error.Pretty (humanizePerspectivesError, renderPerspectivesError)
-import Perspectives.Instances.ObjectGetters (roleType)
+import Perspectives.Instances.ObjectGetters (context, contextType_, roleType, roleType_)
 import Perspectives.Logging (logWhen, warnAuth)
 import Perspectives.Parsing.Arc.Position (ArcPosition)
 import Perspectives.Parsing.Messages (PerspectivesError(..))
@@ -100,6 +100,10 @@ hasInstancePropertyPermission author subject storage property verb = do
     Nothing -> do
       diagnostics <- witnessSearchDiagnostics author
       readableProperty <- toReadable property
+      readableSubject <- toReadable subject
+      readableStorageType <- roleType_ storage >>= toReadable
+      storageContext <- storage ##>> context
+      readableContextType <- contextType_ storageContext >>= toReadable
       let
         message = "Instance property authorization failed for author " <> unwrap author
           <> " writing "
@@ -107,6 +111,15 @@ hasInstancePropertyPermission author subject storage property verb = do
           <> " on "
           <> unwrap storage
           <> ": no author-linked subject role and permitted perspective object could be witnessed resolving to this exact property-bearing instance and property. "
+          <> "Type-level details: subject role "
+          <> show readableSubject
+          <> "; storage role "
+          <> unwrap readableStorageType
+          <> "; storage context "
+          <> unwrap readableContextType
+          <> "; property verb "
+          <> show verb
+          <> ". "
           <> diagnostics
       warnAuth message
       pure $ Left message
