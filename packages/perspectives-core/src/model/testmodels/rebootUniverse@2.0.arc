@@ -49,7 +49,20 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       property BigBangFinished (Boolean)
       property BrokerServiceUrl (String)
     
-    user Manager = sys:Me
+    state NoManager = not exists Manager
+      on entry
+        do for Initializer
+          bind me to ManagerIdentity
+
+    user Initializer = me
+      perspective on ManagerIdentity
+        only (Create, Fill)
+
+    user ManagerIdentity filledBy sys:TheWorld$PerspectivesUsers
+
+    user Manager = ManagerIdentity
+      perspective on ManagerIdentity
+        props (FirstName, LastName) verbs (Consult)
       perspective on Tests
         only (CreateAndFill, RemoveContext)
       perspective on Tests >> binding >> context >> Tester
@@ -735,8 +748,16 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
   case ManageBrokerService
     aspect mm:Test
 
+    context Brokers filledBy bs:BrokerServices
+
+    user ReferenceReaders = Brokers >> binding >> context >> ManagedBrokers >> binding >> context >> bs:BrokerService$Administrator
+      perspective on Brokers
+        only ()
+      perspective on Brokers >> binding >> context >> ManagedBrokers
+        only ()
+
     external
-      state Success = exists bs:MyBrokers >> ManagedBrokers >> binding >> Name
+      state Success = exists context >> Brokers >> binding >> context >> ManagedBrokers >> binding >> Name
         on entry
           do for Tester once settled
             TestSucceeded = true
@@ -744,30 +765,41 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
     user Tester filledBy (sys:TheWorld$PerspectivesUsers)
       aspect mm:Test$Tester
 
-      perspective on bs:MyBrokers >> ManagedBrokers >> binding
+      perspective on Brokers
+        only (CreateAndFill)
+
+      perspective on Owner
+        only (CreateAndFill)
+        props (BespokeDatabaseUrl) verbs (Consult)
+
+      perspective on Brokers >> binding >> context >> ManagedBrokers >> binding
         props (Url, Exchange, ManagementEndpoint, SelfRegisterEndpoint, Name) verbs (SetPropertyValue, Consult)
 
-      perspective on bs:MyBrokers >> ManagedBrokers
+      perspective on Brokers >> binding >> context >> ManagedBrokers
         only (Create)
         props (StorageLocation, GivenIdentifier) verbs (SetPropertyValue, Consult)
 
       action RunTest
         letA
-          brokerservice <- create role bs:BrokerServices$ManagedBrokers in bs:MyBrokers
+          brokers <- bs:MyBrokers
+          brokerservice <- create role bs:BrokerServices$ManagedBrokers in brokers
         in
-          TestName = "Managing BrokerServices." for extern
-          GivenIdentifier = "BigBangsBrokerService" for brokerservice
-          StorageLocation = Owner >> cm:BespokeDatabase$Owner$BespokeDatabaseUrl for brokerservice
-          -- This triggers State BrokerServices$ManagedBrokers$HasStorageLocation, which creates the BrokerService context.
-          
+          bind brokers >> extern to Brokers
+          bind mm:RepositoryToolsApp >> mm:TestApp$BespokeDatabaseOwner >> binding to Owner
           once settled
-            Url = ru:RebootUniverseApp >> extern >> BrokerServiceUrl orElse "wss://mycontexts.com:15673/ws" for brokerservice
+            TestName = "Managing BrokerServices." for extern
+            GivenIdentifier = "BigBangsBrokerService" for brokerservice
+            StorageLocation = Owner >> cm:BespokeDatabase$Owner$BespokeDatabaseUrl for brokerservice
+            -- This triggers State BrokerServices$ManagedBrokers$HasStorageLocation, which creates the BrokerService context.
+
+          once settled
+            Url = extern >> binder ru:TestApp$Tests >> context >> extern >> BrokerServiceUrl orElse "wss://mycontexts.com:15673/ws" for brokerservice
             Exchange = "mycontexts" for brokerservice
             ManagementEndpoint = "https://mycontexts.com/rbmq/" for brokerservice
             SelfRegisterEndpoint = "https://mycontexts.com/rbsr/" for brokerservice
             Name = "Big Bangs BrokerService" for brokerservice
       
-    user Owner = mm:RepositoryToolsApp >> mm:TestApp$BespokeDatabaseOwner
+    user Owner filledBy cm:BespokeDatabase$Owner
 
   ------------------------------------------------------------------------------
   ---- PUBLIC PAGES
@@ -784,6 +816,16 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
   case Add_public_pages
     aspect mm:Test
 
+    context HypertextApp filledBy hyp:HyperTexts
+
+    user ReferenceReaders = HypertextApp >> binding >> context >> PublicPageCollections >> binding >> context >> (hyp:PublicPageCollection$Author union (PublicPages >> binding >> context >> hyp:Page$Author))
+      perspective on HypertextApp
+        only ()
+      perspective on HypertextApp >> binding >> context >> PublicPageCollections
+        only ()
+      perspective on HypertextApp >> binding >> context >> PublicPageCollections >> binding >> context >> PublicPages
+        only ()
+
     external
       property CreateStartPage (Boolean)
       property CreateHelpPage (Boolean)
@@ -792,7 +834,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
         on entry 
           do for Tester
             letA 
-              pagecollection <- hyp:HyperTextApp >> hyp:HyperTexts$PublicPageCollections >> binding >> context
+              pagecollection <- context >> HypertextApp >> binding >> context >> hyp:HyperTexts$PublicPageCollections >> binding >> context
               page <- create context hyp:PublicPage named "StartPage" bound to hyp:PublicPageCollection$PublicPages in pagecollection
               -- Now state PublicPages$PageAvailable is triggered, creating the Page$Author in the public page.
               block1 <- create role hyp:Page$TextBlocks in page >> binding >> context
@@ -819,7 +861,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
         on entry 
           do for Tester
             letA 
-              pagecollection <- hyp:HyperTextApp >> hyp:HyperTexts$PublicPageCollections >> binding >> context
+              pagecollection <- context >> HypertextApp >> binding >> context >> hyp:HyperTexts$PublicPageCollections >> binding >> context
               page <- create context hyp:PublicPage named "Instructions" bound to hyp:PublicPageCollection$PublicPages in pagecollection
               block1 <- create role hyp:Page$TextBlocks in page >> binding >> context
             in
@@ -993,33 +1035,44 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       perspective on extern
         props (CreateStartPage, CreateHelpPage) verbs (SetPropertyValue, Consult)
 
-      perspective on hyp:HyperTextApp >> PublicPageCollections
+      perspective on HypertextApp
+        only (CreateAndFill)
+
+      perspective on Owner
+        only (CreateAndFill)
+        props (BespokeDatabaseUrl) verbs (Consult)
+
+      perspective on HypertextApp >> binding >> context >> PublicPageCollections
         only (CreateAndFill)
         props (Name) verbs (SetPropertyValue, Consult)
 
-      perspective on hyp:HyperTextApp >> PublicPageCollections >> binding >> context >> Author
+      perspective on HypertextApp >> binding >> context >> PublicPageCollections >> binding >> context >> Author
         only (Create, Fill)
       
-      perspective on hyp:HyperTextApp >> PublicPageCollections >> binding >> context >> PublicPages
+      perspective on HypertextApp >> binding >> context >> PublicPageCollections >> binding >> context >> PublicPages
         only (CreateAndFill)
         props (Title) verbs (SetPropertyValue, Consult)
       
-      perspective on hyp:HyperTextApp >> PublicPageCollections >> binding >> context >> PublicPages >> binding >> context >> TextBlocks
+      perspective on HypertextApp >> binding >> context >> PublicPageCollections >> binding >> context >> PublicPages >> binding >> context >> TextBlocks
         only (Create)
         props (Title, MD, Condition) verbs (SetPropertyValue, Consult)
 
       action RunTest
         letA
-          pagecollection <- create context hyp:PublicPageCollection bound to hyp:HyperTexts$PublicPageCollections in hyp:HyperTextApp
+          hypertexts <- hyp:HyperTextApp
+          pagecollection <- create context hyp:PublicPageCollection bound to hyp:HyperTexts$PublicPageCollections in hypertexts
         in
-          TestName = "Creating public pages." for extern
-          Name = "System Pages" for pagecollection
-          bind Owner >> binding to hyp:PublicPageCollection$Author in pagecollection >> binding >> context
-          -- Now PublicPageCollection$Author is bound, we can create the PublicPages (Author provides the BespokeDatabase to publish to).
-          CreateStartPage = true for extern
+          bind hypertexts >> extern to HypertextApp
+          bind mm:RepositoryToolsApp >> mm:TestApp$BespokeDatabaseOwner >> binding to Owner
+          once settled
+            TestName = "Creating public pages." for extern
+            Name = "System Pages" for pagecollection
+            bind Owner >> binding to hyp:PublicPageCollection$Author in pagecollection >> binding >> context
+            -- Now PublicPageCollection$Author is bound, we can create the PublicPages (Author provides the BespokeDatabase to publish to).
+            CreateStartPage = true for extern
 
 
-    user Owner = mm:RepositoryToolsApp >> mm:TestApp$BespokeDatabaseOwner
+    user Owner filledBy cm:BespokeDatabase$Owner
 
   ------------------------------------------------------------------------------
   ---- CREATE THE REPOSITORY REGISTRY PUBLIC PAGE
@@ -1030,17 +1083,30 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
   case CreateRepositoryRegistryPublicPage
     aspect mm:Test
 
+    context Overview filledBy rr:RepositoryOverview
+
+    user ReferenceReaders = Overview >> binding >> context >> TheRegistry >> binding >> context >> rr:PublicRepositoryOverview$Manager
+      perspective on Overview
+        only ()
+
     user Tester filledBy (sys:TheWorld$PerspectivesUsers)
       aspect mm:Test$Tester
 
-      perspective on rr:MyRepositoryOverview >> TheRegistry
+      perspective on Overview
+        only (CreateAndFill)
+
+      perspective on Owner
+        only (CreateAndFill)
+        props (BespokeDatabaseUrl) verbs (Consult)
+
+      perspective on Overview >> binding >> context >> TheRegistry
         only (CreateAndFill)
         props (Name) verbs (Consult, SetPropertyValue)
       
-      perspective on rr:MyRepositoryOverview >> TheRegistry >> binding >> context >> Manager
+      perspective on Overview >> binding >> context >> TheRegistry >> binding >> context >> Manager
         only (Create, Fill)
       
-      perspective on rr:MyRepositoryOverview >> TheRegistry >> binding >> context >> Repositories
+      perspective on Overview >> binding >> context >> TheRegistry >> binding >> context >> Repositories
         only (Create, Fill)
       
       perspective on extern >> binder ru:TestApp$Tests >> context >> extern
@@ -1048,13 +1114,17 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
 
       action RunTest
         letA
-          publicrepositoryoverview <- create context rr:PublicRepositoryOverview named "RepositoryRegistry" bound to rr:RepositoryOverview$TheRegistry in rr:MyRepositoryOverview
+          overview <- rr:MyRepositoryOverview
+          publicrepositoryoverview <- create context rr:PublicRepositoryOverview named "RepositoryRegistry" bound to rr:RepositoryOverview$TheRegistry in overview
         in
-          TestName = "Create Repository Registry Public Page" for extern
-          Name = "Repository Registry" for publicrepositoryoverview
-          bind Owner >> binding to rr:PublicRepositoryOverview$Manager in publicrepositoryoverview >> binding >> context
-          bind publicrole pub:https://perspectives.domains/cw_servers_and_repositories/#perspectives_domains$External (cm:Repository) to Repositories in publicrepositoryoverview >> binding >> context
-          bind publicrole pub:https://perspectives.domains/cw_servers_and_repositories/#joopringelberg_nl$External (cm:Repository) to Repositories in publicrepositoryoverview >> binding >> context
+          bind overview >> extern to Overview
+          bind mm:RepositoryToolsApp >> mm:TestApp$BespokeDatabaseOwner >> binding to Owner
+          once settled
+            TestName = "Create Repository Registry Public Page" for extern
+            Name = "Repository Registry" for publicrepositoryoverview
+            bind Owner >> binding to rr:PublicRepositoryOverview$Manager in publicrepositoryoverview >> binding >> context
+            bind publicrole pub:https://perspectives.domains/cw_servers_and_repositories/#perspectives_domains$External (cm:Repository) to Repositories in publicrepositoryoverview >> binding >> context
+            bind publicrole pub:https://perspectives.domains/cw_servers_and_repositories/#joopringelberg_nl$External (cm:Repository) to Repositories in publicrepositoryoverview >> binding >> context
 
           once settled
             TestSucceeded = true for extern
@@ -1063,7 +1133,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
             -- Reinstallation can replace the indexed app; finish the app that owns this test.
             BigBangFinished = true for extern >> binder ru:TestApp$Tests >> context >> extern
 
-    user Owner = mm:RepositoryToolsApp >> mm:TestApp$BespokeDatabaseOwner
+    user Owner filledBy cm:BespokeDatabase$Owner
 
   ------------------------------------------------------------------------------
   ---- SIGN UP TO BROKERSERVICE
@@ -1234,49 +1304,50 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
     user Tester filledBy (sys:TheWorld$PerspectivesUsers)
       aspect mm:Test$Tester
 
-      perspective on ru:RebootUniverseApp >> Tests
+      perspective on extern >> binder ru:TestApp$Tests >> context >> Tests
         only (CreateAndFill, Fill)
 
       action RunTest
         letA
-          cleanup <- create context mm:Cleanup bound to Tests in ru:RebootUniverseApp
-          managecouchdb <- create context mm:ManageCouchdb bound to Tests in ru:RebootUniverseApp
-          createbigbangsdatabase <- create context mm:CreateBigBangsDatabase bound to Tests in ru:RebootUniverseApp
-          createperspectivesdomainsrepository <- create context mm:CreatePerspectivesDomainsRepository bound to Tests in ru:RebootUniverseApp
-          createjoopringelbergnlrepository <- create context mm:CreateJoopringelbergNlRepository bound to Tests in ru:RebootUniverseApp
+          app <- extern >> binder ru:TestApp$Tests >> context
+          cleanup <- create context mm:Cleanup bound to Tests in app
+          managecouchdb <- create context mm:ManageCouchdb bound to Tests in app
+          createbigbangsdatabase <- create context mm:CreateBigBangsDatabase bound to Tests in app
+          createperspectivesdomainsrepository <- create context mm:CreatePerspectivesDomainsRepository bound to Tests in app
+          createjoopringelbergnlrepository <- create context mm:CreateJoopringelbergNlRepository bound to Tests in app
 
-          addmodelcouchdb <- create context AddModel_Couchdb bound to Tests in ru:RebootUniverseApp
-          addmodelserialise <- create context AddModel_Serialise bound to Tests in ru:RebootUniverseApp
-          addmodelsensor <- create context AddModel_Sensor bound to Tests in ru:RebootUniverseApp
-          addmodelutilities <- create context AddModel_Utilities bound to Tests in ru:RebootUniverseApp
-          addmodelsystem <- create context AddModel_System bound to Tests in ru:RebootUniverseApp
-          addmodelbodieswithaccounts <- create context AddModel_BodiesWithAccounts bound to Tests in ru:RebootUniverseApp
-          addmodelparsing <- create context AddModel_Parsing bound to Tests in ru:RebootUniverseApp
-          addmodelhelplib <- create context AddModel_HelpLib bound to Tests in ru:RebootUniverseApp
-          addmodelfiles <- create context AddModel_Files bound to Tests in ru:RebootUniverseApp
-          addmodelcouchdbmanagement <- create context AddModel_CouchdbManagement bound to Tests in ru:RebootUniverseApp
-          addmodelbrokerservices <- create context AddModel_BrokerServices bound to Tests in ru:RebootUniverseApp
-          addmodelrabbitmq <- create context AddModel_RabbitMQ bound to Tests in ru:RebootUniverseApp
-          addmodelhypercontext <- create context AddModel_HyperContext bound to Tests in ru:RebootUniverseApp
-          addmodelintroduction <- create context AddModel_Introduction bound to Tests in ru:RebootUniverseApp
-          addmodelhelpproject <- create context AddModel_HelpProject bound to Tests in ru:RebootUniverseApp
-          addmodeldisconnect <- create context AddModel_Disconnect bound to Tests in ru:RebootUniverseApp
-          addmodelrepositoryregistry <- create context AddModel_RepositoryRegistry bound to Tests in ru:RebootUniverseApp
-          addmodelsharedfileservices <- create context AddModel_SharedFileServices bound to Tests in ru:RebootUniverseApp
-          addmodelrepositorytools <- create context AddModel_RepositoryTools bound to Tests in ru:RebootUniverseApp
-          addmodelrebootuniverse <- create context AddModel_RebootUniverse bound to Tests in ru:RebootUniverseApp
-          addmodelsynchronisationtestmodel <- create context AddModel_SynchronisationTestModel bound to Tests in ru:RebootUniverseApp
-          addmodeltwopdrdestructivetests <- create context AddModel_TwoPDRDestructiveTests bound to Tests in ru:RebootUniverseApp
-          addmodelstatetestmodel <- create context AddModel_StateTestModel bound to Tests in ru:RebootUniverseApp
-          addmodelsinglepdrdestructivetests <- create context AddModel_SinglePDRDestructiveTests bound to Tests in ru:RebootUniverseApp
-          addmodeltransactionexecutiontests <- create context AddModel_TransactionExecutionTests bound to Tests in ru:RebootUniverseApp
-          addmodelamqptestmodel <- create context AddModel_AMQPtestModel bound to Tests in ru:RebootUniverseApp
-          addmodelamqptestsetup <- create context AddModel_AMQPtestSetup bound to Tests in ru:RebootUniverseApp
+          addmodelcouchdb <- create context AddModel_Couchdb bound to Tests in app
+          addmodelserialise <- create context AddModel_Serialise bound to Tests in app
+          addmodelsensor <- create context AddModel_Sensor bound to Tests in app
+          addmodelutilities <- create context AddModel_Utilities bound to Tests in app
+          addmodelsystem <- create context AddModel_System bound to Tests in app
+          addmodelbodieswithaccounts <- create context AddModel_BodiesWithAccounts bound to Tests in app
+          addmodelparsing <- create context AddModel_Parsing bound to Tests in app
+          addmodelhelplib <- create context AddModel_HelpLib bound to Tests in app
+          addmodelfiles <- create context AddModel_Files bound to Tests in app
+          addmodelcouchdbmanagement <- create context AddModel_CouchdbManagement bound to Tests in app
+          addmodelbrokerservices <- create context AddModel_BrokerServices bound to Tests in app
+          addmodelrabbitmq <- create context AddModel_RabbitMQ bound to Tests in app
+          addmodelhypercontext <- create context AddModel_HyperContext bound to Tests in app
+          addmodelintroduction <- create context AddModel_Introduction bound to Tests in app
+          addmodelhelpproject <- create context AddModel_HelpProject bound to Tests in app
+          addmodeldisconnect <- create context AddModel_Disconnect bound to Tests in app
+          addmodelrepositoryregistry <- create context AddModel_RepositoryRegistry bound to Tests in app
+          addmodelsharedfileservices <- create context AddModel_SharedFileServices bound to Tests in app
+          addmodelrepositorytools <- create context AddModel_RepositoryTools bound to Tests in app
+          addmodelrebootuniverse <- create context AddModel_RebootUniverse bound to Tests in app
+          addmodelsynchronisationtestmodel <- create context AddModel_SynchronisationTestModel bound to Tests in app
+          addmodeltwopdrdestructivetests <- create context AddModel_TwoPDRDestructiveTests bound to Tests in app
+          addmodelstatetestmodel <- create context AddModel_StateTestModel bound to Tests in app
+          addmodelsinglepdrdestructivetests <- create context AddModel_SinglePDRDestructiveTests bound to Tests in app
+          addmodeltransactionexecutiontests <- create context AddModel_TransactionExecutionTests bound to Tests in app
+          addmodelamqptestmodel <- create context AddModel_AMQPtestModel bound to Tests in app
+          addmodelamqptestsetup <- create context AddModel_AMQPtestSetup bound to Tests in app
 
-          managebrokerservice <- create context ManageBrokerService bound to Tests in ru:RebootUniverseApp
-          addpublicpages <- create context Add_public_pages bound to Tests in ru:RebootUniverseApp
-          createrepositoryregistrypublicpage <- create context CreateRepositoryRegistryPublicPage bound to Tests in ru:RebootUniverseApp
-          signup <- create context SignUpToBrokerService bound to Tests in ru:RebootUniverseApp
+          managebrokerservice <- create context ManageBrokerService bound to Tests in app
+          addpublicpages <- create context Add_public_pages bound to Tests in app
+          createrepositoryregistrypublicpage <- create context CreateRepositoryRegistryPublicPage bound to Tests in app
+          signup <- create context SignUpToBrokerService bound to Tests in app
 
         in
           TestName = "Big Bang" for extern

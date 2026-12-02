@@ -129,6 +129,13 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
   ------------------------------------------------------------------------------
   case ManageCouchdb
     aspect mm:Test
+
+    context CouchdbApp filledBy cm:CouchdbManagementApp
+
+    user ReferenceReaders = CouchdbApp >> binding >> context >> CouchdbServers >> binding >> context >> (cm:CouchdbServer$Admin union cm:CouchdbServer$Accounts)
+      perspective on CouchdbApp
+        only ()
+
     state TesterExists = exists Tester
       on entry
         do for Tester
@@ -140,8 +147,8 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
             callEffect cdb:AddCredentials( "https://joopringelberg.nl/", adminName, adminPassword )
 
     external
-      state Success = (exists cm:MyCouchdbApp >> CouchdbServers) and 
-        (exists exists cm:MyCouchdbApp >> CouchdbServers >> binding >> context >> Admin)
+      state Success = (exists context >> CouchdbApp >> binding >> context >> CouchdbServers) and
+        (exists context >> CouchdbApp >> binding >> context >> CouchdbServers >> binding >> context >> Admin)
 
         on entry
           do for Tester
@@ -150,22 +157,28 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
     user Tester filledBy (sys:TheWorld$PerspectivesUsers)
       aspect mm:Test$Tester
       perspective on extern
+
+      perspective on CouchdbApp
+        only (CreateAndFill)
       
       -- Same perspective as cm:CouchdbManagementApp$Manager
-      perspective on cm:MyCouchdbApp >> CouchdbServers
+      perspective on CouchdbApp >> binding >> context >> CouchdbServers
         only (CreateAndFill, RemoveContext, DeleteContext, Create, Fill)
         props (Name) verbs (Consult)
         props (Url, CouchdbServers$CouchdbPort, AdminUserName, AdminPassword, Name) verbs (SetPropertyValue)
 
       action RunTest
         letA
-          server <- create role cm:CouchdbManagementApp$CouchdbServers in cm:MyCouchdbApp
+          app <- cm:MyCouchdbApp
+          server <- create role cm:CouchdbManagementApp$CouchdbServers in app
         in
-          TestName = "ManageCouchdb - create a server registration." for extern
-          Url = "https://perspectives.domains/" for server
-          CouchdbServers$CouchdbPort = "5987" for server
-          AdminUserName = mm:RepositoryToolsApp >> extern >> CouchdbServerAdminName orElse "alice" for server
-          AdminPassword = mm:RepositoryToolsApp >> extern >> CouchdbServerAdminPassword orElse "alice" for server
+          bind app >> extern to CouchdbApp
+          once settled
+            TestName = "ManageCouchdb - create a server registration." for extern
+            Url = "https://perspectives.domains/" for server
+            CouchdbServers$CouchdbPort = "5987" for server
+            AdminUserName = mm:RepositoryToolsApp >> extern >> CouchdbServerAdminName orElse "alice" for server
+            AdminPassword = mm:RepositoryToolsApp >> extern >> CouchdbServerAdminPassword orElse "alice" for server
 
           once settled
             Name = "Perspectives Server" for server
@@ -181,10 +194,16 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
   case CreatePerspectivesDomainsRepository
     aspect mm:Test
 
+    context Server filledBy cm:CouchdbServer
+
+    user ReferenceReaders = Server >> binding >> context >> (cm:CouchdbServer$Admin union cm:CouchdbServer$Accounts)
+      perspective on Server
+        only ()
+
     external
       state Success =
           letE 
-            couchdbserver <- cm:MyCouchdbApp >> CouchdbServers >> binding >> context
+            couchdbserver <- context >> Server >> binding >> context
             repo <- filter couchdbserver >> Repositories >> binding with NameSpace == "perspectives.domains"
           in
             (exists couchdbserver >> Admin) and (exists repo) and (exists repo >> context >> Admin)
@@ -197,8 +216,11 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
       aspect mm:Test$Tester
       perspective on extern
 
+      perspective on Server
+        only (CreateAndFill)
+
       -- Same perspective as cm:CouchdbServer$Admin      
-      perspective on cm:MyCouchdbApp >> CouchdbServers >> binding >> context >> Repositories
+      perspective on Server >> binding >> context >> Repositories
         all roleverbs
         props (Repositories$NameSpace, AdminEndorses, IsPublic, AdminLastName) verbs (Consult)
         props (IsPublic, NameSpace_, HasDatabases) verbs (SetPropertyValue)
@@ -214,9 +236,11 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
           server <- cm:MyCouchdbApp >> CouchdbServers >> binding >> context >>= first
           repo <- create role cm:CouchdbServer$Repositories in server
         in
-          TestName = "CreatePerspectivesDomainsRepository - create the repository perspectives.domains." for extern
-          NameSpace = "perspectives.domains" for repo
-          AdminEndorses = true for repo
+          bind server >> extern to Server
+          once settled
+            TestName = "CreatePerspectivesDomainsRepository - create the repository perspectives.domains." for extern
+            NameSpace = "perspectives.domains" for repo
+            AdminEndorses = true for repo
 
   ------------------------------------------------------------------------------
   ---- CREATE REPOSITORY JOOPRINGELBERG.NL
@@ -229,10 +253,16 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
   case CreateJoopringelbergNlRepository
     aspect mm:Test
 
+    context Server filledBy cm:CouchdbServer
+
+    user ReferenceReaders = Server >> binding >> context >> (cm:CouchdbServer$Admin union cm:CouchdbServer$Accounts)
+      perspective on Server
+        only ()
+
     external
       state Success = 
           letE 
-            couchdbserver <- cm:MyCouchdbApp >> CouchdbServers >> binding >> context
+            couchdbserver <- context >> Server >> binding >> context
             repo <- filter couchdbserver >> Repositories >> binding with NameSpace == "joopringelberg.nl"
           in
             (exists couchdbserver >> Admin) and (exists repo) and (exists repo >> context >> Admin)
@@ -244,8 +274,11 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
       aspect mm:Test$Tester
       perspective on extern
 
+      perspective on Server
+        only (CreateAndFill)
+
       -- Same perspective as cm:CouchdbServer$Admin      
-      perspective on cm:MyCouchdbApp >> CouchdbServers >> binding >> context >> Repositories
+      perspective on Server >> binding >> context >> Repositories
         all roleverbs
         props (Repositories$NameSpace, AdminEndorses, IsPublic, AdminLastName) verbs (Consult)
         props (IsPublic, NameSpace_, HasDatabases) verbs (SetPropertyValue)
@@ -261,9 +294,11 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
           server <- cm:MyCouchdbApp >> CouchdbServers >> binding >> context >>= first
           repo <- create role cm:CouchdbServer$Repositories in server
         in
-          TestName = "CreateJoopringelbergNlRepository - create the repository joopringelberg.nl." for extern
-          NameSpace = "joopringelberg.nl" for repo
-          AdminEndorses = true for repo
+          bind server >> extern to Server
+          once settled
+            TestName = "CreateJoopringelbergNlRepository - create the repository joopringelberg.nl." for extern
+            NameSpace = "joopringelberg.nl" for repo
+            AdminEndorses = true for repo
 
   ------------------------------------------------------------------------------
   ---- CREATE BIGBANGSDATABASE
@@ -276,9 +311,16 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
   case CreateBigBangsDatabase
     aspect mm:Test
 
+    context Server filledBy cm:CouchdbServer
+    context ToolsApp filledBy mm:TestApp
+
+    user ReferenceReaders = Server >> binding >> context >> (cm:CouchdbServer$Admin union cm:CouchdbServer$Accounts)
+      perspective on Server
+        only ()
+
     external
       property Finished (Boolean)
-      state Success = Finished and (exists mm:RepositoryToolsApp >> BespokeDatabaseOwner >> BespokeDatabaseUrl) and
+      state Success = Finished and (exists context >> ToolsApp >> binding >> context >> BespokeDatabaseOwner >> BespokeDatabaseUrl) and
         callExternal cdb:DatabaseExists( "https://perspectives.domains/", "cw_bigbangsdatabase" ) returns Boolean
         on entry
           do for Tester once settled
@@ -290,25 +332,39 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
       perspective on extern
         props (Finished) verbs (SetPropertyValue, Consult)
 
-      perspective on cm:MyCouchdbApp >> CouchdbServers >> binding >> context >> BespokeDatabases
+      perspective on Server
+        only (CreateAndFill)
+
+      perspective on ToolsApp
+        only (CreateAndFill)
+
+      perspective on ToolsApp >> binding >> context >> BespokeDatabaseOwner
+        only (CreateAndFill)
+        props (BespokeDatabaseUrl) verbs (Consult)
+
+      perspective on Server >> binding >> context >> BespokeDatabases
         only (CreateAndFill)
         props (Endorsed, Public, EnteredDatabaseName) verbs (SetPropertyValue, Consult)
 
-      perspective on cm:MyCouchdbApp >> CouchdbServers >> binding >> context >> BespokeDatabases >> binding >> context >> Owner
+      perspective on Server >> binding >> context >> BespokeDatabases >> binding >> context >> Owner
         only (Create, Fill)
 
       action RunTest
         letA
           -- Only when test ManageCouchdb has run, the PDR has a CouchdbServer available.
           couchdbserver <- cm:MyCouchdbApp >> CouchdbServers >> binding >> context >>= first
+          toolsapp <- mm:RepositoryToolsApp
           bigbangsdatabase <- create context cm:BespokeDatabase bound to cm:CouchdbServer$BespokeDatabases in couchdbserver
           owner <- create role cm:BespokeDatabase$Owner in bigbangsdatabase >> binding >> context
         in
-          TestName = "Create bigbangsdatabase." for extern
-          bind_ couchdbserver >> Admin to owner
-          -- Save for reference in case Add_public_pages.
-          bind owner to BespokeDatabaseOwner in mm:RepositoryToolsApp
-          EnteredDatabaseName = "cw_bigbangsdatabase/" for bigbangsdatabase
+          bind couchdbserver >> extern to Server
+          bind toolsapp >> extern to ToolsApp
+          once settled
+            TestName = "Create bigbangsdatabase." for extern
+            bind_ couchdbserver >> Admin to owner
+            -- Save for reference in case Add_public_pages.
+            bind owner to BespokeDatabaseOwner in ToolsApp >> binding >> context
+            EnteredDatabaseName = "cw_bigbangsdatabase/" for bigbangsdatabase
           once settled
             Endorsed = true for bigbangsdatabase
           once settled

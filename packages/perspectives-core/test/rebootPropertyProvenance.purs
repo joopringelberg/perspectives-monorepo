@@ -10,7 +10,7 @@ import Prelude
 
 import Control.Monad.AvarMonadAsk (modify)
 import Control.Monad.Error.Class (throwError)
-import Data.Array (filterA, last, nub)
+import Data.Array (elem, filterA, last, nub)
 import Data.Either (Either(..))
 import Data.Foldable (for_)
 import Data.Maybe (Maybe(..), fromMaybe, isJust)
@@ -42,6 +42,7 @@ import Perspectives.InstanceRepresentation (PerspectContext(..), PerspectRol(..)
 import Perspectives.Instances.ObjectGetters (getProperty)
 import Perspectives.InvertedQuery.Storable (removeInvertedQueriesContributedByModel, saveInvertedQueries)
 import Perspectives.ModelDependencies as DEP
+import Perspectives.Parsing.Messages (PerspectivesError(..))
 import Perspectives.PerspectivesState (clearQueryCache, defaultRuntimeOptions, getPerspectivesUser, setModelUri)
 import Perspectives.Persistent (entitiesDatabaseName, getPerspectContext, getPerspectRol, modelDatabaseName)
 import Perspectives.Persistence.API (addAttachment, addDocument, getDocument, toFile)
@@ -73,7 +74,7 @@ import Simple.JSON (writeJSON)
 
 main :: Effect Unit
 main = runTest $ suite "Big Bang provenance and completion without reboot operations" do
-  test "witnesses setup writes and completes the owning app after reindexing" do
+  test "witnesses setup writes through stored references despite different receiver indexes" do
     exists <- snapshotExists snapshotDirectory
     unless exists $ throwError $ error $ "Required model snapshot is missing: " <> snapshotDirectory
     withPDRCached (testPouchdbUser "alice") defaultRuntimeOptions Nothing noBus snapshotDirectory \pdr ->
@@ -113,6 +114,8 @@ main = runTest $ suite "Big Bang provenance and completion without reboot operat
         actor <- case actors of
           [ authorRole ] -> pure authorRole
           _ -> throwError $ error "The snapshot must contain exactly one author-linked me role"
+        otherApp <- newContext $ couchdb <> "$CouchdbManagementApp"
+        indexContext (couchdb <> "$MyCouchdbApp") otherApp.context
 
         server <- newContext $ couchdb <> "$CouchdbServer"
         registration <- newRole app.context $ couchdb <> "$CouchdbManagementApp$CouchdbServers"
@@ -122,6 +125,9 @@ main = runTest $ suite "Big Bang provenance and completion without reboot operat
         for_ [ "AuthorizedDomain", "Password", "SpecificUserName" ] \property ->
           witness manager admin (system <> "$WithCredentials$" <> property) app.context
         tester <- newTester tools "ManageCouchdb" actor
+        appReference <- newRole tester.context $ tools <> "$ManageCouchdb$CouchdbApp"
+        linkRole appReference app.external
+        referenceReader tester.context (tools <> "$ManageCouchdb$ReferenceReaders") admin
         witness tester.subject server.external (couchdb <> "$CouchdbServer$External$Name") tester.context
 
         for_ [ "CreatePerspectivesDomainsRepository", "CreateJoopringelbergNlRepository" ] \testCase -> do
@@ -129,12 +135,24 @@ main = runTest $ suite "Big Bang provenance and completion without reboot operat
           repositoryContext <- newContext $ couchdb <> "$Repository"
           linkRole repository repositoryContext.external
           repositoryTester <- newTester tools testCase actor
+          serverReference <- newRole repositoryTester.context $ tools <> "$" <> testCase <> "$Server"
+          linkRole serverReference server.external
+          referenceReader repositoryTester.context (tools <> "$" <> testCase <> "$ReferenceReaders") admin
           witness repositoryTester.subject repository (couchdb <> "$CouchdbServer$Repositories$NameSpace") repositoryTester.context
         database <- newContext $ couchdb <> "$BespokeDatabase"
         databaseRegistration <- newRole server.context $ couchdb <> "$CouchdbServer$BespokeDatabases"
         linkRole databaseRegistration database.external
         databaseTester <- newTester tools "CreateBigBangsDatabase" actor
+        serverReference <- newRole databaseTester.context $ tools <> "$CreateBigBangsDatabase$Server"
+        linkRole serverReference server.external
+        referenceReader databaseTester.context (tools <> "$CreateBigBangsDatabase$ReferenceReaders") admin
+        witness databaseTester.subject databaseRegistration (couchdb <> "$CouchdbServer$BespokeDatabases$EnteredDatabaseName") databaseTester.context
         witness databaseTester.subject database.external (couchdb <> "$BespokeDatabase$External$Endorsed") databaseTester.context
+        unrelatedServer <- newContext $ couchdb <> "$CouchdbServer"
+        unrelatedDatabase <- newRole unrelatedServer.context $ couchdb <> "$CouchdbServer$BespokeDatabases"
+        enteredName <- toStable $ EnumeratedPropertyType $ couchdb <> "$CouchdbServer$BespokeDatabases$EnteredDatabaseName"
+        unrelatedProof <- findPropertyProvenance author databaseTester.subject unrelatedDatabase enteredName [ SetPropertyValue ]
+        liftAff $ assert "A stored Server reference must not authorize an unrelated registration" $ not $ isJust unrelatedProof
 
         upgrader <- calculatedSubject $ system <> "$Upgrader"
         for_ [ system <> "$PerspectivesSystem", broker <> "$BrokerService", broker <> "$BrokerContract", broker <> "$BrokerService", broker <> "$BrokerContract" ] \contextType -> do
@@ -143,21 +161,33 @@ main = runTest $ suite "Big Bang provenance and completion without reboot operat
           witness upgrader bookkeeping (system <> "$SystemDataUpgrade$LastHandledUpgrade") upgrading.context
 
         brokers <- newContext $ broker <> "$BrokerServices"
-        indexContext (broker <> "$MyBrokers") brokers.context
+        otherBrokers <- newContext $ broker <> "$BrokerServices"
+        indexContext (broker <> "$MyBrokers") otherBrokers.context
         managed <- newRole brokers.context $ broker <> "$BrokerServices$ManagedBrokers"
         service <- newContext $ broker <> "$BrokerService"
         linkRole managed service.external
+        administrator <- newRole service.context $ broker <> "$BrokerService$Administrator"
+        linkRole administrator actor
         brokerTester <- newTester reboot "ManageBrokerService" actor
+        brokersReference <- newRole brokerTester.context $ reboot <> "$ManageBrokerService$Brokers"
+        linkRole brokersReference brokers.external
+        referenceReader brokerTester.context (reboot <> "$ManageBrokerService$ReferenceReaders") administrator
         witness brokerTester.subject managed (broker <> "$BrokerServices$ManagedBrokers$StorageLocation") brokerTester.context
         for_ [ "Url", "Exchange", "ManagementEndpoint", "SelfRegisterEndpoint", "Name" ] \property ->
           witness brokerTester.subject service.external (broker <> "$BrokerService$External$" <> property) brokerTester.context
 
         hypertexts <- newContext $ hypertext <> "$HyperTexts"
-        indexContext (hypertext <> "$HyperTextApp") hypertexts.context
+        otherHypertexts <- newContext $ hypertext <> "$HyperTexts"
+        indexContext (hypertext <> "$HyperTextApp") otherHypertexts.context
         collection <- newContext $ hypertext <> "$PublicPageCollection"
+        collectionAuthor <- newRole collection.context $ hypertext <> "$PublicPageCollection$Author"
+        linkRole collectionAuthor actor
         collectionRegistration <- newRole hypertexts.context $ hypertext <> "$HyperTexts$PublicPageCollections"
         linkRole collectionRegistration collection.external
         pageTester <- newTester reboot "Add_public_pages" actor
+        hypertextReference <- newRole pageTester.context $ reboot <> "$Add_public_pages$HypertextApp"
+        linkRole hypertextReference hypertexts.external
+        referenceReader pageTester.context (reboot <> "$Add_public_pages$ReferenceReaders") collectionAuthor
         witness pageTester.subject collection.external (hypertext <> "$PublicPageCollection$External$Name") pageTester.context
         for_ [ 1, 2 ] \_ -> do
           page <- newContext $ hypertext <> "$PublicPage"
@@ -174,17 +204,27 @@ main = runTest $ suite "Big Bang provenance and completion without reboot operat
             witness author text (hypertext <> "$Page$TextBlocks$CompiledCondition") page.context
 
         overview <- newContext $ registry <> "$RepositoryOverview"
-        indexContext (registry <> "$MyRepositoryOverview") overview.context
+        otherOverview <- newContext $ registry <> "$RepositoryOverview"
+        indexContext (registry <> "$MyRepositoryOverview") otherOverview.context
         publicRegistry <- newContext $ registry <> "$PublicRepositoryOverview"
+        registryManager <- newRole publicRegistry.context $ registry <> "$PublicRepositoryOverview$Manager"
+        linkRole registryManager actor
         registryRegistration <- newRole overview.context $ registry <> "$RepositoryOverview$TheRegistry"
         linkRole registryRegistration publicRegistry.external
         registryTester <- newTester reboot "CreateRepositoryRegistryPublicPage" actor
+        overviewReference <- newRole registryTester.context $ reboot <> "$CreateRepositoryRegistryPublicPage$Overview"
+        linkRole overviewReference overview.external
+        referenceReader registryTester.context (reboot <> "$CreateRepositoryRegistryPublicPage$ReferenceReaders") registryManager
         witness registryTester.subject publicRegistry.external (system <> "$RoleWithName$Name") registryTester.context
         completionAction <- getContextActionFromUnqualifiedName "RunTest" registryTester.subject
         case completionAction of
           Just (Action { qfd: ActionEffect action }) -> do
             rebootApp <- newContext $ reboot <> "$TestApp"
             indexContext (reboot <> "$RebootUniverseApp") rebootApp.context
+            appManager <- newRole rebootApp.context $ reboot <> "$TestApp$ManagerIdentity"
+            linkRole appManager actor
+            managerSubject <- calculatedSubject $ reboot <> "$TestApp$Manager"
+            witness managerSubject rebootApp.external (reboot <> "$TestApp$External$BrokerServiceUrl") rebootApp.context
             PerspectContext registryTest <- getPerspectContext registryTester.context
             registryTestRegistration <- newRole rebootApp.context $ reboot <> "$TestApp$Tests"
             linkRole registryTestRegistration registryTest.buitenRol
@@ -230,7 +270,7 @@ main = runTest $ suite "Big Bang provenance and completion without reboot operat
                 liftAff $ equal (Just [ Value "true" ]) (Object.lookup (unwrap succeeded) storedBigBang.properties)
               Nothing -> throwError $ error "Missing registry completion stage"
           Nothing -> throwError $ error "Missing registry completion action"
-        log "Confirmed 38 property witnesses, owning-app completion and persisted Big Bang TestSucceeded."
+        log "Confirmed index-independent property witnesses, owning-app completion and persisted Big Bang TestSucceeded."
 
 -- Store types and sidecars without installation, which would run model entry actions.
 compileModel :: String -> String -> String -> String -> MonadPerspectives Unit
@@ -332,6 +372,20 @@ newTester model testCase actor = do
 
 calculatedSubject :: String -> MonadPerspectives RoleType
 calculatedSubject readable = CR <$> toStable (CalculatedRoleType readable)
+
+referenceReader :: ContextInstance -> String -> RoleInstance -> MonadPerspectives Unit
+referenceReader context readable expected = do
+  subject <- calculatedSubject readable
+  readers <- context ##= getRoleInstances subject
+  liftAff $ assert ("Reference recipients must include " <> show expected <> " through " <> readable) $ elem expected readers
+  perspectives <- perspectivesOfRoleType subject
+  for_ perspectives \(Perspective p) -> for_ p.roleTypes \object -> case object of
+    ENR role -> for_ [ Verbs.Create, Verbs.Fill, Verbs.Remove, Verbs.Delete ] \verb -> do
+      permission <- roleHasPerspectiveOnRoleWithVerb subject role [ verb ] Nothing Nothing
+      liftAff $ assert ("Reference recipients must not gain " <> show verb <> " on " <> show role) case permission of
+        Left (UnauthorizedForRole _ _ _ _ _ _) -> true
+        _ -> false
+    _ -> throwError $ error $ "Expected stored reference object for " <> readable
 
 witness :: RoleType -> RoleInstance -> String -> ContextInstance -> MonadPerspectives Unit
 witness subject storage readableProperty expectedContext = do

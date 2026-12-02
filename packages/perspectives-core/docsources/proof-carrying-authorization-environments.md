@@ -61,6 +61,38 @@ sender's cm:MyCouchdbApp
 
 The receiver's normal `cm:MyCouchdbApp` must remain `def:#jb5olprdvg`.
 
+### Model-level mitigation
+
+Before introducing this protocol, RepositoryTools and RebootUniverse now use
+stored references for the seven indexed object-perspective cases:
+ManageCouchdb, both repository-creation tests, CreateBigBangsDatabase,
+ManageBrokerService, Add_public_pages and CreateRepositoryRegistryPublicPage.
+RunTest discovers the source resource through the local index, binds the
+reference, and waits for settlement before performing dependent writes.
+Perspectives and subsequent navigation use the stored reference, not the
+receiver's indexed resource. Existing target-property permissions are retained;
+Tester additionally receives create/fill permission on its setup references.
+Read-only ReferenceReaders perspectives disclose the new links and necessary
+intermediate registrations to the existing server administrators/accounts,
+broker administrators and page authors/managers. They grant no property access
+or mutation verbs; private credentials are not part of these perspectives.
+Public replay retains its existing separate authorization behavior.
+
+RebootUniverse's TestApp Manager now selects a stored, author-bound
+ManagerIdentity rather than `sys:Me`, preserving its calculated-role interface
+for the test runners. The three calculated Owner roles are also stored bindings.
+ExecuteBigBang creates its sub-tests in the app owning the test, not the current
+indexed app. AddModel's existing explicit Repository, Manifest and Version
+references remain unchanged; indexes are still used for initial discovery.
+
+This makes the selected resources explicit model data, not evidence that they
+were the author's indexed resources. Reference construction and binding must
+still pass ordinary authorization and synchronization. It does not supply a
+general historical proof environment or change runtime verification. The
+provenance regression fixture uses differently populated receiver indexes and
+requires the local universe snapshot. A fresh reboot is still needed to exercise
+actual delivery, automatic actions and publication.
+
 ## 2. Terminology and invariants
 
 - **Author:** the identity signing a property delta.
