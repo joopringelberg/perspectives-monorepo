@@ -150,6 +150,17 @@ For every non-System model, `createInitialInstances` also registers it in
 construction, context membership, optional manifest binding, and initialization
 of `InstalledPatch`, `InstalledBuild`, and `ModelToRemove`.
 
+`ModelsInUse` requires a public `VersionedModelManifest` filler. The Author and
+Visitor `UpdateModel` actions in CouchdbManagement explicitly construct the
+public manifest reference from its GUID and the repository's `PublicUrl` before
+rebinding the registration. They must not bind `origin >> binding` directly:
+that reference can point to the private authoring copy of the manifest.
+
+Run `pnpm run test:modelUpdatePublicFiller` with local routing and the universe
+snapshot to compile CouchdbManagement and check the Visitor action's public
+manifest reference for both private and public source bindings. This check does
+not execute the external model update or publish repository changes.
+
 ### Step 8 – PL State Reactions (System domain context, on entry)
 
 After the System model has been installed, the PL state machine evaluates states. In the domain context of `model://perspectives.domains#System`:
