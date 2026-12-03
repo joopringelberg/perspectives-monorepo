@@ -436,6 +436,8 @@ domain model://perspectives.domains#System@7.0
         action MoveDataToLocal
           callEffect cdb:MoveDataToLocal( )
           StoreDataRemotely = false
+      perspective on WWWUser
+        only (Create, Fill)
       perspective on StartContexts
         props (Name) verbs (Consult)
       perspective on PinnedContexts
@@ -656,7 +658,8 @@ domain model://perspectives.domains#System@7.0
         props (ModelToRemove) verbs (SetPropertyValue, Consult)
 
 
-    user WWWUser = me
+    -- PDRDEPENDENCY
+    user WWWUser (mandatory) filledBy (Persons + PerspectivesUsers)
       perspective on User
         props (FirstName, LastName) verbs (Consult, SetPropertyValue)
       perspective on ItemsOnClipboard

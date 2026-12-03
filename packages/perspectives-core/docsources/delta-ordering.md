@@ -556,9 +556,9 @@ diagnostics remain included. These type-level details describe the attempted
 operation; they do not independently assert that the type-level check failed.
 
 For calculated subjects, context compatibility uses the context where the role
-is declared, not the contexts of its query results. For example, `WWWUser = me`
-in `PerspectivesSystem` may select a Person from `SocialEnvironment`, while its
-perspective on `User` is evaluated in `PerspectivesSystem`. Both witness search
+is declared, not the contexts of its query results. For example, a calculated
+local user in `PerspectivesSystem` may select a Person from `SocialEnvironment`,
+while its perspective on `User` is evaluated in `PerspectivesSystem`. Both witness search
 and provenance refutation use this declaring context.
 
 This permits a write through, for example, `Participant -> Persons ->

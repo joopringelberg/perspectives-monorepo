@@ -117,14 +117,19 @@ Peers need both permissions when replaying this role's construction, context
 membership and binding as evidence for Installer-authored property writes.
 This witness is separate from the model-root Installers described in Step 7.
 
-### Step 5 – Create `PerspectivesSystem$User` and bind to `me` (PDR, `initSystem → createSystemUser`)
+### Step 5 – Create `PerspectivesSystem$User` and `WWWUser` (PDR, `initSystem → createSystemUser`)
 
 After the first/subsequent installation block, `initSystem` calls `createSystemUser` with `PerspectivesSystem$User` (`DEP.sysUser`) as the authoring role:
 
 1. Creates the `PerspectivesSystem$User` role with the identifier `<systemId>$User`.
-2. Marks this role as `isMe = true` (via `roleIsMe`), which sets `context_me` on `PerspectivesSystem`.
+2. Sets `preferredUserRoleType` to `User` before constructing any other local user role, then marks User as `isMe = true` (via `roleIsMe`), which sets `context_me` on `PerspectivesSystem`.
 3. Calls `computeMe_` to retrieve the local user's `SocialEnvironment$Persons` instance.
 4. Calls `setFirstBinding sysUser me Nothing` to fill `PerspectivesSystem$User` with the `Persons` instance, connecting the two identity anchors.
+5. Creates the mandatory enumerated `WWWUser`, filled by the same `Persons` instance. User's perspective grants `Create` and `Fill`, allowing peers to verify WWWUser's construction and binding as property-authority evidence.
+6. Restores `context_me` to User after filling WWWUser. User remains the preferred role from its creation; WWWUser retains the restricted perspectives used by the MyContexts shell.
+
+This changes WWWUser from calculated to enumerated for fresh universe construction.
+Existing installations and old calculated-WWWUser history are not migrated.
 
 **Authoring role:** `PerspectivesSystem$User`.
 
@@ -459,14 +464,13 @@ For `me` to return a value, three things must exist: `SocialEnvironment`, `Socia
 
 ### Why `me` must be created before PL reactions execute
 
-The System model defines all six "local user" calculated roles as `X = me`:
+The System model defines the following "local user" calculated roles as `X = me`:
 
 | Role | Context |
 |------|---------|
 | `Upgrader` | System domain context |
 | `Initializer` | `TheWorld` |
 | `SystemUser` | `SocialEnvironment` |
-| `WWWUser` | `PerspectivesSystem` |
 | `Manager` | `Caches` |
 | `Visitor` | public context |
 

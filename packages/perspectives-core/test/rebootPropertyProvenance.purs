@@ -33,15 +33,19 @@ import Perspectives.Checking.PropertyProvenance (checkPropertyProvenance, findPr
 import Perspectives.Checking.Authorization (roleHasPerspectiveOnRoleWithVerb)
 import Perspectives.CompileAssignment (compileAssignment)
 import Perspectives.ContextAndRole (defaultContextRecord, defaultRolRecord)
-import Perspectives.CoreTypes (MonadPerspectives, (##=), (###=))
+import Perspectives.CoreTypes (MonadPerspectives, (##=), (##>), (###=))
 import Perspectives.Cuid2 (cuid2)
 import Perspectives.DomeinFile (DomeinFile(..))
 import Perspectives.DomeinCache (storeDomeinFileInCache)
+import Perspectives.Extern.Couchdb (createSystemUser)
 import Perspectives.Identifiers (modelUri2LocalName)
 import Perspectives.InstanceRepresentation (PerspectContext(..), PerspectRol(..))
 import Perspectives.Instances.ObjectGetters (getProperty)
+import Perspectives.Instances.ObjectGetters (binding_, getMe, getPreferredUserRoleType)
+import Perspectives.Instances.Me (computeMe_, getMyType)
 import Perspectives.InvertedQuery.Storable (removeInvertedQueriesContributedByModel, saveInvertedQueries)
 import Perspectives.ModelDependencies as DEP
+import Perspectives.Names (getMySystem)
 import Perspectives.Parsing.Messages (PerspectivesError(..))
 import Perspectives.PerspectivesState (clearQueryCache, defaultRuntimeOptions, getPerspectivesUser, setModelUri)
 import Perspectives.Persistent (entitiesDatabaseName, getPerspectContext, getPerspectRol, modelDatabaseName)
@@ -54,7 +58,7 @@ import Perspectives.Representation.Class.Role (perspectivesOfRoleType)
 import Perspectives.Representation.Action (Action(..), ActionEffect(..))
 import Perspectives.Representation.Perspective (Perspective(..))
 import Perspectives.Representation.State (State(..))
-import Perspectives.Representation.InstanceIdentifiers (ContextInstance(..), RoleInstance(..), Value(..), perspectivesUser2RoleInstance)
+import Perspectives.Representation.InstanceIdentifiers (ContextInstance(..), PerspectivesUser(..), RoleInstance(..), Value(..), perspectivesUser2RoleInstance)
 import Perspectives.Representation.TypeIdentifiers (CalculatedRoleType(..), ContextType(..), EnumeratedPropertyType(..), EnumeratedRoleType(..), IndexedContext(..), RoleType(..), StateIdentifier(..))
 import Perspectives.Representation.Verbs (PropertyVerb(..))
 import Perspectives.Representation.Verbs as Verbs
@@ -67,13 +71,14 @@ import Perspectives.TypePersistence.LoadArc (loadAndCompileArcFileWithSidecar_)
 import Perspectives.Types.ObjectGetters (getContextActionFromUnqualifiedName, propertiesInPerspective, roleAspectsClosure, supportsPropertyForVerb)
 import Test.PDRInstance (noBus, pollUntil, settleAndSave, snapshotExists, testPouchdbUser, withPDRCached)
 import Test.PDRInstance.Types (runInPDR)
-import Test.Unit (suite, test)
+import Test.Unit (TestSuite, suite, test)
 import Test.Unit.Assert (assert, equal)
 import Test.Unit.Main (runTest)
 import Simple.JSON (writeJSON)
 
 main :: Effect Unit
 main = runTest $ suite "Big Bang provenance and completion without reboot operations" do
+  wwwUserConstruction
   test "witnesses setup writes through stored references despite different receiver indexes" do
     exists <- snapshotExists snapshotDirectory
     unless exists $ throwError $ error $ "Required model snapshot is missing: " <> snapshotDirectory
@@ -358,6 +363,53 @@ main = runTest $ suite "Big Bang provenance and completion without reboot operat
               Nothing -> throwError $ error "Missing registry completion stage"
           Nothing -> throwError $ error "Missing registry completion action"
         log "Confirmed index-independent property witnesses, owning-app completion and persisted Big Bang TestSucceeded."
+
+wwwUserConstruction :: TestSuite
+wwwUserConstruction = test "constructs stored WWWUser with verifiable authority while preferring User" do
+  exists <- snapshotExists snapshotDirectory
+  unless exists $ throwError $ error $ "Required model snapshot is missing: " <> snapshotDirectory
+  withPDRCached (testPouchdbUser "alice") defaultRuntimeOptions Nothing noBus snapshotDirectory \pdr ->
+    runInPDR pdr do
+      compileModel system "model://perspectives.domains#tiodn6tcyc" "7.0" "src/model/systemmodels/perspectivesSysteem@7.0.arc"
+      installation <- ContextInstance <$> getMySystem
+      author <- getPerspectivesUser
+      person <- computeMe_
+      userType <- toStable $ EnumeratedRoleType $ system <> "$PerspectivesSystem$User"
+      wwwType <- toStable $ EnumeratedRoleType $ system <> "$PerspectivesSystem$WWWUser"
+      runMonadPerspectivesTransaction' doNotShareWithPeers (ENR userType) createSystemUser
+      users <- installation ##= getRoleInstances (ENR userType)
+      webUsers <- installation ##= getRoleInstances (ENR wwwType)
+      case users, webUsers of
+        [ user ], [ webUser ] -> do
+          userFiller <- binding_ user
+          webFiller <- binding_ webUser
+          preferred <- installation ##> getPreferredUserRoleType
+          current <- installation ##> getMyType
+          primary <- installation ##> getMe
+          liftAff do
+            equal (Just person) userFiller
+            equal (Just person) webFiller
+            equal (Just $ ENR userType) preferred
+            equal (Just $ ENR userType) current
+            equal (Just user) primary
+          for_ [ Verbs.Create, Verbs.Fill ] \verb -> do
+            permission <- roleHasPerspectiveOnRoleWithVerb (ENR userType) wwwType [ verb ] Nothing Nothing
+            liftAff $ assert ("User must authorize WWWUser's bootstrap " <> show verb) $ permission == Right true
+          for_ [ DEP.identifiableFirstName, DEP.identifiableLastName ] \propertyName -> do
+            let property = EnumeratedPropertyType propertyName
+            proof <- findPropertyProvenance author (ENR wwwType) (perspectivesUser2RoleInstance author) property [ SetPropertyValue ]
+            case proof of
+              Nothing -> throwError $ error $ "No stored WWWUser provenance for " <> propertyName
+              Just provenance -> do
+                liftAff do
+                  equal webUser provenance.subjectInstance
+                  equal installation provenance.evaluationContext
+                  equal user provenance.objectInstance
+                modify \state -> state { perspectivesUser = PerspectivesUser "def:#receiving-peer" }
+                checked <- checkPropertyProvenance author (ENR wwwType) (perspectivesUser2RoleInstance author) property SetPropertyValue provenance
+                modify \state -> state { perspectivesUser = author }
+                liftAff $ assert ("A different receiver must verify WWWUser's " <> propertyName <> ": " <> show checked) $ checked == Right unit
+        _, _ -> throwError $ error $ "Expected one User and WWWUser, got " <> show users <> " and " <> show webUsers
 
 -- Store types and sidecars without installation, which would run model entry actions.
 compileModel :: String -> String -> String -> String -> MonadPerspectives Unit

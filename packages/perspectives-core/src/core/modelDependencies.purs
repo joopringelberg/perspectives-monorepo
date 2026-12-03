@@ -77,6 +77,9 @@ theSystem = "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c"
 sysUser :: String
 sysUser = "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c$auftu9ldl2"
 
+wwwUser :: String
+wwwUser = "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c$dfznphx78w"
+
 backupAutomatically :: String
 backupAutomatically = "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c$auftu9ldl2$ut7iyjcrnq"
 

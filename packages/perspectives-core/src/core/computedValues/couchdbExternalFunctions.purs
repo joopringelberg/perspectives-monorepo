@@ -59,7 +59,7 @@ import LRUCache (rvalues)
 import Partial.Unsafe (unsafePartial)
 import Perspectives.ApiTypes (ContextSerialization(..), PropertySerialization(..), RolSerialization(..))
 import Perspectives.Assignment.StateCache (clearModelStates)
-import Perspectives.Assignment.Update (setProperty, withAuthoringRole)
+import Perspectives.Assignment.Update (setPreferredUserRoleType, setProperty, withAuthoringRole)
 import Perspectives.Authenticate (getMyPublicKey, getMyTransportPublicKey)
 import Perspectives.ContextAndRole (changeRol_isMe, context_id, rol_binding, rol_context, rol_id, rol_pspType)
 import Perspectives.CoreTypes (type (~~>), ArrayWithoutDoubles(..), InformedAssumption(..), MonadPerspectives, MonadPerspectivesTransaction, mkLibEffect1, mkLibEffect2, mkLibEffect3, mkLibFunc2, (##=), (##>), (##>>))
@@ -849,7 +849,7 @@ initSystem = do
             }
         )
 
-  -- Now add the System User role instance.
+  -- Now add the System User and WWWUser role instances.
   withAuthoringRole (ENR $ EnumeratedRoleType DEP.sysUser) createSystemUser
 
   -- Finally add the base repository to system:
@@ -917,23 +917,32 @@ initSystem = do
       Left se -> lift $ errorInstall (show se)
       _ -> pure unit
 
-  createSystemUser :: MonadPerspectivesTransaction Unit
-  createSystemUser = do
-    -- Now create the user role (the instance of sys:PerspectivesSystem$User; it is cached automatically).
-    -- This will also create the IndexedRole in the System instance, filled with the new User instance.
-    sysId <- lift getMySystem
-    userId <- lift getUserIdentifier
-    sysUser <- createAndAddRoleInstance_ (EnumeratedRoleType DEP.sysUser) sysId
-      ( RolSerialization
-          { id: Just userId
-          , properties: PropertySerialization empty
-          , binding: Nothing
-          }
-      )
-      true
-    roleIsMe sysUser (ContextInstance sysId)
-    me <- lift $ computeMe_
-    void $ setFirstBinding sysUser me Nothing
+createSystemUser :: MonadPerspectivesTransaction Unit
+createSystemUser = do
+  -- Creating User also creates its IndexedRole in the System instance.
+  sysId <- lift getMySystem
+  userId <- lift getUserIdentifier
+  sysUser <- createAndAddRoleInstance_ (EnumeratedRoleType DEP.sysUser) sysId
+    ( RolSerialization
+        { id: Just userId
+        , properties: PropertySerialization empty
+        , binding: Nothing
+        }
+    )
+    true
+  setPreferredUserRoleType (ContextInstance sysId) [ ENR $ EnumeratedRoleType DEP.sysUser ]
+  roleIsMe sysUser (ContextInstance sysId)
+  me <- lift $ computeMe_
+  void $ setFirstBinding sysUser me Nothing
+  void $ createAndAddRoleInstance (EnumeratedRoleType DEP.wwwUser) sysId
+    ( RolSerialization
+        { id: Nothing
+        , properties: PropertySerialization empty
+        , binding: Just $ unwrap me
+        }
+    )
+  -- Binding another local user role updates context_me; User remains the primary instance.
+  roleIsMe sysUser (ContextInstance sysId)
 
 createPredefinedContexts :: MonadPerspectivesTransaction (Tuple ContextInstance ContextInstance)
 createPredefinedContexts = do

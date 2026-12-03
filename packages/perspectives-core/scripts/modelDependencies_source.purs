@@ -77,6 +77,9 @@ theSystem = "model://perspectives.domains#System$PerspectivesSystem"
 sysUser :: String
 sysUser = "model://perspectives.domains#System$PerspectivesSystem$User"
 
+wwwUser :: String
+wwwUser = "model://perspectives.domains#System$PerspectivesSystem$WWWUser"
+
 backupAutomatically :: String
 backupAutomatically = "model://perspectives.domains#System$PerspectivesSystem$User$BackupAutomatically"
 
