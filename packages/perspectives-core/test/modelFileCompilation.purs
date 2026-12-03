@@ -199,6 +199,9 @@ dependencyFirstOrder sources = go [] sources
 modelSources :: Array ModelSource
 modelSources =
   [ { modelUri: "model://perspectives.domains#System@7.0", filePath: "src/model/systemmodels/perspectivesSysteem@7.0.arc" }
+  , { modelUri: "model://perspectives.domains#CouchdbManagement@12.4", filePath: "src/model/systemmodels/couchdbManagement@12.4.arc" }
+  , { modelUri: "model://joopringelberg.nl#Addressbook@1.0", filePath: "src/model/systemmodels/adressbook@1.0.arc" }
+  , { modelUri: "model://perspectives.domains#ModelTestGroups@2.0", filePath: "src/model/systemmodels/ModelTestGroups@2.0.arc" }
   , { modelUri: "model://perspectives.domains#RabbitMQ@2.0", filePath: "src/model/systemmodels/rabbitMQ@2.0.arc" }
   , { modelUri: "model://perspectives.domains#BrokerServices@7.0", filePath: "src/model/systemmodels/BrokerServices@7.0.arc" }
   , { modelUri: "model://perspectives.domains#HyperContext@1.0", filePath: "src/model/systemmodels/hypertext@1.0.arc" }

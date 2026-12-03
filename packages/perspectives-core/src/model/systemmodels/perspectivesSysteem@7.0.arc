@@ -337,6 +337,11 @@ domain model://perspectives.domains#System@7.0
       on entry
         do for User
           create context Caches bound to SystemCaches
+
+    state NoGlobalUpgradeHook = not exists GlobalUpgradeHook
+      on entry
+        do for User
+          create role GlobalUpgradeHook
     
     -- This is for installations that come after the first one - but only if this is my own system!
     state NoSocialEnvironment = (not exists SocialEnvironment) and (exists sys:MySocialEnvironment) and User >> binding == me
@@ -525,6 +530,7 @@ domain model://perspectives.domains#System@7.0
             callExternal sensor:ReadSensor( "models", "identifier" ) returns String)
           Restart = true for context >> extern
       perspective on GlobalUpgradeHook
+        only (Create, Fill)
         authoronly
         props (LastHandledUpgrade) verbs (Consult, SetPropertyValue)
       screen
@@ -826,7 +832,11 @@ domain model://perspectives.domains#System@7.0
       --   do for User
       --     create role RecoveryPoint in context
     
-    thing GlobalUpgradeHook = sys:UpgradeHook
+    thing GlobalUpgradeHook filledBy sys:SystemDataUpgrade
+      state Unfilled = not exists binding
+        on entry
+          do for User
+            bind_ sys:UpgradeHook to origin
 
   -- A Collection of System Caches.
   case Caches

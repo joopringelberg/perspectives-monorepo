@@ -57,8 +57,11 @@ domain model://perspectives.domains#ModelTestGroups@2.0
 
     context ModelTestGroups (relational) filledBy ModelTestGroup
 
-    context IncomingModelTestGroups = filter callExternal cdb:RoleInstances( "model://perspectives.domains#ModelTestGroups$ModelTestGroupApp$External" ) returns mtg:ModelTestGroup$External
-      with not (binder ModelTestGroups >> context >>= first) == mtg:MyTestGroupApp
+    context IncomingModelTestGroups (relational) filledBy ModelTestGroup
+
+    user ReferenceReaders = IncomingModelTestGroups >> binding >> context >> (Developer union Participants)
+      perspective on IncomingModelTestGroups
+        only ()
 
 
   case ModelTestGroup
@@ -108,6 +111,15 @@ domain model://perspectives.domains#ModelTestGroups@2.0
 
     user Participants (relational) filledBy (sys:TheWorld$PerspectivesUsers + sys:SocialEnvironment$Persons)
       property UpdateModel (Boolean)
+      state RegisterIncoming = letE
+          group <- context >> extern
+        in
+          (exists binding) and (not exists (filter mtg:MyTestGroupApp >> (ModelTestGroups union IncomingModelTestGroups) with filledBy group))
+        on entry
+          do for Participants
+            bind context >> extern to IncomingModelTestGroups in mtg:MyTestGroupApp
+      perspective on extern >> binder IncomingModelTestGroups
+        only (Create, Fill)
       state RunUpdate = UpdateModel
         on entry
           do for Participants

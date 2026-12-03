@@ -91,7 +91,20 @@ domain model://perspectives.domains#BrokerServices@7.0
     -- Arbitrarily take the first registered (=active) contract to be the one that is in use.
     context ContractInUse (functional) = filter Contracts with Registered >>= first
 
-    user Manager = sys:Me
+    state NoManager = not exists ManagerIdentity
+      on entry
+        do for Initializer
+          bind me to ManagerIdentity
+
+    user Initializer = me
+      perspective on ManagerIdentity
+        only (Create, Fill)
+
+    user ManagerIdentity filledBy sys:TheWorld$PerspectivesUsers
+
+    user Manager = ManagerIdentity
+      perspective on ManagerIdentity
+        props (FirstName, LastName) verbs (Consult)
       perspective on ManagedBrokers
         only (Create, Fill, CreateAndFill, RemoveContext)
         props (Name) verbs (Consult)
@@ -411,8 +424,9 @@ domain model://perspectives.domains#BrokerServices@7.0
               AccountHolder >> AccountPassword,
               queueid) returns Boolean for External
             bind_ (sys:MySystem >> extern) to EmptyQueue
-            callEffect rabbit:StartListening()
-            ConnectedToAMQPBroker = true for sys:MySystem >> extern
+            once settled
+              callEffect rabbit:StartListening()
+              ConnectedToAMQPBroker = true for queue >> binding
 
     -- Either party has terminated the contract. See the header of this model for the termination protocol.
     -- The AccountHolder acknowledges the termination. After the acknowledgement (and the other changes) have been sent to 
@@ -602,7 +616,7 @@ domain model://perspectives.domains#BrokerServices@7.0
         only (Create, Fill, Remove)
         props (QueueName) verbs (SetPropertyValue, Consult)
 
-      perspective on sys:MySystem >> extern
+      perspective on Queues >> binding
         props (ConnectedToAMQPBroker) verbs (SetPropertyValue, Consult)
 
       screen

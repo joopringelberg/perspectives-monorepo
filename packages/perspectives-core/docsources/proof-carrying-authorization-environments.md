@@ -93,6 +93,45 @@ provenance regression fixture uses differently populated receiver indexes and
 requires the local universe snapshot. A fresh reboot is still needed to exercise
 actual delivery, automatic actions and publication.
 
+The system-model write-capable paths found by the subsequent audit also use
+installation-independent authority:
+
+- CouchdbManagement's ModelManifest records relational `Installations`.
+  Author and the author-relative Visitor (`me`) update ModelsInUse through
+  `AuthorInstallations`, which selects only installations whose User is filled
+  by the acting author. UpdateModel discovers and registers the local
+  installation before its settled update stage, reusing an existing reference.
+  ReferenceReaders exposes registrations to manifest authors and the linked
+  installation users without mutation permissions.
+- BrokerContract's AccountHolder writes ConnectedToAMQPBroker through the
+  stored Queues binding after settlement, not through `sys:MySystem`.
+- BrokerServices and Addressbook retain calculated Manager roles backed by
+  stored ManagerIdentity roles. Their local Initializers fill absent identities;
+  existing identities are not replaced.
+- PerspectivesSystem stores GlobalUpgradeHook and creates it when absent.
+  Its unfilled state discovers `sys:UpgradeHook` once; property authority
+  follows the binding thereafter.
+- ModelTestGroupApp stores IncomingModelTestGroups instead of deriving its
+  writable list with an indexed database query. Bound Participants register
+  their group in the local app if it is neither already incoming nor locally
+  owned. ReferenceReaders exposes these registrations to the group's Developer
+  and Participants. The Manager's original full Name-property permissions are
+  retained.
+
+Indexes remain in local discovery actions and registration conditions, not in
+these property-authority paths. Addressbook's remaining writable OtherPersons
+query still uses the shared `sys:TheWorld` root (`def:#TheWorld`), rather than an
+installation-specific root. Read-only indexed queries and role-operation-only
+paths are outside this mitigation.
+
+The regression fixture compiles all five changed system models and checks
+their property witnesses, read-only reference recipients, absent/filled
+bootstrap guards, and incoming/owned-group registration guards. It also
+rejects a manifest write through an installation reference with no author-linked
+User. The ARC compilation corpus independently compiles these model sources.
+These checks do not publish models or run a universe reboot; delivery and
+publication still require the fresh-universe integration check described above.
+
 ## 2. Terminology and invariants
 
 - **Author:** the identity signing a property delta.

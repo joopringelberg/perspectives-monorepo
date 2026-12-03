@@ -40,7 +40,20 @@ domain model://joopringelberg.nl#Addressbook@1.0
     aspect sys:RootContext
     external
     
-    user Manager = sys:Me
+    state NoManager = not exists ManagerIdentity
+      on entry
+        do for Initializer
+          bind me to ManagerIdentity
+
+    user Initializer = me
+      perspective on ManagerIdentity
+        only (Create, Fill)
+
+    user ManagerIdentity filledBy sys:TheWorld$PerspectivesUsers
+
+    user Manager = ManagerIdentity
+      perspective on ManagerIdentity
+        props (FirstName, LastName) verbs (Consult)
       perspective on AllPersons
         props (FirstName, LastName) verbs (Consult)
       perspective on OtherPersons

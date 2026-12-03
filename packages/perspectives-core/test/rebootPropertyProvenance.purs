@@ -101,6 +101,7 @@ main = runTest $ suite "Big Bang provenance and completion without reboot operat
             _ -> false
         for_ [ "InstalledPatch", "InstalledBuild", "ModelToRemove" ] \property ->
           witness installerType registration (system <> "$PerspectivesSystem$ModelsInUse$" <> property) registrationContext.context
+        compileModel couchdb "model://perspectives.domains#xyfxpg3lzq" "12.4" "src/model/systemmodels/couchdbManagement@12.4.arc"
         compileModel broker (unwrap brokerType) "7.0" "src/model/systemmodels/BrokerServices@7.0.arc"
         compileModel tools "model://joopringelberg.nl#ncr77pkxia" "1.0" "src/model/testmodels/repositoryTools@1.0.arc"
         toolsApp <- newContext $ tools <> "$TestApp"
@@ -114,6 +115,40 @@ main = runTest $ suite "Big Bang provenance and completion without reboot operat
         actor <- case actors of
           [ authorRole ] -> pure authorRole
           _ -> throwError $ error "The snapshot must contain exactly one author-linked me role"
+        installation <- newContext $ system <> "$PerspectivesSystem"
+        installationUser <- newRole installation.context $ system <> "$PerspectivesSystem$User"
+        linkRole installationUser actor
+        otherInstallation <- newContext $ system <> "$PerspectivesSystem"
+        indexContext (system <> "$MySystem") otherInstallation.context
+        stateCondition (system <> "$PerspectivesSystem$NoGlobalUpgradeHook") (unwrap installation.context) true
+        globalHook <- newRole installation.context $ system <> "$PerspectivesSystem$GlobalUpgradeHook"
+        stateCondition (system <> "$PerspectivesSystem$NoGlobalUpgradeHook") (unwrap installation.context) false
+        stateCondition (system <> "$PerspectivesSystem$GlobalUpgradeHook$Unfilled") (unwrap globalHook) true
+        domainContext <- newContext system
+        domainHook <- newRole domainContext.context $ system <> "$SystemDataUpgrade"
+        linkRole globalHook domainHook
+        stateCondition (system <> "$PerspectivesSystem$GlobalUpgradeHook$Unfilled") (unwrap globalHook) false
+        installationSubject <- ENR <$> toStable (EnumeratedRoleType $ system <> "$PerspectivesSystem$User")
+        witness installationSubject domainHook (system <> "$SystemDataUpgrade$LastHandledUpgrade") installation.context
+
+        manifest <- newContext $ couchdb <> "$ModelManifest"
+        manifestAuthor <- newRole manifest.context $ couchdb <> "$ModelManifest$Author"
+        linkRole manifestAuthor actor
+        manifestInstallation <- newRole manifest.context $ couchdb <> "$ModelManifest$Installations"
+        linkRole manifestInstallation installation.external
+        referenceReader manifest.context (couchdb <> "$ModelManifest$ReferenceReaders") installationUser
+        referenceReader manifest.context (couchdb <> "$ModelManifest$ReferenceReaders") manifestAuthor
+        installedModel <- newRole installation.context $ system <> "$PerspectivesSystem$ModelsInUse"
+        manifestSubject <- ENR <$> toStable (EnumeratedRoleType $ couchdb <> "$ModelManifest$Author")
+        witness manifestSubject installedModel (system <> "$PerspectivesSystem$ModelsInUse$ModelToRemove") manifest.context
+        visitor <- calculatedSubject $ couchdb <> "$ModelManifest$Visitor"
+        witness visitor installedModel (system <> "$PerspectivesSystem$ModelsInUse$ModelToRemove") manifest.context
+        unrelatedInstallation <- newRole otherInstallation.context $ system <> "$PerspectivesSystem$ModelsInUse"
+        unrelatedReference <- newRole manifest.context $ couchdb <> "$ModelManifest$Installations"
+        linkRole unrelatedReference otherInstallation.external
+        modelToRemove <- toStable $ EnumeratedPropertyType $ system <> "$PerspectivesSystem$ModelsInUse$ModelToRemove"
+        unrelatedManifestProof <- findPropertyProvenance author manifestSubject unrelatedInstallation modelToRemove [ SetPropertyValue ]
+        liftAff $ assert "Manifest installation references must not authorize an unrelated installation" $ not $ isJust unrelatedManifestProof
         otherApp <- newContext $ couchdb <> "$CouchdbManagementApp"
         indexContext (couchdb <> "$MyCouchdbApp") otherApp.context
 
@@ -161,9 +196,61 @@ main = runTest $ suite "Big Bang provenance and completion without reboot operat
           witness upgrader bookkeeping (system <> "$SystemDataUpgrade$LastHandledUpgrade") upgrading.context
 
         brokers <- newContext $ broker <> "$BrokerServices"
+        stateCondition (broker <> "$BrokerServices$NoManager") (unwrap brokers.context) true
+        managerIdentity <- newRole brokers.context $ broker <> "$BrokerServices$ManagerIdentity"
+        linkRole managerIdentity actor
+        stateCondition (broker <> "$BrokerServices$NoManager") (unwrap brokers.context) false
+        brokersManager <- calculatedSubject $ broker <> "$BrokerServices$Manager"
         otherBrokers <- newContext $ broker <> "$BrokerServices"
         indexContext (broker <> "$MyBrokers") otherBrokers.context
         managed <- newRole brokers.context $ broker <> "$BrokerServices$ManagedBrokers"
+        for_ [ "StorageLocation", "GivenIdentifier" ] \property ->
+          witness brokersManager managed (broker <> "$BrokerServices$ManagedBrokers$" <> property) brokers.context
+        contract <- newContext $ broker <> "$BrokerContract"
+        accountHolder <- newRole contract.context $ broker <> "$BrokerContract$AccountHolder"
+        linkRole accountHolder actor
+        queue <- newRole contract.context $ broker <> "$BrokerContract$Queues"
+        linkRole queue installation.external
+        accountSubject <- ENR <$> toStable (EnumeratedRoleType $ broker <> "$BrokerContract$AccountHolder")
+        witness accountSubject installation.external (system <> "$PerspectivesSystem$External$ConnectedToAMQPBroker") contract.context
+
+        let addressbook = "model://joopringelberg.nl#Addressbook"
+        compileModel addressbook addressbook "1.0" "src/model/systemmodels/adressbook@1.0.arc"
+        addresses <- newContext $ addressbook <> "$AddressbookApp"
+        stateCondition (addressbook <> "$AddressbookApp$NoManager") (unwrap addresses.context) true
+        addressIdentity <- newRole addresses.context $ addressbook <> "$AddressbookApp$ManagerIdentity"
+        linkRole addressIdentity actor
+        stateCondition (addressbook <> "$AddressbookApp$NoManager") (unwrap addresses.context) false
+        addressManager <- calculatedSubject $ addressbook <> "$AddressbookApp$Manager"
+        otherAddresses <- newContext $ addressbook <> "$AddressbookApp"
+        indexContext (addressbook <> "$MyAddressbook") otherAddresses.context
+        contact <- newRole (ContextInstance "def:#TheWorld") $ system <> "$TheWorld$NonPerspectivesUsers"
+        clearQueryCache
+        witness addressManager contact (system <> "$Identifiable$LastName") addresses.context
+
+        let groups = "model://perspectives.domains#ModelTestGroups"
+        compileModel groups groups "2.0" "src/model/systemmodels/ModelTestGroups@2.0.arc"
+        groupApp <- newContext $ groups <> "$ModelTestGroupApp"
+        otherGroupApp <- newContext $ groups <> "$ModelTestGroupApp"
+        indexContext (groups <> "$MyTestGroupApp") otherGroupApp.context
+        group <- newContext $ groups <> "$ModelTestGroup"
+        participant <- newRole group.context $ groups <> "$ModelTestGroup$Participants"
+        linkRole participant actor
+        stateCondition (groups <> "$ModelTestGroup$Participants$RegisterIncoming") (unwrap participant) true
+        incoming <- newRole groupApp.context $ groups <> "$ModelTestGroupApp$IncomingModelTestGroups"
+        linkRole incoming group.external
+        groupManager <- calculatedSubject $ groups <> "$ModelTestGroupApp$Manager"
+        referenceReader groupApp.context (groups <> "$ModelTestGroupApp$ReferenceReaders") participant
+        witness groupManager group.external (system <> "$RoleWithName$Name") groupApp.context
+        receivedReference <- newRole otherGroupApp.context $ groups <> "$ModelTestGroupApp$IncomingModelTestGroups"
+        linkRole receivedReference group.external
+        stateCondition (groups <> "$ModelTestGroup$Participants$RegisterIncoming") (unwrap participant) false
+        ownedGroup <- newContext $ groups <> "$ModelTestGroup"
+        ownedParticipant <- newRole ownedGroup.context $ groups <> "$ModelTestGroup$Participants"
+        linkRole ownedParticipant actor
+        ownedReference <- newRole otherGroupApp.context $ groups <> "$ModelTestGroupApp$ModelTestGroups"
+        linkRole ownedReference ownedGroup.external
+        stateCondition (groups <> "$ModelTestGroup$Participants$RegisterIncoming") (unwrap ownedParticipant) false
         service <- newContext $ broker <> "$BrokerService"
         linkRole managed service.external
         administrator <- newRole service.context $ broker <> "$BrokerService$Administrator"
@@ -276,14 +363,21 @@ main = runTest $ suite "Big Bang provenance and completion without reboot operat
 compileModel :: String -> String -> String -> String -> MonadPerspectives Unit
 compileModel readable stable version sourcePath = do
   source <- liftAff $ readTextFile UTF8 sourcePath
-  local <- loadStableMapping (ModelUri stable) fromLocalModels
-  mapping <- case local of
-    Just existing -> pure $ Just existing
-    Nothing -> loadStableMapping (ModelUri $ stable <> "@" <> version) fromRepository
-  unless (isJust mapping) $ throwError $ error $ "Required stable mapping is missing for " <> readable
+  mapping <-
+    if stable == readable then pure Nothing
+    else do
+      local <- loadStableMapping (ModelUri stable) fromLocalModels
+      existing <- case local of
+        Just known -> pure $ Just known
+        Nothing -> loadStableMapping (ModelUri $ stable <> "@" <> version) fromRepository
+      unless (isJust existing) $ throwError $ error $ "Required stable mapping is missing for " <> readable
+      pure existing
+  modelCuid <-
+    if stable == readable then liftEffect $ cuid2 readable
+    else pure $ unsafePartial modelUri2LocalName stable
   result <- runMonadPerspectivesTransaction' doNotShareWithPeers (ENR $ EnumeratedRoleType DEP.sysUser) $
     loadAndCompileArcFileWithSidecar_ (ModelUri stable) source false mapping
-      (unsafePartial modelUri2LocalName stable)
+      modelCuid
       (readable <> "@" <> version)
       (Just version)
   case result of
@@ -372,6 +466,18 @@ newTester model testCase actor = do
 
 calculatedSubject :: String -> MonadPerspectives RoleType
 calculatedSubject readable = CR <$> toStable (CalculatedRoleType readable)
+
+stateCondition :: String -> String -> Boolean -> MonadPerspectives Unit
+stateCondition readable input expected = do
+  clearQueryCache
+  stateId <- toStable $ StateIdentifier readable
+  State state <- getState stateId
+  case state.query of
+    Q condition -> do
+      query <- compileFunction condition
+      values <- input ##= query
+      liftAff $ equal [ if expected then "true" else "false" ] values
+    _ -> throwError $ error $ "Missing compiled state condition for " <> readable
 
 referenceReader :: ContextInstance -> String -> RoleInstance -> MonadPerspectives Unit
 referenceReader context readable expected = do
