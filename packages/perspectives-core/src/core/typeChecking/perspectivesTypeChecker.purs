@@ -51,6 +51,7 @@ import Perspectives.Representation.InstanceIdentifiers (RoleInstance)
 import Perspectives.ResourceIdentifiers (isInPublicScheme)
 import Perspectives.Representation.TypeIdentifiers (EnumeratedRoleType, RoleKind(..), RoleType(..))
 import Perspectives.SideCar.PhantomTypedNewtypes (Readable)
+import Perspectives.Sidecar.ToReadable (toReadable)
 import Perspectives.Types.ObjectGetters (equalsOrGeneralisesRoleInContext, requiresPublicFiller)
 import Prelude (Unit, bind, discard, not, pure, unit, ($), (&&), (<<<), (<>), (==), (>=>), (>>=))
 
@@ -152,9 +153,12 @@ validatePublicFiller :: EnumeratedRoleType -> RoleInstance -> MP Unit
 validatePublicFiller filledType filler = do
   publicRequired <- requiresPublicFiller filledType
   if not publicRequired then pure unit
-  else if not (isInPublicScheme $ unwrap filler) then
-    throwError $ error ("Role " <> unwrap filledType <> " requires a public filler; " <> unwrap filler <> " is a private instance.")
+  else if not (isInPublicScheme $ unwrap filler) then do
+    readableFilledType <- toReadable filledType
+    throwError $ error ("Role " <> unwrap readableFilledType <> " requires a public filler; " <> unwrap filler <> " is a private instance.")
   else do
     compatible <- checkBindingType filledType filler
     if compatible then pure unit
-    else throwError $ error ("Public filler " <> unwrap filler <> " does not satisfy the filler type restriction of " <> unwrap filledType <> ".")
+    else do
+      readableFilledType <- toReadable filledType
+      throwError $ error ("Public filler " <> unwrap filler <> " does not satisfy the filler type restriction of " <> unwrap readableFilledType <> ".")

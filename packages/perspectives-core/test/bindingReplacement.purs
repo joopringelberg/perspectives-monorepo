@@ -33,7 +33,7 @@ import Perspectives.Sync.VersionedDelta (currentUniverseEpoch)
 import Perspectives.ApiTypes (ApiEffect, ResponseWithWarnings(..))
 import Perspectives.Assignment.SerialiseAsDeltas (serialiseRoleInstancesAndProperties)
 import Perspectives.Assignment.Update (setPreferredUserRoleType)
-import Perspectives.Checking.PerspectivesTypeChecker (checkBinding)
+import Perspectives.Checking.PerspectivesTypeChecker (checkBinding, validatePublicFiller)
 import Perspectives.ContextAndRole (defaultContextRecord, defaultRolRecord)
 import Perspectives.CompileAssignment (bindAllWithPermission)
 import Perspectives.CoreTypes (MonadPerspectives, MonadPerspectivesTransaction, (##=), (##>))
@@ -152,6 +152,29 @@ theSuite = suite "User-role filler replacement" do
         liftAff $ equal [] scheduledAssignments
         remaining <- lift $ binding_ hiddenId
         liftAff $ equal (Just visibleId) remaining
+
+  test "public filler errors use the readable role type identifier" $
+    withFixture oldRemotePeer [] [] do
+      publicFiller <- preparePublicFiller
+      let readableType = EnumeratedRoleType "model://test#BindingReplacement$ReadableHidden"
+      hidden <- lift $ getEnumeratedRole hiddenType
+      lift $ cacheInDomeinFile hiddenType $ over EnumeratedRole
+        (\role -> role { readableName = readableType })
+        hidden
+      privateResult <- lift $ try $ validatePublicFiller hiddenType visibleId
+      case privateResult of
+        Left err -> liftAff $ equal
+          ("Role " <> unwrap readableType <> " requires a public filler; " <> unwrap visibleId <> " is a private instance.")
+          (Exception.message err)
+        Right _ -> liftAff $ assert "A private filler must be rejected" false
+      lift $ void $ cacheEntity publicFiller $ PerspectRol defaultRolRecord
+        { id = publicFiller, context = contextId, pspType = externalType }
+      incompatibleResult <- lift $ try $ validatePublicFiller hiddenType publicFiller
+      case incompatibleResult of
+        Left err -> liftAff $ equal
+          ("Public filler " <> unwrap publicFiller <> " does not satisfy the filler type restriction of " <> unwrap readableType <> ".")
+          (Exception.message err)
+        Right _ -> liftAff $ assert "An incompatible public filler must be rejected" false
 
   test "a legacy private binding is reported and can be explicitly replaced with a public filler" $
     withFixture oldRemotePeer [] [] do
