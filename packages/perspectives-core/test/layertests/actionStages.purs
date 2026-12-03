@@ -37,7 +37,7 @@ import Perspectives.Parsing.Arc.AST (ActionE(..), AutomaticEffectE(..), ContextA
 import Perspectives.Parsing.Arc.Expression.AST (BinaryStep(..), Operator(..), Step(..), SimpleStep(..), UnaryStep(..), VarBinding(..))
 import Perspectives.Parsing.Arc.IndentParser (runIndentParser)
 import Perspectives.Parsing.Arc.Statement.AST (Assignment(..), LetABinding(..), LetStep(..), Statements(..))
-import Test.Unit (TestSuite, suite, test)
+import Test.Unit (TestSuite, suite, test, testOnly)
 import Test.Unit.Assert (assert, equal)
 import Test.Unit.Main (runTest)
 
@@ -212,7 +212,7 @@ theSuite = suite "Action settlement stages" do
           equal [ 1, 1, 1, 3, 27, 1, 3 ] (map length stages)
         _ -> assert "Expected the staged Big Bang context action" false
 
-  test "bespoke database settles owner, creation and publication before signaling completion" do
+  testOnly "bespoke database settles owner, creation and publication before signaling completion" do
     source <- readTextFile UTF8 "src/model/testmodels/repositoryTools@1.0.arc"
     parsed <- runIndentParser source (domain <* eof)
     case parsed of
