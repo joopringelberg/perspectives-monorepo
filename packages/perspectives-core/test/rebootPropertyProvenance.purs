@@ -77,7 +77,56 @@ import Test.Unit.Main (runTest)
 import Simple.JSON (writeJSON)
 
 main :: Effect Unit
-main = runTest $ suite "Big Bang provenance and completion without reboot operations" do
+main = runTest theSuite
+
+modelWritingAuthorities :: ContextInstance -> RoleInstance -> RoleInstance -> MonadPerspectives Unit
+modelWritingAuthorities server admin actor = do
+  author <- getPerspectivesUser
+  modelRepository <- newContext $ couchdb <> "$Repository"
+  modelRepositoryReference <- newRole server $ couchdb <> "$CouchdbServer$Repositories"
+  linkRole modelRepositoryReference modelRepository.external
+  repositoryAdmin <- newRole modelRepository.context $ couchdb <> "$Repository$Admin"
+  linkRole repositoryAdmin admin
+  modelManifest <- newContext $ couchdb <> "$ModelManifest"
+  manifestReference <- newRole modelRepository.context $ couchdb <> "$Repository$Manifests"
+  linkRole manifestReference modelManifest.external
+  modelAuthor <- newRole modelManifest.context $ couchdb <> "$ModelManifest$Author"
+  linkRole modelAuthor repositoryAdmin
+  modelVersion <- newContext $ couchdb <> "$VersionedModelManifest"
+  versionReference <- newRole modelManifest.context $ couchdb <> "$ModelManifest$Versions"
+  linkRole versionReference modelVersion.external
+  versionAuthor <- newRole modelVersion.context $ couchdb <> "$VersionedModelManifest$Author"
+  linkRole versionAuthor modelAuthor
+  translation <- newRole modelVersion.context $ couchdb <> "$VersionedModelManifest$Translation"
+  modelTester <- newTester reboot "AddModel_Couchdb" actor
+  for_
+    [ { role: "Repository", filler: modelRepository.external }
+    , { role: "Manifest", filler: modelManifest.external }
+    , { role: "Version", filler: modelVersion.external }
+    ]
+    \reference -> do
+      role <- newRole modelTester.context $ tools <> "$AddModel$" <> reference.role
+      linkRole role reference.filler
+  repositorySubject <- ENR <$> toStable (EnumeratedRoleType $ couchdb <> "$Repository$Admin")
+  modelSubject <- ENR <$> toStable (EnumeratedRoleType $ couchdb <> "$ModelManifest$Author")
+  versionSubject <- ENR <$> toStable (EnumeratedRoleType $ couchdb <> "$VersionedModelManifest$Author")
+  for_
+    [ { subject: repositorySubject, storage: manifestReference, property: system <> "$ManifestCollection$Manifests$LocalModelName", context: modelRepository.context }
+    , { subject: repositorySubject, storage: manifestReference, property: couchdb <> "$Repository$Manifests$EnteredModelCuid", context: modelRepository.context }
+    , { subject: modelSubject, storage: versionReference, property: system <> "$ModelManifest$Versions$Version", context: modelManifest.context }
+    , { subject: versionSubject, storage: modelVersion.external, property: couchdb <> "$VersionedModelManifest$External$ArcFile", context: modelVersion.context }
+    , { subject: versionSubject, storage: modelVersion.external, property: couchdb <> "$VersionedModelManifest$External$Store", context: modelVersion.context }
+    , { subject: versionSubject, storage: modelVersion.external, property: couchdb <> "$VersionedModelManifest$External$AutoUpload", context: modelVersion.context }
+    , { subject: versionSubject, storage: translation, property: couchdb <> "$VersionedModelManifest$Translation$GenerateYaml", context: modelVersion.context }
+    ]
+    \target -> do
+      witness target.subject target.storage target.property target.context
+      property <- toStable $ EnumeratedPropertyType target.property
+      proof <- findPropertyProvenance author modelTester.subject target.storage property [ SetPropertyValue ]
+      liftAff $ assert "AddModel's Tester must not retain native model-writing permissions" $ not $ isJust proof
+
+theSuite :: TestSuite
+theSuite = suite "Big Bang provenance and completion without reboot operations" do
   wwwUserConstruction
   test "witnesses setup writes through stored references despite different receiver indexes" do
     exists <- snapshotExists snapshotDirectory
@@ -167,8 +216,10 @@ main = runTest $ suite "Big Bang provenance and completion without reboot operat
         tester <- newTester tools "ManageCouchdb" actor
         appReference <- newRole tester.context $ tools <> "$ManageCouchdb$CouchdbApp"
         linkRole appReference app.external
-        referenceReader tester.context (tools <> "$ManageCouchdb$ReferenceReaders") admin
-        witness tester.subject server.external (couchdb <> "$CouchdbServer$External$Name") tester.context
+        witness manager server.external (couchdb <> "$CouchdbServer$External$Name") app.context
+        name <- toStable $ EnumeratedPropertyType $ couchdb <> "$CouchdbServer$External$Name"
+        testerNameProof <- findPropertyProvenance author tester.subject server.external name [ SetPropertyValue ]
+        liftAff $ assert "Server setup must use the app Manager, not Tester" $ not $ isJust testerNameProof
 
         for_ [ "CreatePerspectivesDomainsRepository", "CreateJoopringelbergNlRepository" ] \testCase -> do
           repository <- newRole server.context $ couchdb <> "$CouchdbServer$Repositories"
@@ -188,14 +239,34 @@ main = runTest $ suite "Big Bang provenance and completion without reboot operat
         databaseTester <- newTester tools "CreateBigBangsDatabase" actor
         serverReference <- newRole databaseTester.context $ tools <> "$CreateBigBangsDatabase$Server"
         linkRole serverReference server.external
-        referenceReader databaseTester.context (tools <> "$CreateBigBangsDatabase$ReferenceReaders") admin
-        witness databaseTester.subject databaseRegistration (couchdb <> "$CouchdbServer$BespokeDatabases$EnteredDatabaseName") databaseTester.context
-        witness databaseTester.subject database.external (couchdb <> "$BespokeDatabase$External$Endorsed") databaseTester.context
+        adminSubject <- ENR <$> toStable (EnumeratedRoleType $ couchdb <> "$CouchdbServer$Admin")
+        databaseAdmin <- calculatedSubject $ couchdb <> "$BespokeDatabase$CBAdmin"
+        databaseOwner <- newRole database.context $ couchdb <> "$BespokeDatabase$Owner"
+        linkRole databaseOwner admin
+        ownerSubject <- ENR <$> toStable (EnumeratedRoleType $ couchdb <> "$BespokeDatabase$Owner")
+        witness adminSubject databaseRegistration (couchdb <> "$CouchdbServer$BespokeDatabases$EnteredDatabaseName") server.context
+        witness databaseAdmin database.external (couchdb <> "$BespokeDatabase$External$Endorsed") database.context
+        witness ownerSubject database.external (couchdb <> "$BespokeDatabase$External$Public") database.context
+        for_ [ Verbs.Create, Verbs.Fill ] \verb -> do
+          ownerType <- toStable $ EnumeratedRoleType $ couchdb <> "$BespokeDatabase$Owner"
+          permission <- roleHasPerspectiveOnRoleWithVerb databaseAdmin ownerType [ verb ] Nothing Nothing
+          liftAff $ assert ("CBAdmin must authorize Owner " <> show verb) $ permission == Right true
+        for_
+          [ { storage: databaseRegistration, property: couchdb <> "$CouchdbServer$BespokeDatabases$EnteredDatabaseName" }
+          , { storage: database.external, property: couchdb <> "$BespokeDatabase$External$Endorsed" }
+          , { storage: database.external, property: couchdb <> "$BespokeDatabase$External$Public" }
+          ]
+          \target -> do
+            property <- toStable $ EnumeratedPropertyType target.property
+            proof <- findPropertyProvenance author databaseTester.subject target.storage property [ SetPropertyValue ]
+            liftAff $ assert "Database property writes must not be authorised as Tester" $ not $ isJust proof
         unrelatedServer <- newContext $ couchdb <> "$CouchdbServer"
         unrelatedDatabase <- newRole unrelatedServer.context $ couchdb <> "$CouchdbServer$BespokeDatabases"
         enteredName <- toStable $ EnumeratedPropertyType $ couchdb <> "$CouchdbServer$BespokeDatabases$EnteredDatabaseName"
-        unrelatedProof <- findPropertyProvenance author databaseTester.subject unrelatedDatabase enteredName [ SetPropertyValue ]
-        liftAff $ assert "A stored Server reference must not authorize an unrelated registration" $ not $ isJust unrelatedProof
+        unrelatedProof <- findPropertyProvenance author adminSubject unrelatedDatabase enteredName [ SetPropertyValue ]
+        liftAff $ assert "A server Admin must not authorize another server's registration" $ not $ isJust unrelatedProof
+
+        modelWritingAuthorities server.context admin actor
 
         upgrader <- calculatedSubject $ system <> "$Upgrader"
         for_ [ system <> "$PerspectivesSystem", broker <> "$BrokerService", broker <> "$BrokerContract", broker <> "$BrokerService", broker <> "$BrokerContract" ] \contextType -> do

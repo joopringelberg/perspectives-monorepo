@@ -163,6 +163,8 @@ The containing model owns the action; the signature selects an existing user rol
 
 The signature grants no rights: the caller must fill the specified actor role in the target context, and that role's existing perspectives govern writes. Existing nested user-role/perspective actions keep their syntax and scope; do not add mandatory signature clauses to them.
 
+For a calculated signature actor (including `= me`), runtime validation requires the selected local role instance to occur in that actor's query results in the target context. An unrelated local role filled by the same author does not satisfy this check. Enumerated signature actors retain the role-specialisation check.
+
 Invoke an externally owned action with `runContextAction ru:InitialisePerspectivesRepository for cm:CouchdbServer$Admin in server`, where `ru` imports the defining model and `server` yields the target context. Resolve the fully qualified action identity in the defining model, not in the model owning the target context. The supplied actor/context must match the signature and remain the same through settled stages. This is local action composition, not an RPC to another machine.
 
 ### Typed action parameters

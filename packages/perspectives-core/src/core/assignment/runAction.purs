@@ -28,6 +28,7 @@ import Control.Alt ((<|>))
 import Control.Monad.Error.Class (catchError, throwError)
 import Control.Monad.Trans.Class (lift)
 import Perspectives.Checking.ActionParameters (bindActionArguments)
+import Data.Array (elem)
 import Data.Foldable (for_)
 import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
@@ -38,7 +39,7 @@ import Partial.Unsafe (unsafePartial)
 import Perspectives.CompileActionEffect (compileActionEffectWith)
 import Perspectives.CompileAssignment (compileAssignment, withAuthoringRole)
 import Perspectives.CompileRoleAssignment (compileAssignmentFromRole)
-import Perspectives.CoreTypes (MonadPerspectives, MonadPerspectivesTransaction, (##>))
+import Perspectives.CoreTypes (MonadPerspectives, MonadPerspectivesTransaction, (##=), (##>))
 import Perspectives.DomeinCache (lookupStableModelUri, retrieveDomeinFile)
 import Perspectives.DomeinFile (DomeinFile(..))
 import Perspectives.HumanReadableType (translateType)
@@ -89,8 +90,13 @@ runContextActionWithArguments user actionName context arguments = do
   -- by an aspect) that lacks the action. Then dispatch on the actual type of the user role instance.
   Tuple userRoleType maction <- case declaration, maction', muserRoleInstance of
     Just signature, _, Just userInstance -> do
-      instanceType <- lift $ ENR <$> roleType_ userInstance
-      compatible <- lift $ equalsOrSpecialisesRoleType_ instanceType signature.userRoleType
+      compatible <- case signature.userRoleType of
+        CR _ -> do
+          actors <- lift ((ContextInstance context) ##= getMeInRoleAndContext signature.userRoleType)
+          pure $ elem userInstance actors
+        ENR _ -> do
+          instanceType <- lift $ ENR <$> roleType_ userInstance
+          lift $ equalsOrSpecialisesRoleType_ instanceType signature.userRoleType
       if compatible then pure $ Tuple signature.userRoleType (Just signature.action)
       else throwError $ error $ "Action '" <> actionName <> "' cannot execute for user role '" <> user <> "': incompatible user role type."
     Nothing, Nothing, Just userInstance -> do

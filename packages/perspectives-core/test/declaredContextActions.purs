@@ -459,8 +459,8 @@ theSuite = suite "Explicit context-action signatures" do
         , "      action Forward"
         , "        runContextAction this:Accept(currentcontext, currentactor, \"inherited\") for Tester in currentcontext"
         , "  action Accept(source: context this:Base, item: role this:Base$Tester, text: String)"
-        , "    for this:Derived$Tester"
-        , "    in this:Derived"
+        , "    for this:Base$Tester"
+        , "    in this:Base"
         , "    Text = text for extern"
         ]
       caller <- lift $ ActionFixture.newTester owner "Derived" Binding.userId
@@ -468,6 +468,44 @@ theSuite = suite "Explicit context-action signatures" do
       PerspectContext context <- lift $ getPerspectContext caller.context
       values <- lift (context.buitenRol ##= getProperty (EnumeratedPropertyType $ owner <> "$Base$External$Text"))
       liftAff $ equal [ Value "inherited" ] values
+
+  test "executes a typed declared action through a calculated actor" $
+    withFixture do
+      lift addAllExternalFunctions
+      compileAndStore $ library
+        [ "  use this for " <> owner
+        , "  case Local"
+        , "    external"
+        , "      property Text (String)"
+        , "    user Tester filledBy target:Context$User"
+        , "    user Manager = Tester"
+        , "      perspective on extern"
+        , "        props (Text) verbs (SetPropertyValue)"
+        , "      action Forward"
+        , "        runContextAction this:Target(\"calculated\") for Manager in currentcontext"
+        , "    user Other filledBy target:Context$User"
+        , "  action Target(text: String)"
+        , "    for this:Local$Manager"
+        , "    in this:Local"
+        , "    Text = text for extern"
+        ]
+      target <- lift $ ActionFixture.newTester owner "Local" Binding.userId
+      runContextAction (owner <> "$Local$Manager") "Forward" (unwrap target.context)
+      PerspectContext context <- lift $ getPerspectContext target.context
+      values <- lift (context.buitenRol ##= getProperty (EnumeratedPropertyType $ owner <> "$Local$External$Text"))
+      liftAff $ equal [ Value "calculated" ] values
+      other <- lift $ ActionFixture.newRole target.context (owner <> "$Local$Other")
+      lift do
+        ActionFixture.linkRole other Binding.userId
+        PerspectRol role <- getPerspectRol other
+        void $ cacheEntity other $ PerspectRol role { isMe = true }
+      result <- try $ runContextActionWithArguments (owner <> "$Local$Other") (owner <> "$Target")
+        (unwrap target.context)
+        [ [ "forbidden" ] ]
+      final <- lift (context.buitenRol ##= getProperty (EnumeratedPropertyType $ owner <> "$Local$External$Text"))
+      liftAff do
+        assert "Another local role must belong to the declared actor calculation" $ isLeft result
+        equal values final
 
 owner :: String
 owner = "model://test.example#ActionLibrary"

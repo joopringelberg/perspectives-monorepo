@@ -8,7 +8,7 @@ No protocol code or universe restart is part of this document.
 
 ## 1. Problem and running example
 
-`RepositoryTools$CreateBigBangsDatabase$Tester` has this perspective:
+The original `RepositoryTools$CreateBigBangsDatabase$Tester` had this perspective:
 
 ```arc
 perspective on cm:MyCouchdbApp >> CouchdbServers >> binding >> context >> BespokeDatabases
@@ -16,7 +16,7 @@ perspective on cm:MyCouchdbApp >> CouchdbServers >> binding >> context >> Bespok
   props (Endorsed, Public, EnteredDatabaseName) verbs (SetPropertyValue, Consult)
 ```
 
-Its `RunTest` action creates a BespokeDatabase and sets `EnteredDatabaseName`.
+Its `RunTest` action created a BespokeDatabase and set `EnteredDatabaseName`.
 The sender signs provenance identifying a concrete Tester, its evaluation
 context, and the BespokeDatabases instance storing the property.
 
@@ -75,7 +75,35 @@ CouchdbServer. These writes use the target server's instance-bound authority;
 Tester no longer has repository-property permissions. Their Server references
 remain for local completion checks, without ReferenceReaders disclosure.
 
-For the remaining Tester-authored target writes, RunTest waits for settlement
+ManageCouchdb delegates server registration and configuration to
+`RegisterPerspectivesServer`, declared for the calculated
+`CouchdbManagementApp$Manager`. Credentials are explicit String arguments
+evaluated by the caller. Tester retains only its CouchdbApp reference and test
+bookkeeping, not the Manager's foreign property permissions.
+
+CreateBigBangsDatabase separates its authorities: CouchdbServer$Admin creates the
+registration and sets EnteredDatabaseName, BespokeDatabase$CBAdmin creates/fills
+Owner and sets Endorsed, and BespokeDatabase$Owner sets Public. Settled stages
+carry the exact created registration and Owner. A typed callback to the test's
+Tester saves that Owner in the tools app; it does not rediscover a database or
+owner with `first`. Finished is set only after the nested actions have settled.
+Neither test discloses a private setup reference through ReferenceReaders.
+
+AddModel keeps its Repository, Manifest and Version observation states and
+NameSpace/ModelName/VersionNumber/ModelVersions/StartTest interface. Its mutations
+now execute as Repository$Admin, ModelManifest$Author, and
+VersionedModelManifest$Author. Missing ModelVersions is explicitly passed as an
+empty String; asynchronous translation completion remains a separate observer
+state. The shared aspect therefore uses native authority for existing
+specialisations without rewriting their RunTest bodies.
+All 27 active RebootUniverse AddModel specialisations use `StartModelTest`: one
+typed call sets their inputs and binds the repository under the existing
+AddModel$Tester authority before starting the shared pipeline. Each call retains
+its namespace, model version and test name; AddModel_System also supplies its
+dependency-version overrides explicitly. The commented-out
+AddModel_TestModelDependencies case remains disabled.
+
+For the remaining RebootUniverse Tester-authored target writes, RunTest waits for settlement
 before performing reference-dependent writes. Perspectives and subsequent
 navigation use the stored reference, not the receiver's indexed resource.
 Read-only ReferenceReaders perspectives disclose these links and necessary
@@ -88,8 +116,8 @@ RebootUniverse's TestApp Manager now selects a stored, author-bound
 ManagerIdentity rather than `sys:Me`, preserving its calculated-role interface
 for the test runners. The three calculated Owner roles are also stored bindings.
 ExecuteBigBang creates its sub-tests in the app owning the test, not the current
-indexed app. AddModel's existing explicit Repository, Manifest and Version
-references remain unchanged; indexes are still used for initial discovery.
+indexed app. Indexes are still used for initial discovery, not for foreign
+property-write authority.
 
 This makes the selected resources explicit model data, not evidence that they
 were the author's indexed resources. Reference construction and binding must

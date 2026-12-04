@@ -127,14 +127,26 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
   ---- MANAGECOUCHDB
   ---- 1. Create a CouchdbServer
   ------------------------------------------------------------------------------
+  action RegisterPerspectivesServer(adminname: String, adminpassword: String)
+    for cm:CouchdbManagementApp$Manager
+    in cm:CouchdbManagementApp
+    letA
+      server <- create role CouchdbServers
+    in
+      Url = "https://perspectives.domains/" for server
+
+      once settled
+        CouchdbServers$CouchdbPort = "5987" for server
+        AdminUserName = adminname for server
+        AdminPassword = adminpassword for server
+
+      once settled
+        Name = "Perspectives Server" for server
+
   case ManageCouchdb
     aspect mm:Test
 
     context CouchdbApp filledBy cm:CouchdbManagementApp
-
-    user ReferenceReaders = CouchdbApp >> binding >> context >> CouchdbServers >> binding >> context >> (cm:CouchdbServer$Admin union cm:CouchdbServer$Accounts)
-      perspective on CouchdbApp
-        only ()
 
     state TesterExists = exists Tester
       on entry
@@ -161,27 +173,15 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
       perspective on CouchdbApp
         only (CreateAndFill)
       
-      -- Same perspective as cm:CouchdbManagementApp$Manager
-      perspective on CouchdbApp >> binding >> context >> CouchdbServers
-        only (CreateAndFill, RemoveContext, DeleteContext, Create, Fill)
-        props (Name) verbs (Consult)
-        props (Url, CouchdbServers$CouchdbPort, AdminUserName, AdminPassword, Name) verbs (SetPropertyValue)
-
       action RunTest
         letA
           app <- cm:MyCouchdbApp
-          server <- create role cm:CouchdbManagementApp$CouchdbServers in app
+          adminname <- mm:RepositoryToolsApp >> extern >> CouchdbServerAdminName orElse "alice"
+          adminpassword <- mm:RepositoryToolsApp >> extern >> CouchdbServerAdminPassword orElse "alice"
         in
           bind app >> extern to CouchdbApp
-          once settled
-            TestName = "ManageCouchdb - create a server registration." for extern
-            Url = "https://perspectives.domains/" for server
-            CouchdbServers$CouchdbPort = "5987" for server
-            AdminUserName = mm:RepositoryToolsApp >> extern >> CouchdbServerAdminName orElse "alice" for server
-            AdminPassword = mm:RepositoryToolsApp >> extern >> CouchdbServerAdminPassword orElse "alice" for server
-
-          once settled
-            Name = "Perspectives Server" for server
+          TestName = "ManageCouchdb - create a server registration." for extern
+          runContextAction mm:RegisterPerspectivesServer(adminname, adminpassword) for cm:CouchdbManagementApp$Manager in app
 
   ------------------------------------------------------------------------------
   ---- CREATE REPOSITORY PERSPECTIVES.DOMAINS
@@ -288,15 +288,47 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
   ---- the BrokerService public page and the RepositoryRegistry public page.
 
   ------------------------------------------------------------------------------
+  action InitialiseBigBangsDatabase(source: context mm:CreateBigBangsDatabase)
+    for cm:CouchdbServer$Admin
+    in cm:CouchdbServer
+    letA
+      database <- create context cm:BespokeDatabase bound to BespokeDatabases
+    in
+      EnteredDatabaseName = "cw_bigbangsdatabase/" for database
+
+      once settled
+        runContextAction mm:InitialiseBigBangsDatabaseOwner(source) for cm:BespokeDatabase$CBAdmin in database >> binding >> context
+
+  action InitialiseBigBangsDatabaseOwner(source: context mm:CreateBigBangsDatabase)
+    for cm:BespokeDatabase$CBAdmin
+    in cm:BespokeDatabase
+    letA
+      owner <- create role Owner
+    in
+      bind_ currentactor to owner
+
+      once settled
+        runContextAction mm:RememberBigBangsDatabaseOwner(owner) for mm:CreateBigBangsDatabase$Tester in source
+        Endorsed = true for extern
+
+      once settled
+        runContextAction mm:PublishBigBangsDatabase for cm:BespokeDatabase$Owner in currentcontext
+
+  action PublishBigBangsDatabase
+    for cm:BespokeDatabase$Owner
+    in cm:BespokeDatabase
+    Public = true for extern
+
+  action RememberBigBangsDatabaseOwner(owner: role cm:BespokeDatabase$Owner)
+    for mm:CreateBigBangsDatabase$Tester
+    in mm:CreateBigBangsDatabase
+    bind owner to BespokeDatabaseOwner in ToolsApp >> binding >> context
+
   case CreateBigBangsDatabase
     aspect mm:Test
 
     context Server filledBy cm:CouchdbServer
     context ToolsApp filledBy mm:TestApp
-
-    user ReferenceReaders = Server >> binding >> context >> (cm:CouchdbServer$Admin union cm:CouchdbServer$Accounts)
-      perspective on Server
-        only ()
 
     external
       property Finished (Boolean)
@@ -322,40 +354,69 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
         only (CreateAndFill)
         props (BespokeDatabaseUrl) verbs (Consult)
 
-      perspective on Server >> binding >> context >> BespokeDatabases
-        only (CreateAndFill)
-        props (Endorsed, Public, EnteredDatabaseName) verbs (SetPropertyValue, Consult)
-
-      perspective on Server >> binding >> context >> BespokeDatabases >> binding >> context >> Owner
-        only (Create, Fill)
-
       action RunTest
         letA
           -- Only when test ManageCouchdb has run, the PDR has a CouchdbServer available.
           couchdbserver <- cm:MyCouchdbApp >> CouchdbServers >> binding >> context >>= first
           toolsapp <- mm:RepositoryToolsApp
-          bigbangsdatabase <- create context cm:BespokeDatabase bound to cm:CouchdbServer$BespokeDatabases in couchdbserver
-          owner <- create role cm:BespokeDatabase$Owner in bigbangsdatabase >> binding >> context
         in
           bind couchdbserver >> extern to Server
           bind toolsapp >> extern to ToolsApp
-          once settled
-            TestName = "Create bigbangsdatabase." for extern
-            bind_ couchdbserver >> Admin to owner
-            -- Save for reference in case Add_public_pages.
-            bind owner to BespokeDatabaseOwner in ToolsApp >> binding >> context
-            EnteredDatabaseName = "cw_bigbangsdatabase/" for bigbangsdatabase
-          once settled
-            Endorsed = true for bigbangsdatabase
-          once settled
-            Public = true for bigbangsdatabase
-          once settled
-            Finished = true for extern
+          TestName = "Create bigbangsdatabase." for extern
+          runContextAction mm:InitialiseBigBangsDatabase(currentcontext) for cm:CouchdbServer$Admin in couchdbserver
+          Finished = true for extern
 
 ------------------------------------------------------------------------------
   ---- ADD MODEL
   ---- This case can be used as an aspect to create individual tests for concrete models.
   ------------------------------------------------------------------------------
+  action StartModelTest(namespace: String, localname: String, version: String, modelversions: String, testname: String)
+    for mm:AddModel$Tester
+    in mm:AddModel
+    NameSpace = namespace for extern
+    ModelName = localname for extern
+    VersionNumber = version for extern
+    ModelVersions = modelversions for extern
+    TestName = testname for extern
+    bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == namespace)) >> binding >>= first to Repository
+    StartTest = true for extern
+
+  action CreateModelManifest(namespace: String, localname: String)
+    for cm:Repository$Admin
+    in cm:Repository
+    letA
+      manifest <- create role Manifests
+    in
+      LocalModelName = localname for manifest
+      EnteredModelCuid = callExternal p:GetLocalModelCuid( "model://" + namespace + "#" + localname ) returns String for manifest
+
+  action CreateModelVersion(version: String, modelversions: String)
+    for cm:ModelManifest$Author
+    in cm:ModelManifest
+    letA
+      modelversion <- create role Versions
+    in
+      Versions$Version = version for modelversion
+
+      once settled
+        runContextAction mm:UploadModelSource(modelversions) for cm:VersionedModelManifest$Author in modelversion >> binding >> context
+
+  action UploadModelSource(modelversions: String)
+    for cm:VersionedModelManifest$Author
+    in cm:VersionedModelManifest
+    create file "whatever" as "text/arc" in ArcFile for extern
+      callExternal util:ApplyModelVersions( modelversions, callExternal p:GetLocalArcSource( extern >> ModelURIReadable ) returns String ) returns String
+    Store = "Repository" for extern
+
+    once settled
+      AutoUpload = true for extern
+
+  action AugmentModelTranslation
+    for cm:VersionedModelManifest$Author
+    in cm:VersionedModelManifest
+    callEffect cdb:UploadOldTranslation( extern >> VersionedModelURI )
+    GenerateYaml = true for Translation
+
   case AddModel
     aspect mm:Test
 
@@ -389,42 +450,21 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
       state CreateManifest = StartTest
         on entry
           do for Tester once settled
-            letA
-              manifest <- create role cm:Repository$Manifests in context >> Repository >> binding >> context
-            in
-              LocalModelName = ModelName for manifest
-              EnteredModelCuid = callExternal p:GetLocalModelCuid( "model://" + NameSpace + "#" + ModelName ) returns String for manifest
+            runContextAction mm:CreateModelManifest(NameSpace, ModelName) for cm:Repository$Admin in context >> Repository >> binding >> context
 
       -- Is the Manifest role filled with the external role of the new ModelManifest?
       state CreateVersion = exists context >> Manifest >> binding
         on entry
           do for Tester once settled
-            letA
-              version <- create role cm:ModelManifest$Versions in context >> Manifest >> binding >> context
-            in
-              -- Setting the version number triggers state ReadyToMake and creates the VersionedModelManifest context.
-              Versions$Version = VersionNumber for version
-
-              once settled
-                create file "whatever" as "text/arc" in ArcFile for version >> binding
-                  callExternal util:ApplyModelVersions( ModelVersions, callExternal p:GetLocalArcSource( version >> ModelURIReadable ) returns String ) returns String
-                Store = "Repository" for version >> binding
-
-              once settled
-                AutoUpload = true for version >> binding
+            runContextAction mm:CreateModelVersion(VersionNumber, ModelVersions orElse "") for cm:ModelManifest$Author in context >> Manifest >> binding >> context
       
       state AugmentYaml = exists context >> Version >> binding >> context >> Translation >> TranslationYaml
         on entry
           do for Tester once settled
-            letA
-              version <- context >> Version >> binding
-            in
-              callEffect cdb:UploadOldTranslation( context >> Version >> binding >> VersionedModelURI )
-              -- LET OP: dit gebeurt ook in UploadToRepository!
-              GenerateYaml = true for version >> context >> Translation
+            runContextAction mm:AugmentModelTranslation for cm:VersionedModelManifest$Author in context >> Version >> binding >> context
 
-              once settled
-                TestSucceeded = true
+            once settled
+              TestSucceeded = true
 
     user Tester filledBy (sys:TheWorld$PerspectivesUsers)
       aspect mm:Test$Tester
@@ -440,25 +480,6 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
       perspective on Version
         only (CreateAndFill)
 
-      -- Same perspective as cm:Repository$Admin      
-      perspective on Repository >> binding >> context >> Manifests
-        only (Create, Fill, Delete, Remove, RemoveContext, DeleteContext, CreateAndFill)
-        props (DomeinFileName, LocalModelName, EnteredModelCuid) verbs (SetPropertyValue, Consult)
-        props (Description, ModelCuid) verbs (Consult)
-        in object state ReadyToMake
-          props (ModelCuid) verbs (SetPropertyValue)
-      
-      -- Same perspective as cm:ModelManifest$Author
-      perspective on Manifest >> binding >> context >> Versions
-        only (Create, Fill, RemoveContext, CreateAndFill, Delete, DeleteContext)
-        props (Versions$Version, Description, Patch, Build) verbs (Consult, SetPropertyValue)
-
-      perspective on Manifest >> binding >> context >> Versions >> binding
-        props (ArcFile, AutoUpload, Store) verbs (Consult, SetPropertyValue)
-
-      perspective on Manifest >> binding >> context >> Versions >> binding >> context >> Translation
-        props (GenerateYaml) verbs (Consult, SetPropertyValue)
-      
       action RunTestTemplate
         -- Set these in the specialised versions.
         NameSpace = "perspectives.domains" for extern

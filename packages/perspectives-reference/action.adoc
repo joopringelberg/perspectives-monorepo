@@ -128,7 +128,7 @@ runContextAction ru:InitialisePerspectivesRepository for cm:CouchdbServer$Admin 
 
 Here `server` is a query yielding the target context instance. The action name identifies the defining model, not the model owning the target context. Unqualified role names in the body, such as `Repositories`, resolve against the declared target context; prefixes such as `cm` retain their meaning from the defining model's imports.
 
-The signature grants no permissions. The caller must fill the specified actor role in the target context, and that role's existing perspectives govern writes. Moving an action into a separate model does not bypass those perspectives.
+The signature grants no permissions. The caller must fill the specified actor role in the target context, and that role's existing perspectives govern writes. A calculated actor, such as a user role defined as `me`, must select the same local role instance in that target context; merely selecting another role filled by the same author does not suffice. Moving an action into a separate model does not bypass those perspectives.
 
 Invocation is local action composition, not an RPC to another machine. Any `once settled` stages retain the supplied actor and target context. Existing actions nested in user roles or perspectives retain their syntax and scoping; they do not require these signature clauses.
 

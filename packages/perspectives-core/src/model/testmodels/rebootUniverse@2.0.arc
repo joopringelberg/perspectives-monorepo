@@ -87,14 +87,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "Couchdb" for extern
-        VersionNumber = "4.0" for extern
-        TestName = "Add the model Couchdb" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "Couchdb", "4.0", "", "Add the model Couchdb") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -112,14 +105,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "Serialise" for extern
-        VersionNumber = "3.0" for extern
-        TestName = "Add the model Serialise" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "Serialise", "3.0", "", "Add the model Serialise") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -137,14 +123,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "Sensor" for extern
-        VersionNumber = "3.0" for extern
-        TestName = "Add the model Sensor" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "Sensor", "3.0", "", "Add the model Sensor") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -162,14 +141,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "Utilities" for extern
-        VersionNumber = "3.0" for extern
-        TestName = "Add the model Utilities" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "Utilities", "3.0", "", "Add the model Utilities") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -187,15 +159,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "System" for extern
-        VersionNumber = "7.0" for extern
-        TestName = "Add the model System" for extern
-        ModelVersions = "Couchdb=4.0; Serialise=3.0; Sensor=3.0; Utilities=3.0" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "System", "7.0", "Couchdb=4.0; Serialise=3.0; Sensor=3.0; Utilities=3.0", "Add the model System") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -213,14 +177,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "BodiesWithAccounts" for extern
-        VersionNumber = "5.0" for extern
-        TestName = "Add the model BodiesWithAccounts" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "BodiesWithAccounts", "5.0", "", "Add the model BodiesWithAccounts") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -238,14 +195,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "Parsing" for extern
-        VersionNumber = "3.0" for extern
-        TestName = "Add the model Parsing" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "Parsing", "3.0", "", "Add the model Parsing") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -263,14 +213,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "HelpLib" for extern
-        VersionNumber = "1.0" for extern
-        TestName = "Add the model HelpLib" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "HelpLib", "1.0", "", "Add the model HelpLib") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -288,14 +231,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "Files" for extern
-        VersionNumber = "3.0" for extern
-        TestName = "Add the model Files" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "Files", "3.0", "", "Add the model Files") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -313,14 +249,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "CouchdbManagement" for extern
-        VersionNumber = "12.4" for extern
-        TestName = "Add the model CouchdbManagement" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "CouchdbManagement", "12.4", "", "Add the model CouchdbManagement") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -338,14 +267,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "RabbitMQ" for extern
-        VersionNumber = "2.0" for extern
-        TestName = "Add the model RabbitMQ" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "RabbitMQ", "2.0", "", "Add the model RabbitMQ") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -363,14 +285,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "BrokerServices" for extern
-        VersionNumber = "7.0" for extern
-        TestName = "Add the model BrokerServices" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "BrokerServices", "7.0", "", "Add the model BrokerServices") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -387,14 +302,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "HyperContext" for extern
-        VersionNumber = "1.0" for extern
-        TestName = "Add the model HyperContext" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "HyperContext", "1.0", "", "Add the model HyperContext") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -412,14 +320,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "Introduction" for extern
-        VersionNumber = "1.0" for extern
-        TestName = "Add the model Introduction" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "Introduction", "1.0", "", "Add the model Introduction") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -437,14 +338,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "HelpProject" for extern
-        VersionNumber = "3.0" for extern
-        TestName = "Add the model HelpProject" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "HelpProject", "3.0", "", "Add the model HelpProject") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -462,14 +356,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "Disconnect" for extern
-        VersionNumber = "1.1" for extern
-        TestName = "Add the model Disconnect" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "Disconnect", "1.1", "", "Add the model Disconnect") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -487,14 +374,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "RepositoryRegistry" for extern
-        VersionNumber = "1.0" for extern
-        TestName = "Add the model RepositoryRegistry" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "RepositoryRegistry", "1.0", "", "Add the model RepositoryRegistry") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -512,14 +392,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "perspectives.domains" for extern
-        ModelName = "SharedFileServices" for extern
-        VersionNumber = "4.0" for extern
-        TestName = "Add the model SharedFileServices" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("perspectives.domains", "SharedFileServices", "4.0", "", "Add the model SharedFileServices") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -537,14 +410,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "joopringelberg.nl" for extern
-        ModelName = "RepositoryTools" for extern
-        VersionNumber = "1.0" for extern
-        TestName = "Add the model RepositoryTools" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("joopringelberg.nl", "RepositoryTools", "1.0", "", "Add the model RepositoryTools") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -562,14 +428,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        -- Set these in the specialised versions.
-        NameSpace = "joopringelberg.nl" for extern
-        ModelName = "RebootUniverse" for extern
-        VersionNumber = "2.0" for extern
-        TestName = "Add the model RebootUniverse" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("joopringelberg.nl", "RebootUniverse", "2.0", "", "Add the model RebootUniverse") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -587,13 +446,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        NameSpace = "joopringelberg.nl" for extern
-        ModelName = "SynchronisationTestModel" for extern
-        VersionNumber = "2.0" for extern
-        TestName = "Add the model SynchronisationTestModel" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("joopringelberg.nl", "SynchronisationTestModel", "2.0", "", "Add the model SynchronisationTestModel") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -607,13 +460,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        NameSpace = "joopringelberg.nl" for extern
-        ModelName = "TwoPDRDestructiveTests" for extern
-        VersionNumber = "1.0" for extern
-        TestName = "Add the model TwoPDRDestructiveTests" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("joopringelberg.nl", "TwoPDRDestructiveTests", "1.0", "", "Add the model TwoPDRDestructiveTests") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -627,13 +474,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        NameSpace = "joopringelberg.nl" for extern
-        ModelName = "StateTestModel" for extern
-        VersionNumber = "1.0" for extern
-        TestName = "Add the model StateTestModel" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("joopringelberg.nl", "StateTestModel", "1.0", "", "Add the model StateTestModel") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -647,13 +488,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        NameSpace = "joopringelberg.nl" for extern
-        ModelName = "SinglePDRDestructiveTests" for extern
-        VersionNumber = "2.0" for extern
-        TestName = "Add the model SinglePDRDestructiveTests" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("joopringelberg.nl", "SinglePDRDestructiveTests", "2.0", "", "Add the model SinglePDRDestructiveTests") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -667,13 +502,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        NameSpace = "joopringelberg.nl" for extern
-        ModelName = "TransactionExecutionTests" for extern
-        VersionNumber = "1.0" for extern
-        TestName = "Add the model TransactionExecutionTests" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("joopringelberg.nl", "TransactionExecutionTests", "1.0", "", "Add the model TransactionExecutionTests") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -687,13 +516,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        NameSpace = "joopringelberg.nl" for extern
-        ModelName = "AMQPtestSetup" for extern
-        VersionNumber = "1.0" for extern
-        TestName = "Add the model AMQPtestSetup" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("joopringelberg.nl", "AMQPtestSetup", "1.0", "", "Add the model AMQPtestSetup") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
@@ -707,13 +530,7 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
       aspect mm:AddModel$Tester
 
       action RunTest
-        NameSpace = "joopringelberg.nl" for extern
-        ModelName = "AMQPtestModel" for extern
-        VersionNumber = "1.0" for extern
-        TestName = "Add the model AMQPtestModel" for extern
-
-        bind cm:MyCouchdbApp >> (filter CouchdbServers >> binding >> context >> Repositories with (Repositories$NameSpace == origin >> extern >> NameSpace)) >> binding >>= first to Repository
-        StartTest = true for extern
+        runContextAction mm:StartModelTest("joopringelberg.nl", "AMQPtestModel", "1.0", "", "Add the model AMQPtestModel") for Tester in currentcontext
 
     aspect context mm:AddModel$Repository
     aspect context mm:AddModel$Manifest
