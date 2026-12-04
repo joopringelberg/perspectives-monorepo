@@ -36,11 +36,11 @@ import Data.Traversable (traverse)
 import Foreign (F)
 import Partial.Unsafe (unsafePartial)
 import Perspectives.Identifiers (typeUri2LocalName_)
-import Perspectives.Query.QueryTypes (QueryFunctionDescription(..), domain, functional, range)
+import Perspectives.Query.QueryTypes (Domain, QueryFunctionDescription(..), domain, functional, range)
 import Perspectives.Repetition (Duration, Repeater)
 import Perspectives.Representation.QueryFunction (FunctionName(..), QueryFunction(..))
 import Perspectives.Representation.ThreeValuedLogic as THREE
-import Perspectives.Representation.TypeIdentifiers (ActionIdentifier(..))
+import Perspectives.Representation.TypeIdentifiers (ActionIdentifier(..), ContextType, RoleType)
 import Simple.JSON (class ReadForeign, class WriteForeign, read', writeImpl)
 
 data StartMoment = Immediately | After Duration | OnceSettled
@@ -149,6 +149,14 @@ instance ReadForeign AutomaticAction where
           pure $ ContextAction r
 
 newtype Action = Action { qfd :: ActionEffect, readable :: String, id :: ActionIdentifier }
+
+type ActionParameter = { name :: String, domain :: Domain }
+
+type DeclaredContextAction =
+  { contextType :: ContextType
+  , userRoleType :: RoleType
+  , action :: Action
+  }
 
 derive instance genericAction :: Generic Action _
 derive instance newtypeAction :: Newtype Action _

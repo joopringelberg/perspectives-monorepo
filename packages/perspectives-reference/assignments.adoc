@@ -408,27 +408,40 @@ create file ("export_" + context >> Title + ".json") as "text/json" in MyExport
 ----
 
 === Running actions
-It is possible to programmatically trigger context and role actions using the `runContextAction` and `runRoleAction` keywords, respectively. Not an assignment itself, these keywords allow for the execution of predefined actions within the model.
+It is possible to programmatically trigger context and role actions using the `runContextAction` and `runRoleAction` keywords, respectively. These keywords allow for the execution of predefined actions, including context actions owned by an imported model.
 
 [[keyword-runContextAction]]
 ==== `runContextAction`
 
 [source]
 ----
-runContextAction <ActionName> for <UserRoleType> in <contextExpression>
+runContextAction <ActionName>[(<argumentExpression>, ...)] for <UserRoleType> in <contextExpression>
 ----
 
 Runs the named context action on behalf of the local user in each context produced by `<contextExpression>`. A context is acted on only when the local user has an instance of `<UserRoleType>` in that context. The action is fully executed, including its `once settled` stages, before the next context is processed.
+
+For an action with <<action-parameters,typed parameters>>, supply all argument expressions positionally. Each query is evaluated in the caller and must yield exactly one item of the declared type. The compiler rejects non-functional queries and mismatched types or argument counts; empty or multiple runtime results are errors. Values are preserved through settled stages, and reused for each selected target context.
+
+For a <<action-declaration-model-scope,model-scope context action>>, use its model-qualified name to resolve the action independently of the target context's owning model:
+
+[source,perspectivesarc]
+----
+runContextAction ru:InitialisePerspectivesRepository for cm:CouchdbServer$Admin in server
+----
+
+The prefix `ru` identifies the model defining the action; the resolved name is that action's fully qualified identity, not an action owned by `cm:CouchdbServer`. The supplied actor and context must match the action's explicit `for`/`in` signature. The caller must fill that actor role in the target context, and existing perspectives govern writes; the signature grants no rights. Settled stages preserve the supplied actor and context. This is local action execution, not an RPC to a remote user or machine.
 
 [[keyword-runRoleAction]]
 ==== `runRoleAction`
 
 [source]
 ----
-runRoleAction <ActionName> for <UserRoleType> on <roleExpression> in <contextExpression>
+runRoleAction <ActionName>[(<argumentExpression>, ...)] for <UserRoleType> on <roleExpression> in <contextExpression>
 ----
 
 Runs the named role action on behalf of the local user for each role instance produced by `<roleExpression>`. The user must have an instance of `<UserRoleType>` in `<contextExpression>`. Each action is fully executed, including its `once settled` stages, before the next role instance is processed.
+
+Role actions support the same typed, positional arguments as context actions. For example, `runRoleAction SetTitle("Approved") for Editor on Documents in currentcontext` passes one String argument to `action SetTitle(title: String)`. Arguments are evaluated once in the caller, not separately against each perspective object.
 
 [[assignments-effects]]
 === External effects

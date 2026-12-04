@@ -410,6 +410,7 @@ data QueryFunction
   -- CreateFileF mimmeType property
   | CreateFileF String EnumeratedPropertyType
   | ExternalEffectFullFunction String
+  | ExternalEffectWithArguments String
   | ExternalDestructiveFunction String
   | ForeignEffectFullFunction String
 
@@ -483,6 +484,7 @@ instance showQueryFunction :: Show QueryFunction where
   -- CreateFileF mimmeType property
   show (CreateFileF string enumeratedPropertyType) = "CreateFileF " <> show string <> " " <> show enumeratedPropertyType
   show (ExternalEffectFullFunction string) = "ExternalEffectFullFunction " <> show string
+  show (ExternalEffectWithArguments string) = "ExternalEffectWithArguments " <> show string
   show (ExternalDestructiveFunction string) = "ExternalDestructiveFunction " <> show string
   show (ForeignEffectFullFunction string) = "ForeignEffectFullFunction " <> show string
 
@@ -556,6 +558,7 @@ instance eqQueryFunction :: Eq QueryFunction where
   -- CreateFileF mimmeType property
   eq (CreateFileF a p) (CreateFileF b q) = eq a b && eq p q
   eq (ExternalEffectFullFunction a) (ExternalEffectFullFunction b) = eq a b
+  eq (ExternalEffectWithArguments a) (ExternalEffectWithArguments b) = eq a b
   eq (ExternalDestructiveFunction a) (ExternalDestructiveFunction b) = eq a b
   eq (ForeignEffectFullFunction a) (ForeignEffectFullFunction b) = eq a b
 
@@ -645,6 +648,7 @@ instance writeForeignQueryFunction :: WriteForeign QueryFunction where
   -- CreateFileF mimmeType property
   writeImpl (CreateFileF string enumeratedPropertyType) = writeImpl { constructor: "CreateFileF", arg1: string, arg2: writeJSON enumeratedPropertyType }
   writeImpl (ExternalEffectFullFunction string) = writeImpl { constructor: "ExternalEffectFullFunction", arg1: string, arg2: "" }
+  writeImpl (ExternalEffectWithArguments string) = writeImpl { constructor: "ExternalEffectWithArguments", arg1: string, arg2: "" }
   writeImpl (ExternalDestructiveFunction string) = writeImpl { constructor: "ExternalDestructiveFunction", arg1: string, arg2: "" }
   writeImpl (ForeignEffectFullFunction string) = writeImpl { constructor: "ForeignEffectFullFunction", arg1: string, arg2: "" }
 
@@ -726,6 +730,7 @@ instance readForeignQueryFunction :: ReadForeign QueryFunction where
       -- CreateFileF mimmeType property
       "CreateFileF", string, enumeratedPropertyType -> CreateFileF string <$> readJSON' enumeratedPropertyType
       "ExternalEffectFullFunction", string, _ -> pure $ ExternalEffectFullFunction string
+      "ExternalEffectWithArguments", string, _ -> pure $ ExternalEffectWithArguments string
       "ExternalDestructiveFunction", string, _ -> pure $ ExternalDestructiveFunction string
       "ForeignEffectFullFunction", string, _ -> pure $ ForeignEffectFullFunction string
       "TypeTimeOnlyContextF", string, _ -> pure $ TypeTimeOnlyContextF string
@@ -802,6 +807,7 @@ instance ordQueryFunction :: Ord QueryFunction where
   -- CreateFileF mimmeType property
   compare (CreateFileF string enumeratedPropertyType) (CreateFileF string' enumeratedPropertyType') = compare string string'
   compare (ExternalEffectFullFunction string) (ExternalEffectFullFunction string') = compare string string'
+  compare (ExternalEffectWithArguments string) (ExternalEffectWithArguments string') = compare string string'
   compare (ExternalDestructiveFunction string) (ExternalDestructiveFunction string') = compare string string'
   compare (ForeignEffectFullFunction string) (ForeignEffectFullFunction string') = compare string string'
 

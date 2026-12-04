@@ -412,6 +412,15 @@ compileAssignment (UQD _ (BindResultFromCreatingAssignment varName) f1 _ _ _) = 
     v <- f1' contextId
     lift $ addBinding varName v
 
+compileAssignment (MQD _ (ExternalEffectWithArguments functionName) args _ _ _) = do
+  f <- case lookupHiddenFunction functionName of
+    Nothing -> throwError $ error $ "Unknown action invocation effect: " <> functionName
+    Just effect -> pure effect
+  getters <- traverse context2string args
+  pure \contextId -> do
+    values <- lift $ traverse (\getter -> contextId ##= getter) getters
+    (unsafeCoerce f :: Array (Array String) -> MPT Unit) values
+
 compileAssignment (MQD dom (ExternalEffectFullFunction functionName) args _ _ _) = do
   (f :: HiddenFunction) <- pure $ unsafePartial $ fromJust $ lookupHiddenFunction functionName
   (argFunctions :: Array (ContextInstance ~~> String)) <- traverse (unsafeCoerce compileFunction) args
@@ -784,5 +793,7 @@ withAuthoringRole :: forall a. RoleType -> Updater a -> a -> MonadPerspectivesTr
 withAuthoringRole aRole updater a = do
   originalRole <- gets (_.authoringRole <<< unwrap)
   modify (over Transaction \t -> t { authoringRole = aRole })
-  updater a
+  catchError (updater a) \e -> do
+    modify (over Transaction \t -> t { authoringRole = originalRole })
+    throwError e
   modify (over Transaction \t -> t { authoringRole = originalRole })

@@ -373,6 +373,15 @@ compileAssignmentFromRole (UQD _ (BindResultFromCreatingAssignment varName) f1 _
     lift $ addBinding varName (unsafeCoerce v)
     pure unit
 
+compileAssignmentFromRole (MQD _ (ExternalEffectWithArguments functionName) args _ _ _) = do
+  f <- case lookupHiddenFunction functionName of
+    Nothing -> throwError $ error $ "Unknown action invocation effect: " <> functionName
+    Just effect -> pure effect
+  getters <- traverse role2string args
+  pure \(role :: RoleInstance) -> do
+    values <- lift $ traverse (\getter -> role ##= getter) getters
+    (unsafeCoerce f :: Array (Array String) -> MPT Unit) values
+
 compileAssignmentFromRole (MQD dom (ExternalEffectFullFunction functionName) args _ _ _) = do
   (f :: HiddenFunction) <- pure $ unsafePartial $ fromJust $ lookupHiddenFunction functionName
   (argFunctions :: Array (RoleInstance ~~> String)) <- traverse (unsafeCoerce compileFunction) args

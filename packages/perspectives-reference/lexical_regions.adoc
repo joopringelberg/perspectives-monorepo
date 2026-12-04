@@ -18,6 +18,10 @@ image::current_regions.png[alt="Lexical regions in code"]
 
 Because the entire model text is the definition of a context (of kind Domain), the current context is always defined. This is not true for the current subject and current object. Either of them may be defined or not, depending on the lexical region. It is possible to have values for all three, as in line 51 (current context is ShoppingList, current subject is Shopper, current object is ShoppingLists).
 
+A <<action-declaration-model-scope,model-scope context action>> explicitly supplies its current subject with `for <UserRoleType>` and its current context with `in <ContextType>`. Its body resolves unqualified role names against that target context, which may be imported, rather than against the containing domain. Prefixes still resolve through the defining model's imports. The action itself remains owned by the defining model.
+
+<<action-parameters,Typed action parameters>> introduce named variables in the action body, including later `once settled` stages. Their argument expressions belong to the caller's lexical region and are evaluated before entering the action's region. Passing `currentcontext` explicitly therefore passes the caller's context; the action's own `currentcontext` still refers to its target context. Other caller-local variables are not implicitly available.
+
 The language has four keywords that are linked to these concepts, the so-called <<concept-standard-variables, standard variables>>. They are `currentcontext` (always defined, as the current context), `currentactor` (defined in regions where there is a current subject except for in notifications) and `notifieduser` (defined in notify bodies). These keywords are _query steps_ in themselves as they each provide a value. That value, obviously, depends on the lexical location of its occurrence in the source text.
 
 What about current object? We don't have a keyword that directly corresponds to it. What comes near is the keyword `origin`. It is always defined in a <<concept-query,query>>. Its value is a role instance in:

@@ -63,16 +63,22 @@ The receiver's normal `cm:MyCouchdbApp` must remain `def:#jb5olprdvg`.
 
 ### Model-level mitigation
 
-Before introducing this protocol, RepositoryTools and RebootUniverse now use
-stored references for the seven indexed object-perspective cases:
+RepositoryTools and RebootUniverse use stored references for the seven setup cases:
 ManageCouchdb, both repository-creation tests, CreateBigBangsDatabase,
 ManageBrokerService, Add_public_pages and CreateRepositoryRegistryPublicPage.
 RunTest discovers the source resource through the local index, binds the
-reference, and waits for settlement before performing dependent writes.
-Perspectives and subsequent navigation use the stored reference, not the
-receiver's indexed resource. Existing target-property permissions are retained;
-Tester additionally receives create/fill permission on its setup references.
-Read-only ReferenceReaders perspectives disclose the new links and necessary
+reference, and retains create/fill permission on that setup reference.
+
+The two repository-creation tests delegate repository creation, NameSpace and
+AdminEndorses writes to model-scope actions declared for CouchdbServer$Admin in
+CouchdbServer. These writes use the target server's instance-bound authority;
+Tester no longer has repository-property permissions. Their Server references
+remain for local completion checks, without ReferenceReaders disclosure.
+
+For the remaining Tester-authored target writes, RunTest waits for settlement
+before performing reference-dependent writes. Perspectives and subsequent
+navigation use the stored reference, not the receiver's indexed resource.
+Read-only ReferenceReaders perspectives disclose these links and necessary
 intermediate registrations to the existing server administrators/accounts,
 broker administrators and page authors/managers. They grant no property access
 or mutation verbs; private credentials are not part of these perspectives.

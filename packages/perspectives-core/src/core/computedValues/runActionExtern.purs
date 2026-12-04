@@ -31,12 +31,14 @@ module Perspectives.Extern.RunAction where
 import Prelude
 
 import Control.Monad.Trans.Class (lift)
-import Data.Array (head)
+import Control.Monad.Error.Class (throwError)
+import Effect.Exception (error)
+import Data.Array (drop, head, take)
 import Data.Traversable (traverse_)
 import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
 import Data.Tuple (Tuple(..))
-import Perspectives.Assignment.RunAction (runActionForObject, runContextAction)
+import Perspectives.Assignment.RunAction (runActionForObjectWithArguments, runContextActionWithArguments)
 import Perspectives.CoreTypes (MonadPerspectivesTransaction, (##>))
 import Perspectives.External.HiddenFunctionCache (HiddenFunctionDescription)
 import Perspectives.Instances.Me (getMeInRoleAndContext)
@@ -54,7 +56,15 @@ import Unsafe.Coerce (unsafeCoerce)
 -- | transaction and is fully settled before the next context is processed. Contexts without
 -- | a local instance of the user role ("filled by me") are skipped.
 runContextActionEffect :: Array String -> Array String -> Array String -> ContextInstance -> MonadPerspectivesTransaction Unit
-runContextActionEffect actionNameArr userRoleTypeArr contexts _ = case head actionNameArr, head userRoleTypeArr of
+runContextActionEffect actionNameArr userRoleTypeArr contexts _ = runContextActionValues actionNameArr userRoleTypeArr contexts []
+
+runContextActionWithArgumentsEffect :: Array (Array String) -> MonadPerspectivesTransaction Unit
+runContextActionWithArgumentsEffect values = case take 3 values of
+  [ [ action ], [ actor ], contexts ] -> runContextActionValues [ action ] [ actor ] contexts (drop 3 values)
+  _ -> throwError $ error "Malformed context-action invocation."
+
+runContextActionValues :: Array String -> Array String -> Array String -> Array (Array String) -> MonadPerspectivesTransaction Unit
+runContextActionValues actionNameArr userRoleTypeArr contexts arguments = case head actionNameArr, head userRoleTypeArr of
   Just actionName, Just userRoleTypeString -> do
     userRoleType <- lift $ getRoleType userRoleTypeString
     traverse_ (runForContext actionName userRoleTypeString userRoleType) contexts
@@ -76,7 +86,7 @@ runContextActionEffect actionNameArr userRoleTypeArr contexts _ = case head acti
         -- action, so that e.g. `create role` would find no role types to create.
         instanceType <- lift $ ENR <$> roleType_ userRoleInstance
         _ <- lift $ runEmbeddedIfNecessaryAwaitingSettlement shareWithPeers instanceType
-          (runContextAction userRoleTypeString actionName context)
+          (runContextActionWithArguments userRoleTypeString actionName context arguments)
         pure unit
 
 -- | Runs the named perspective action (identified by each object role instance), for the
@@ -84,7 +94,16 @@ runContextActionEffect actionNameArr userRoleTypeArr contexts _ = case head acti
 -- | Each object is handled as a depth-first embedded transaction that is fully settled
 -- | before the next object is processed.
 runRoleActionEffect :: Array String -> Array String -> Array String -> ContextInstance -> MonadPerspectivesTransaction Unit
-runRoleActionEffect actionNameArr userRoleTypeArr objectArr contextId = case head actionNameArr, head userRoleTypeArr of
+runRoleActionEffect actionNameArr userRoleTypeArr objectArr contextId = runRoleActionValues actionNameArr userRoleTypeArr objectArr [] contextId
+
+runRoleActionWithArgumentsEffect :: Array (Array String) -> MonadPerspectivesTransaction Unit
+runRoleActionWithArgumentsEffect values = case take 4 values of
+  [ [ action ], [ actor ], objects, contexts ] ->
+    traverse_ (\context -> runRoleActionValues [ action ] [ actor ] objects (drop 4 values) (ContextInstance context)) contexts
+  _ -> throwError $ error "Malformed perspective-action invocation."
+
+runRoleActionValues :: Array String -> Array String -> Array String -> Array (Array String) -> ContextInstance -> MonadPerspectivesTransaction Unit
+runRoleActionValues actionNameArr userRoleTypeArr objectArr arguments contextId = case head actionNameArr, head userRoleTypeArr of
   Just actionName, Just userRoleTypeString -> do
     userRoleType <- lift $ getRoleType userRoleTypeString
     muserRoleInstance <- lift (contextId ##> getMeInRoleAndContext userRoleType)
@@ -94,7 +113,7 @@ runRoleActionEffect actionNameArr userRoleTypeArr objectArr contextId = case hea
         traverse_
           ( \objectId -> do
               _ <- lift $ runEmbeddedIfNecessaryAwaitingSettlement shareWithPeers userRoleType
-                (runActionForObject userRoleType actionName (unwrap contextId) objectId)
+                (runActionForObjectWithArguments userRoleType actionName (unwrap contextId) objectId arguments)
               pure unit
           )
           objectArr
@@ -105,4 +124,6 @@ externalFunctions :: Array (Tuple String HiddenFunctionDescription)
 externalFunctions =
   [ Tuple "RunContextActionEffect" { func: unsafeCoerce runContextActionEffect, nArgs: 3, isFunctional: True, isEffect: true }
   , Tuple "RunRoleActionEffect" { func: unsafeCoerce runRoleActionEffect, nArgs: 3, isFunctional: True, isEffect: true }
+  , Tuple "RunContextActionWithArgumentsEffect" { func: unsafeCoerce runContextActionWithArgumentsEffect, nArgs: 1, isFunctional: True, isEffect: true }
+  , Tuple "RunRoleActionWithArgumentsEffect" { func: unsafeCoerce runRoleActionWithArgumentsEffect, nArgs: 1, isFunctional: True, isEffect: true }
   ]

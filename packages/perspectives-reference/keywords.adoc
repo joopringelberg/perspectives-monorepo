@@ -4,6 +4,7 @@
 
 * <<concept-comparison-operator,`&lt;`, `&gt;`, `&lt;=`, `=&gt;`>>
 * <<keyword-action,action>>
+** <<action-declaration-model-scope,action with explicit for/in signature (model scope)>>
 * <<state_declarations-timing-modifiers,after>>
 * <<keyword-authoronly,authoronly (perspective)>>
 * <<keyword-authoronly-property,authoronly (property)>>

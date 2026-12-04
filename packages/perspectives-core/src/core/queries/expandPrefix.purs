@@ -22,6 +22,8 @@
 
 module Perspectives.Query.ExpandPrefix where
 
+import Perspectives.Parsing.Arc.AST (ActionParameterE, ActionParameterTypeE(..))
+
 import Control.Monad.Reader (ReaderT, ask, lift, runReaderT)
 import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
@@ -44,6 +46,14 @@ f :: forall m. Monad m => String -> ReaderT (SymbolHandler m) m String
 f s = do
   g <- ask
   lift (g s)
+
+expandActionParameter :: forall m. Monad m => ActionParameterE -> ReaderT (SymbolHandler m) m ActionParameterE
+expandActionParameter parameter = do
+  parameterType <- case parameter.parameterType of
+    ValueParameter r -> pure $ ValueParameter r
+    ContextParameter name -> ContextParameter <$> f name
+    RoleParameter name -> RoleParameter <$> f name
+  pure $ parameter { parameterType = parameterType }
 
 -- | Just apply expandNamespace to all identifiers.
 expandPrefix :: forall s m. Monad m => ScanSymbols s => s -> PhaseTwo' m s
@@ -228,13 +238,15 @@ instance containsPrefixesAssignment :: ScanSymbols Assignment where
     eactionIdentifier <- f actionIdentifier
     euserRoleIdentifier <- f userRoleIdentifier
     econtextExpression <- scan contextExpression
-    pure $ RunContextAction r { actionIdentifier = eactionIdentifier, userRoleIdentifier = euserRoleIdentifier, contextExpression = econtextExpression }
+    arguments <- traverse scan r.arguments
+    pure $ RunContextAction r { actionIdentifier = eactionIdentifier, userRoleIdentifier = euserRoleIdentifier, contextExpression = econtextExpression, arguments = arguments }
   scan (RunRoleAction r@{ actionIdentifier, userRoleIdentifier, objectExpression, contextExpression }) = do
     eactionIdentifier <- f actionIdentifier
     euserRoleIdentifier <- f userRoleIdentifier
     eobjectExpression <- scan objectExpression
     econtextExpression <- scan contextExpression
-    pure $ RunRoleAction r { actionIdentifier = eactionIdentifier, userRoleIdentifier = euserRoleIdentifier, objectExpression = eobjectExpression, contextExpression = econtextExpression }
+    arguments <- traverse scan r.arguments
+    pure $ RunRoleAction r { actionIdentifier = eactionIdentifier, userRoleIdentifier = euserRoleIdentifier, objectExpression = eobjectExpression, contextExpression = econtextExpression, arguments = arguments }
 
 instance containsPrefixesStateQualifiedPart :: ScanSymbols StateQualifiedPart where
   scan (R r) = R <$> (scan r)
@@ -244,12 +256,20 @@ instance containsPrefixesStateQualifiedPart :: ScanSymbols StateQualifiedPart wh
     object' <- scan object
     state' <- scan state
     effect' <- scan effect
-    pure (AC (ActionE r { subject = subject', object = object', state = state', effect = effect' }))
-  scan (CA (ContextActionE r@{ subject, object, state, effect })) = do
+    parameters <- traverse expandActionParameter r.parameters
+    pure (AC (ActionE r { subject = subject', object = object', state = state', effect = effect', parameters = parameters }))
+  scan (CA (ContextActionE r@{ subject, object, state, effect, explicitSignature })) = do
     subject' <- scan subject
     state' <- scan state
     effect' <- scan effect
-    pure (CA (ContextActionE r { subject = subject', state = state', effect = effect' }))
+    object' <- ContextType <$> f (unwrap object)
+    parameters <- traverse expandActionParameter r.parameters
+    let
+      targetSubject = case subject' of
+        ExplicitRole _ rt pos | explicitSignature -> ExplicitRole object' rt pos
+        _ -> subject'
+      targetState = if explicitSignature then ContextState object' Nothing else state'
+    pure (CA (ContextActionE r { subject = targetSubject, object = object', state = targetState, effect = effect', parameters = parameters }))
   scan (SO (SelfOnly r@{ subject, object, state })) = do
     subject' <- scan subject
     object' <- scan object

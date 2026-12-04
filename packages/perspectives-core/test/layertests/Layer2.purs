@@ -59,6 +59,7 @@ import Test.PropertyHistory (theSuite) as PH
 import Test.CausalSync (theSuite) as CS
 import Test.InheritedPropertyAuthorization (theSuite) as IPA
 import Test.TransactionOwnership (indexingSuite)
+import Test.DeclaredContextActions (theSuite) as DCA
 
 -- import Test.ContextAndRole (theSuite) as CAR
 -- import Test.Queries (theSuite) as QR
@@ -70,6 +71,7 @@ main = runTest do
   -- LARC.theSuite
   PR.theSuite
   indexingSuite
+  DCA.theSuite
   PC.theSuite
   VB.theSuite
   MP.theSuite

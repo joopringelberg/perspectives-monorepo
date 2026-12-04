@@ -231,6 +231,23 @@ instance NormalizeTypeNames (DomeinFile Readable) (ModelUri Readable) where
       (\(Tuple ct usn) -> Tuple <$> (unwrap <$> ((fqn2tid (ModelUri ct)) :: WithSideCars (ModelUri Readable))) <*> traverse normalize usn)
     upstreamAutomaticEffects' <- fromFoldable <$> for ((toUnfoldable df.upstreamAutomaticEffects) :: Array (Tuple String (Array UpstreamAutomaticEffect)))
       (\(Tuple ct aae) -> Tuple <$> (unwrap <$> ((fqn2tid (ModelUri ct)) :: WithSideCars (ModelUri Readable))) <*> traverse normalize aae)
+    declaredContextActions' <- traverse
+      ( traverse \declaration -> do
+          contextType <- fqn2tid declaration.contextType
+          userRoleType <- fqn2tid declaration.userRoleType
+          let Action action = declaration.action
+          qfd <- normalize action.qfd
+          pure $ declaration { contextType = contextType, userRoleType = userRoleType, action = Action action { qfd = qfd } }
+      )
+      df.declaredContextActions
+    actionParameters' <- traverse
+      ( traverse
+          ( traverse \parameter -> do
+              parameterDomain <- normalize parameter.domain
+              pure $ parameter { domain = parameterDomain }
+          )
+      )
+      df.actionParameters
     screens' <- EM.fromFoldable <$>
       ( for ((EM.toUnfoldable df.screens) :: Array (Tuple ScreenKey ScreenDefinition)) $
           \(Tuple ct sd) -> Tuple <$> normalize ct <*> normalize sd
@@ -271,6 +288,8 @@ instance NormalizeTypeNames (DomeinFile Readable) (ModelUri Readable) where
       , invertedQueriesInOtherDomains = invertedQueriesInOtherDomains'
       , upstreamStateNotifications = upstreamStateNotifications'
       , upstreamAutomaticEffects = upstreamAutomaticEffects'
+      , declaredContextActions = declaredContextActions'
+      , actionParameters = actionParameters'
       , screens = screens'
       , toStableContextType = EM.fromFoldable (values contexts' <#> \(Context { id, readableName }) -> Tuple readableName id)
       , toStableEnumeratedRoleType = EM.fromFoldable (values enumeratedRoles' <#> \(EnumeratedRole { id, readableName }) -> Tuple readableName id)
@@ -587,6 +606,13 @@ class Normalize v where
   -- | Replace user readable local names given in the model text by Cuids in the given object.
   normalize :: v -> WithSideCars v
 
+instance Normalize Domain where
+  normalize (RDOM d) = RDOM <$> traverse normalize d
+  normalize (FROLE d) = FROLE <$> traverse normalize d
+  normalize (CDOM d) = CDOM <$> traverse fqn2tid d
+  normalize (VDOM r property) = VDOM r <$> traverse fqn2tid property
+  normalize d = pure d
+
 -- Instances for structural normalization ------------------------------------
 
 instance normalizeModelUri :: Normalize (ModelUri Stable) where
@@ -657,11 +683,7 @@ instance normalizeQfdInst :: Normalize QueryFunctionDescription where
       pure $ MQD dom' qf' subQfds ran' fun man
 
     normalizeDomain :: Domain -> WithSideCars Domain
-    normalizeDomain (RDOM (d :: ADT RoleInContext)) = RDOM <$> (traverse normalize d)
-    normalizeDomain (FROLE d) = FROLE <$> traverse normalize d
-    normalizeDomain (CDOM (d :: ADT ContextType)) = CDOM <$> (traverse fqn2tid d)
-    normalizeDomain (VDOM r (mp :: Maybe PropertyType)) = VDOM <$> pure r <*> (traverse fqn2tid mp)
-    normalizeDomain d = pure d
+    normalizeDomain = normalize
 
     normalizeQueryFunction :: QueryFunction -> WithSideCars QueryFunction
     normalizeQueryFunction (PropertyGetter pt) = PropertyGetter <$> fqn2tid pt

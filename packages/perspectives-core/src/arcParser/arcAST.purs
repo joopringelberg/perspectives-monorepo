@@ -281,9 +281,30 @@ newtype PropertyVerbE = PropertyVerbE
 --------------------------------------------------------------------------------
 ---- ACTION
 --------------------------------------------------------------------------------
+data ActionParameterTypeE
+  = ValueParameter Range
+  | RoleParameter String
+  | ContextParameter String
+
+derive instance genericActionParameterTypeE :: Generic ActionParameterTypeE _
+instance showActionParameterTypeE :: Show ActionParameterTypeE where
+  show = genericShow
+
+instance eqActionParameterTypeE :: Eq ActionParameterTypeE where
+  eq = genericEq
+
+derive instance ordActionParameterTypeE :: Ord ActionParameterTypeE
+
+type ActionParameterE =
+  { name :: String
+  , parameterType :: ActionParameterTypeE
+  , position :: ArcPosition
+  }
+
 -- Ends up in Perspective, identified by subject and object.
 newtype ActionE = ActionE
   { id :: String
+  , parameters :: Array ActionParameterE
   , subject :: RoleIdentification
   , object :: RoleIdentification
   , state :: StateSpecification
@@ -297,6 +318,8 @@ newtype ActionE = ActionE
 --------------------------------------------------------------------------------
 newtype ContextActionE = ContextActionE
   { id :: String
+  , parameters :: Array ActionParameterE
+  , explicitSignature :: Boolean
   , subject :: RoleIdentification
   , object :: ContextType
   , state :: StateSpecification

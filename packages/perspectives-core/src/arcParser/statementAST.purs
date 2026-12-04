@@ -74,9 +74,9 @@ data Assignment
   | ExternalEffect (WithTextRange (effectName :: String, arguments :: (Array Step)))
   | ExternalDestructiveEffect (WithTextRange (effectName :: String, arguments :: (Array Step)))
   -- | runContextAction <ArcIdentifier> for <userRoleIdentifier> in <contextExpression>
-  | RunContextAction (WithTextRange (actionIdentifier :: String, userRoleIdentifier :: String, contextExpression :: Step))
+  | RunContextAction (WithTextRange (actionIdentifier :: String, arguments :: Array Step, userRoleIdentifier :: String, contextExpression :: Step))
   -- | runRoleAction <ArcIdentifier> for <userRoleIdentifier> on <objectExpression> in <contextExpression>
-  | RunRoleAction (WithTextRange (actionIdentifier :: String, userRoleIdentifier :: String, objectExpression :: Step, contextExpression :: Step))
+  | RunRoleAction (WithTextRange (actionIdentifier :: String, arguments :: Array Step, userRoleIdentifier :: String, objectExpression :: Step, contextExpression :: Step))
 
 startOfAssignment :: Assignment -> ArcPosition
 startOfAssignment (RemoveRole { start }) = start

@@ -28,6 +28,7 @@ module Perspectives.Query.StatementCompiler
   ) where
 
 import Control.Monad.State.Class (gets)
+import Perspectives.Checking.ActionParameters (checkActionArguments)
 import Control.Monad.Trans.Class (lift)
 import Data.Array (filter, foldM, head, length, uncons)
 import Data.Either (Either(..))
@@ -491,22 +492,34 @@ compileActionEffect originDomain currentcontextDomain userRoleTypes statements =
     -- | Compiles to a call of the internally registered "RunContextActionEffect" hidden function.
     -- | Authorization is enforced at runtime: the action only runs for an instance of the user
     -- | role that is filled by the local user ("me"); see Perspectives.Extern.RunAction.
-    RunContextAction f@{ actionIdentifier, userRoleIdentifier, contextExpression } -> do
+    RunContextAction f@{ actionIdentifier, arguments, userRoleIdentifier, contextExpression } -> do
       (cte :: QueryFunctionDescription) <- ensureContext subjects contextExpression
       (qualifiedUserRoleType :: RoleType) <- qualifyWithRespectTo userRoleIdentifier cte f.start f.end
       let actionNameConst = SQD originDomain (QF.Constant PString actionIdentifier) (VDOM PString Nothing) True True
       let userRoleConst = SQD originDomain (QF.Constant PString (roletype2string qualifiedUserRoleType)) (VDOM PString Nothing) True True
-      pure $ MQD originDomain (QF.ExternalEffectFullFunction "RunContextActionEffect") [ actionNameConst, userRoleConst, cte ] originDomain True False
+      compiledArguments <- traverse (compileExpression originDomain) arguments
+      checkActionArguments actionIdentifier qualifiedUserRoleType compiledArguments f.start f.end
+      pure $ MQD originDomain (QF.ExternalEffectWithArguments "RunContextActionWithArgumentsEffect")
+        ([ actionNameConst, userRoleConst, cte ] <> compiledArguments)
+        originDomain
+        True
+        False
 
     -- | Compiles to a call of the internally registered "RunRoleActionEffect" hidden function.
     -- | Authorization is enforced at runtime: see RunContextAction above.
-    RunRoleAction f@{ actionIdentifier, userRoleIdentifier, objectExpression, contextExpression } -> do
+    RunRoleAction f@{ actionIdentifier, arguments, userRoleIdentifier, objectExpression, contextExpression } -> do
       (cte :: QueryFunctionDescription) <- ensureContext subjects contextExpression
       (qualifiedUserRoleType :: RoleType) <- qualifyWithRespectTo userRoleIdentifier cte f.start f.end
       (obj :: QueryFunctionDescription) <- ensureRole subjects objectExpression
       let actionNameConst = SQD originDomain (QF.Constant PString actionIdentifier) (VDOM PString Nothing) True True
       let userRoleConst = SQD originDomain (QF.Constant PString (roletype2string qualifiedUserRoleType)) (VDOM PString Nothing) True True
-      pure $ MQD originDomain (QF.ExternalEffectFullFunction "RunRoleActionEffect") [ actionNameConst, userRoleConst, obj, cte ] originDomain True False
+      compiledArguments <- traverse (compileExpression originDomain) arguments
+      checkActionArguments actionIdentifier qualifiedUserRoleType compiledArguments f.start f.end
+      pure $ MQD originDomain (QF.ExternalEffectWithArguments "RunRoleActionWithArgumentsEffect")
+        ([ actionNameConst, userRoleConst, obj, cte ] <> compiledArguments)
+        originDomain
+        True
+        False
 
     ExternalEffect f@{ start, end, effectName, arguments } -> case lookupHiddenFunction effectName of
       Nothing -> throwError (UnknownExternalFunction start end effectName)

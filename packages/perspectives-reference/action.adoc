@@ -2,14 +2,14 @@
 [[keyword-action]]
 == Actions
 
-An _action_ is a named set of <<concept-assignment,assignment statements>> that a user role can trigger manually. Actions appear inside <<concept-perspective,perspective>> blocks and are presented to the user as buttons or menu items in the user interface.
+An _action_ is a named set of <<concept-assignment,assignment statements>>. Actions inside <<concept-perspective,perspective>> blocks can be presented to the user as buttons or menu items. A model can also declare a context action with an explicit actor and target-context signature for invocation through <<keyword-runContextAction,runContextAction>>.
 
 [[action-declaration-syntax]]
 === Declaration syntax
 
 [source]
 ----
-action <ActionName>
+action <ActionName>[(<parameter>: <type>, ...)]
   <statements>
   |
   letA
@@ -25,10 +25,54 @@ The body is either:
 * A sequence of <<concept-assignment,assignment statements>>, indented relative to the `action` keyword.
 * A `letA` block that binds intermediate values and then executes assignment statements in its `in` section.
 
+At model scope, both signature clauses are required, in this order:
+
+[source]
+----
+action <ActionName>[(<parameter>: <type>, ...)]
+  for <UserRoleType>
+  in <ContextType>
+  <body>
+----
+
+`<body>` has the same statement-sequence or `letA` form as above. See <<action-declaration-model-scope,model-scope context actions>> for name resolution and permissions.
+
+[[action-parameters]]
+=== Typed parameters
+
+Context actions and role actions can declare named, typed parameters after their name. Calls supply positional argument expressions in the same order:
+
+[source,perspectivesarc]
+----
+action InitialiseRepository(namespace: String)
+  for cm:CouchdbServer$Admin
+  in cm:CouchdbServer
+  letA
+    repo <- create role Repositories
+  in
+    NameSpace = namespace for repo
+
+runContextAction ru:InitialiseRepository("perspectives.domains") for cm:CouchdbServer$Admin in server
+----
+
+Parameter types are:
+
+* A property range, such as `String`, `Number`, `Boolean`, `DateTime`, or `Email`.
+* `role <RoleType>`, such as `role cm:CouchdbServer$Repositories`.
+* `context <ContextType>`, such as `context mm:AddModel`.
+
+Parameter names start with a lowercase letter, followed by letters or digits. Names must be unique within the declaration. ARC keywords and the standard variable names `origin`, `currentcontext`, `currentactor`, and `notifieduser` cannot be used as parameters.
+
+Each parameter receives exactly one item. The compiler checks the number and types of arguments, including role/context specialisation, and requires functional argument queries. At runtime an argument that yields no item or multiple items is an explicit error. There are no defaults, optional parameters, or action return values.
+
+Argument queries are evaluated in the caller, before selecting the callee's context, actor, and perspective object. Their values are bound in a separate action frame and retained through `once settled` stages; they are not recomputed in the target context. For example, an explicit `source: context mm:AddModel` parameter can carry the caller's context into a target action. Caller-local variables are not implicit parameters, and a callee's bindings do not overwrite the caller's bindings.
+
+Parameters do not grant any additional permissions. The target actor's existing perspectives still govern every mutation, including mutations of supplied role or context instances. Parameterised actions are invoked programmatically with <<keyword-runContextAction,runContextAction>> or <<keyword-runRoleAction,runRoleAction>>; existing argument-free actions and calls need no changes.
+
 [[action-declaration-placement]]
 === Where actions are declared
 
-An action is always declared inside a perspective block. The _subject_ and _object_ of the enclosing perspective determine the context in which the action runs.
+A nested action is declared in a user role or perspective block. The _subject_ and _object_ of the enclosing scope determine the context in which it runs. Alternatively, an action can be declared directly in the model's `domain` body with an explicit signature.
 
 [source, arc]
 ----
@@ -58,6 +102,35 @@ user Organiser = sys:Me
 ----
 
 Context actions are visible regardless of which object role is selected.
+
+[[action-declaration-model-scope]]
+=== Model-scope context actions
+
+A model-scope context action belongs to the containing model, but runs as an existing user role type in a supplied target context. The target context type can be imported from another model.
+
+[source,perspectivesarc]
+----
+action InitialisePerspectivesRepository
+  for cm:CouchdbServer$Admin
+  in cm:CouchdbServer
+  letA
+    repo <- create role Repositories
+  in
+    NameSpace = "perspectives.domains" for repo
+----
+
+This declaration is placed directly in a `domain` body with a `use cm for model://perspectives.domains#CouchdbManagement` import. It does not add an action to `CouchdbServer` or declare a new user role. If the defining model is imported as `ru`, the action can be invoked as:
+
+[source,perspectivesarc]
+----
+runContextAction ru:InitialisePerspectivesRepository for cm:CouchdbServer$Admin in server
+----
+
+Here `server` is a query yielding the target context instance. The action name identifies the defining model, not the model owning the target context. Unqualified role names in the body, such as `Repositories`, resolve against the declared target context; prefixes such as `cm` retain their meaning from the defining model's imports.
+
+The signature grants no permissions. The caller must fill the specified actor role in the target context, and that role's existing perspectives govern writes. Moving an action into a separate model does not bypass those perspectives.
+
+Invocation is local action composition, not an RPC to another machine. Any `once settled` stages retain the supplied actor and target context. Existing actions nested in user roles or perspectives retain their syntax and scoping; they do not require these signature clauses.
 
 [[action-declaration-role-actions]]
 === Role actions
@@ -169,7 +242,7 @@ Use `after` when real elapsed time is part of the model. Use `once settled` when
 [[action-declaration-verbs]]
 === Relation to role verbs
 
-The assignments in an action body must be consistent with the role verbs and property verbs granted in the enclosing perspective. The system checks that:
+The assignments in an action body must be consistent with the role verbs and property verbs granted by the acting user role's applicable perspectives. For a model-scope action these are the target actor's existing perspectives, not permissions granted by its signature. The system checks that:
 
 * Role-creation assignments (`create role`, `create context`) require `Create` or `CreateAndFill`.
 * Role-removal assignments (`remove role`, `remove context`) require `Remove` or `RemoveContext`.

@@ -22,6 +22,8 @@
 
 module Perspectives.DomeinFile where
 
+import Perspectives.Representation.Action (ActionParameter)
+
 import Control.Monad.State (State, execState, modify)
 import Data.Array (cons, zipWith)
 import Data.Eq.Generic (genericEq)
@@ -40,7 +42,7 @@ import Perspectives.Data.EncodableMap (empty) as EM
 import Perspectives.Identifiers (modelUriVersion, typeUri2ModelUri, unversionedModelUri)
 import Perspectives.InvertedQuery (InvertedQuery)
 import Perspectives.Persistence.Types (PouchbdDocumentFields)
-import Perspectives.Representation.Action (AutomaticAction)
+import Perspectives.Representation.Action (AutomaticAction, DeclaredContextAction)
 import Perspectives.Representation.CalculatedProperty (CalculatedProperty(..))
 import Perspectives.Representation.CalculatedRole (CalculatedRole(..))
 import Perspectives.Representation.Class.Identifiable (class Identifiable)
@@ -84,6 +86,8 @@ type DomeinFileRecord f = PouchbdDocumentFields
   , invertedQueriesInOtherDomains :: Object (Array SeparateInvertedQuery)
   , upstreamStateNotifications :: Object (Array UpstreamStateNotification)
   , upstreamAutomaticEffects :: Object (Array UpstreamAutomaticEffect)
+  , declaredContextActions :: Maybe (Object DeclaredContextAction)
+  , actionParameters :: Maybe (Object (Array ActionParameter))
   , userGraph :: UserGraph
   , screens :: EncodableMap ScreenKey ScreenDefinition
   , toStableContextType :: EncodableMap ContextType ContextType
@@ -246,6 +250,8 @@ defaultDomeinFileRecord =
   , invertedQueriesInOtherDomains: empty
   , upstreamStateNotifications: empty
   , upstreamAutomaticEffects: empty
+  , declaredContextActions: Nothing
+  , actionParameters: Nothing
   , userGraph: UserGraph $ EM.empty
   , screens: EM.empty
   , toStableContextType: EM.empty

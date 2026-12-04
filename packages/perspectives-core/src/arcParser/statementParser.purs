@@ -31,10 +31,10 @@ import Data.String.Regex.Flags (noFlags)
 import Data.String.Regex.Unsafe (unsafeRegex)
 import Data.Tuple (Tuple(..))
 import Parsing (fail)
-import Parsing.Combinators (lookAhead, manyTill, option, optionMaybe, (<?>))
+import Parsing.Combinators (lookAhead, manyTill, option, optionMaybe, sepBy, (<?>))
 import Parsing.Indent.Monadic (indented', withPos)
 import Perspectives.Parsing.Arc.Expression (parseLetVariableName, step)
-import Perspectives.Parsing.Arc.Expression.AST (VarBinding(..))
+import Perspectives.Parsing.Arc.Expression.AST (Step, VarBinding(..))
 import Perspectives.Parsing.Arc.Identifiers (arcIdentifier, reserved)
 import Perspectives.Parsing.Arc.IndentParser (IP, getPosition, outdented', sameOrOutdented')
 import Perspectives.Parsing.Arc.Statement.AST (Assignment(..), AssignmentOperator(..), LetABinding(..), LetStep(..), StatementStage, Statements(..))
@@ -356,21 +356,27 @@ runContextActionP :: IP Assignment
 runContextActionP = do
   start <- getPosition
   actionIdentifier <- reserved "runContextAction" *> arcIdentifier
+  arguments <- actionArguments
   userRoleIdentifier <- reserved "for" *> arcIdentifier
   contextExpression <- reserved "in" *> step
   end <- getPosition
-  pure $ RunContextAction { start, end, actionIdentifier, userRoleIdentifier, contextExpression }
+  pure $ RunContextAction { start, end, actionIdentifier, arguments, userRoleIdentifier, contextExpression }
 
 -- | runRoleAction <ArcIdentifier> for <ArcIdentifier> on <step> in <step>
 runRoleActionP :: IP Assignment
 runRoleActionP = do
   start <- getPosition
   actionIdentifier <- reserved "runRoleAction" *> arcIdentifier
+  arguments <- actionArguments
   userRoleIdentifier <- reserved "for" *> arcIdentifier
   objectExpression <- reserved "on" *> step
   contextExpression <- reserved "in" *> step
   end <- getPosition
-  pure $ RunRoleAction { start, end, actionIdentifier, userRoleIdentifier, objectExpression, contextExpression }
+  pure $ RunRoleAction { start, end, actionIdentifier, arguments, userRoleIdentifier, objectExpression, contextExpression }
+
+actionArguments :: IP (Array Step)
+actionArguments = option [] $
+  token.symbol "(" *> (fromFoldable <$> sepBy step token.comma) <* token.symbol ")"
 
 -- | A let with assignments: letA <binding>+ in <assignment>+.
 letWithAssignment :: IP LetStep

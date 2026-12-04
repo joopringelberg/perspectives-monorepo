@@ -26,7 +26,7 @@ There are four **kinds of context**. Each can be declared with a specific keywor
 |Kind |Explanation
 
 |`domain`
-|A **domain** is the top level context of a model. A **domain** can contain **roles** and **contexts**, and `use statements`. The name of a domain **must** start with `model:`, as in `model:TestDomain`.
+|A **domain** is the top level context of a model. A **domain** can contain **roles**, **contexts**, `use statements`, and <<action-declaration-model-scope,model-scope context actions>> with explicit actor and target-context signatures. The name of a domain **must** start with `model:`, as in `model:TestDomain`.
 
 |`case`
 |A **case** revolves around a central concept (a **role**) and must contain the user roles that have a perspective on that concept.
@@ -70,7 +70,7 @@ We can think of the world wide web as a collection of context instances. Each in
 
 |===
 |Occurs in |A context declaration can only occur in an enclosing context body - or it must be the domain at the top level.
-|Body contains |<<keyword-context,domain, case, party, activity>>, <<keyword-role, user, thing, context, external, public>>, <<keyword-use,use>>, <<keyword-indexed, indexed>>.
+|Body contains |<<keyword-context,domain, case, party, activity>>, <<keyword-role, user, thing, context, external, public>>, <<keyword-use,use>>, <<keyword-indexed, indexed>>; a `domain` body can also contain <<action-declaration-model-scope,model-scope context actions>>.
 |Function |To hold other context declarations, and to provide a scope for role declarations.
 |Keyword |`domain`, `case`, `party`, `activity`
 |===

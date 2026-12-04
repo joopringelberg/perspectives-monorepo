@@ -145,6 +145,32 @@ An evaluation that leaves a state unchanged does not prevent later reevaluation 
 
 `do [for <user-role>]` declares an automatic action for a state transition. Without `for`, the current subject/user role is used when the state supplies one. An action can also be declared by `action <Name>` and can be exposed through a perspective. State and perspective scope determine which role/context instances and local names are available; verify scope before reusing an expression in another block.
 
+### Model-scope context actions
+
+A named context action can be declared directly in the model's `domain` body with both explicit signature clauses, in this order:
+
+```arc
+action InitialisePerspectivesRepository
+  for cm:CouchdbServer$Admin
+  in cm:CouchdbServer
+  letA
+    repo <- create role Repositories
+  in
+    NameSpace = "perspectives.domains" for repo
+```
+
+The containing model owns the action; the signature selects an existing user role type and a target context type, which may be imported. The body runs in a supplied instance of that target context. Unqualified roles such as `Repositories` resolve against the target context; prefixes retain their meaning from the defining model's imports. The body may also be an ordinary statement sequence instead of `letA`.
+
+The signature grants no rights: the caller must fill the specified actor role in the target context, and that role's existing perspectives govern writes. Existing nested user-role/perspective actions keep their syntax and scope; do not add mandatory signature clauses to them.
+
+Invoke an externally owned action with `runContextAction ru:InitialisePerspectivesRepository for cm:CouchdbServer$Admin in server`, where `ru` imports the defining model and `server` yields the target context. Resolve the fully qualified action identity in the defining model, not in the model owning the target context. The supplied actor/context must match the signature and remain the same through settled stages. This is local action composition, not an RPC to another machine.
+
+### Typed action parameters
+
+Both context and perspective actions may declare typed parameters: `action InitialiseManifest(source: context mm:AddModel, version: String)`. Types are property ranges, `role <RoleType>`, or `context <ContextType>`. Names start with a lowercase letter followed by letters or digits, and must be unique. ARC keywords and the standard variables `origin`, `currentcontext`, `currentactor`, and `notifieduser` are reserved.
+
+Supply positional expressions after the invoked name: `runContextAction ru:InitialiseManifest(currentcontext, VersionNumber) for cm:Repository$Admin in repository`. `runRoleAction` has the same argument syntax. Every parameter receives exactly one item: the compiler requires functional argument queries and checks count and type (including role/context specialisation); empty or multiple runtime results fail explicitly. All expressions are evaluated in the caller before entering the callee's frame, and the bound values survive `once settled` without reevaluation. Parameters confer no rights and do not expose ambient caller variables. No defaults, optional parameters, or return values are supported; argument-free declarations and calls retain their behavior.
+
 ## 6. Statements, side effects, and transaction ordering
 
 Action bodies contain ordered statements, commonly:

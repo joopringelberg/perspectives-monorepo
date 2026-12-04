@@ -35,7 +35,7 @@ import Control.Monad.State.Class (gets)
 import Control.Monad.Trans.Class (lift)
 import Data.Array (cons, elemIndex, filter, find, findIndex, foldM, foldl, foldr, fromFoldable, head, index, intercalate, length, nub, null, uncons, union, updateAt)
 import Data.Either (Either(..))
-import Data.Foldable (for_, traverse_)
+import Data.Foldable (any, for_, traverse_)
 import Data.Identity as Identity
 import Data.List (catMaybes, List, concat, filter, filterM, fromFoldable) as LIST
 import Data.Map (Map, empty, fromFoldable, toUnfoldable) as Map
@@ -46,7 +46,7 @@ import Data.Traversable (for, traverse)
 import Data.TraversableWithIndex (traverseWithIndex)
 import Data.Tuple (Tuple(..))
 import Foreign.Object (Object, insert, keys, lookup, singleton, toUnfoldable)
-import Foreign.Object (fromFoldable, union) as OBJ
+import Foreign.Object (empty, fromFoldable, union) as OBJ
 import Partial.Unsafe (unsafePartial)
 import Perspectives.CoreTypes (type (~~~>), MP, forceTypeArray, (###=), (###>>))
 import Perspectives.Data.EncodableMap (EncodableMap, empty, insert, lookup, keys, addAll) as EM
@@ -91,7 +91,7 @@ import Perspectives.Representation.CalculatedProperty (CalculatedProperty(..))
 import Perspectives.Representation.CalculatedRole (CalculatedRole(..))
 import Perspectives.Representation.Class.Identifiable (identifier)
 import Perspectives.Representation.Class.PersistentType (StateIdentifier(..), getCalculatedProperty, getCalculatedRole, getContext, getEnumeratedRole, tryGetPerspectType)
-import Perspectives.Representation.Class.Role (Role(..), allProperties, completeExpandedType, displayNameOfRoleType, getCalculation, getRole, getRoleType, roleADT, roleADTOfRoleType, toConjunctiveNormalForm_)
+import Perspectives.Representation.Class.Role (Role(..), allProperties, completeExpandedType, displayNameOfRoleType, getCalculation, getRole, getRoleType, roleADT, roleADTOfRoleType, roleKindOfRoleType, toConjunctiveNormalForm_)
 import Perspectives.Representation.Context (Context(..)) as CTXT
 import Perspectives.Representation.EnumeratedRole (EnumeratedRole(..))
 import Perspectives.Representation.ExplicitSet (ExplicitSet(..))
@@ -111,9 +111,10 @@ import Perspectives.Sidecar.StableIdMapping (StableIdMapping, fromLocalModels)
 import Perspectives.Sidecar.ToReadable (toReadable)
 import Perspectives.Sidecar.ToStable (toStable)
 import Perspectives.Sidecar.UniqueTypeNames (applyStableIdMappingWith)
-import Perspectives.Types.ObjectGetters (actionStates, automaticStates, contextAspectsClosure, enumeratedRoleContextType, hasContextAspect, roleStates, statesPerProperty, string2RoleType)
+import Perspectives.Types.ObjectGetters (actionStates, automaticStates, contextAspectsClosure, enumeratedRoleContextType, equalsOrSpecialisesRoleType_, hasContextAspect, roleStates, statesPerProperty, string2RoleType, userRole)
 import Perspectives.Utilities (prettyPrint)
-import Prelude (Unit, append, bind, discard, eq, flip, map, not, pure, show, unit, void, ($), (&&), (*>), (<$>), (<<<), (<>), (==), (>=>), (>>=), (/=))
+import Prelude (Unit, append, bind, discard, eq, flip, map, not, pure, show, unit, void, ($), (&&), (*>), (<$>), (<<<), (<>), (==), (>=>), (>>=), (/=), (||))
+import Perspectives.Checking.ActionParameters (bindParameterTypes, compileParameters)
 
 -- Currently only used in tests and in loadArcFS - but that has to change to phaseThreeWithMapping.
 phaseThree
@@ -211,6 +212,7 @@ phaseThreeWithMapping_ df@{ id, referredModels } postponedParts screens mMapping
           qualifyPropertyReferences
           -- Everything is qualified now.
           computeCompleteEnumeratedTypes
+          registerActionParameters
           handlePostponedStateQualifiedParts
           compileStateQueries
           contextualisePerspectives
@@ -582,6 +584,30 @@ compilePublicUrls = do
             -- Save the result in DomeinCache.
             VDOM PString _ -> lift2 $ void $ modifyEnumeratedRoleInDomeinFile (ModelUri $ unwrap id) (EnumeratedRole er { publicUrl = Just $ Q compiledExpression })
             ran -> throwError (NotAStringDomain compiledExpression pos pos)
+
+registerActionParameters :: PhaseThree Unit
+registerActionParameters = do
+  parts <- lift $ State.gets _.postponedStateQualifiedParts
+  df@{ id } <- lift $ State.gets _.dfr
+  withDomeinFile id (DomeinFile df) $ for_ parts case _ of
+    AST.CA (AST.ContextActionE action) -> do
+      names <-
+        if action.explicitSignature then pure [ action.id ]
+        else map (\role -> qualifyWith (roletype2string role) action.id) <$> collectRoles action.subject
+      register names action.parameters
+    AST.AC (AST.ActionE action) -> do
+      names <- map (\role -> qualifyWith (roletype2string role) action.id) <$> collectRoles action.subject
+      register names action.parameters
+    _ -> pure unit
+  where
+  register names declarations = do
+    parameters <- compileParameters declarations
+    for_ names \name -> do
+      existing <- getsDF (maybe OBJ.empty (\a -> a) <<< _.actionParameters)
+      case lookup name existing of
+        Just previous | previous /= parameters ->
+          throwError $ Custom $ "Conflicting parameter signatures for action " <> name
+        _ -> modifyDF \df -> df { actionParameters = Just $ insert name parameters existing }
 
 handlePostponedStateQualifiedParts :: PhaseThree Unit
 handlePostponedStateQualifiedParts = do
@@ -999,7 +1025,7 @@ handlePostponedStateQualifiedParts = do
         compileExpression currentDomain expressionWithEnvironment
 
   -- | Modifies the DomeinFile in PhaseTwoState.
-  handlePart (AST.AC (AST.ActionE { id, subject, object: syntacticObject, state, effect, start, end })) = do
+  handlePart (AST.AC (AST.ActionE { id, parameters, subject, object: syntacticObject, state, effect, start, end })) = withFrame do
     currentcontextDomain <- pure (CDOM $ UET $ stateSpec2ContextType state)
     -- `subject` is the current subject of lexical analysis. It is represented by
     -- an ExplicitRole data constructor.
@@ -1042,8 +1068,10 @@ handlePostponedStateQualifiedParts = do
           syntacticObjectWithEnvironment
       )
     objectMustBeRole (Just compiledObject) start end
+    typedParameters <- compileParameters parameters
+    bindParameterTypes (range compiledObject) typedParameters
     -- The effect starts with the Perspective object, i.e. the syntacticObject.
-    (theAction :: ActionEffect) <- compileActionEffect
+    (ActionEffect compiledAction) <- compileActionEffect
       (range compiledObject)
       currentcontextDomain
       qualifiedUsers
@@ -1054,7 +1082,7 @@ handlePostponedStateQualifiedParts = do
     modifyAllSubjectPerspectives
       qualifiedUsers
       compiledObject
-      (Action { qfd: theAction, readable: actionName, id: actionId })
+      (Action { qfd: ActionEffect compiledAction { capturedBindingNames = nub ((_.name <$> typedParameters) <> compiledAction.capturedBindingNames) }, readable: actionName, id: actionId })
       stateSpecs
     where
     -- | Modifies the DomeinFile in PhaseTwoState.
@@ -1244,7 +1272,29 @@ handlePostponedStateQualifiedParts = do
       )
 
   -- | Modifies the DomeinFile in PhaseTwoState.
-  handlePart (AST.CA (AST.ContextActionE { id, subject, object: currentContext, state, effect, start, end })) = do
+  handlePart (AST.CA (AST.ContextActionE { id, parameters, subject: declaredSubject, object: declaredContext, state: declaredState, effect, start, end, explicitSignature })) = withFrame do
+    currentContext <-
+      if explicitSignature then do
+        contextIdentifiers <- getsDF (keys <<< _.contexts)
+        qualified <-
+          if isTypeUri (unwrap declaredContext) then pure declaredContext
+          else qualifyLocalContextName start (unwrap declaredContext) contextIdentifiers
+        target <- lift2 $ tryGetPerspectType qualified
+        case target of
+          Nothing -> throwError $ UnknownContext start end qualified
+          Just (_ :: CTXT.Context) -> pure unit
+        pure qualified
+      else pure declaredContext
+    subject <- case declaredSubject of
+      ExplicitRole _ rt pos | explicitSignature -> do
+        let name = roletype2string rt
+        let qualifiedName = if isTypeUri name then name else concatenateSegments (unwrap currentContext) name
+        resolved <- lift2 $ try $ getRoleType qualifiedName >>= toReadable
+        case resolved of
+          Left failure -> throwError $ Custom $ "Cannot resolve action user role " <> qualifiedName <> ": " <> show failure
+          Right role -> pure $ ExplicitRole currentContext role pos
+      _ -> pure declaredSubject
+    let state = if explicitSignature then AST.ContextState currentContext Nothing else declaredState
     -- `currentContextDomain` represents the current context, expressed as a Domain.
     currentcontextDomain <- pure (CDOM $ UET $ currentContext)
     -- `subject` is the current subject of lexical analysis. It is represented by
@@ -1254,6 +1304,21 @@ handlePostponedStateQualifiedParts = do
     -- types).
     -- These qualifiedUsers will end up in InvertedQueries.
     (qualifiedUsers :: Array RoleType) <- collectRoles subject
+    if explicitSignature then do
+      namespace <- getsDF (unwrap <<< _.namespace)
+      if typeUri2typeNameSpace id /= Just namespace then
+        throwError $ Custom "Actions with an explicit signature must be declared at model scope."
+      else pure unit
+      case qualifiedUsers of
+        [ actor ] -> do
+          kind <- lift2 $ roleKindOfRoleType actor
+          represented <- lift2 $ currentContext ###= userRole
+          matches <- lift2 $ traverse (flip equalsOrSpecialisesRoleType_ actor) represented
+          if kind /= UserRole || not (any (_ == true) matches) then
+            throwError $ Custom $ "Action " <> id <> " requires a user role represented in " <> unwrap currentContext <> "."
+          else pure unit
+        _ -> throwError $ Custom $ "Action " <> id <> " requires a single user role type."
+    else pure unit
     -- Each of the expressons in the statements is applied to the object, always a context instance.
     -- We include the following standard variables:
     --  origin -> is always included as an identity step, obviously provided as argument on executing the action.
@@ -1270,7 +1335,9 @@ handlePostponedStateQualifiedParts = do
       effect
     states <- stateSpec2States state >>= statesExist start end
     -- The effect starts with the Perspective object, i.e. the syntacticObject.
-    (theAction :: ActionEffect) <- compileActionEffect
+    typedParameters <- compileParameters parameters
+    bindParameterTypes currentcontextDomain typedParameters
+    (ActionEffect compiledAction) <- compileActionEffect
       currentcontextDomain
       currentcontextDomain
       qualifiedUsers
@@ -1283,12 +1350,22 @@ handlePostponedStateQualifiedParts = do
     stateSpecs <- case state of
       AST.ContextState ctx mpath -> pure [ ContextState $ StateIdentifier (maybe (unwrap ctx) (maybeQualifyWith (unwrap ctx)) mpath) ]
       _ -> stateSpecificationToStateSpec state
-    let actionId@(ActionIdentifier actionName) = ActionIdentifier $ qualifyWith (roletype2string $ roleIdentification2subject subject) id
-    modifyAllSubjectRoles
-      qualifiedUsers
-      actionName
-      (Action { qfd: theAction, readable: actionName, id: actionId })
-      stateSpecs
+    let
+      actionId@(ActionIdentifier actionName) = ActionIdentifier $
+        if explicitSignature then id else qualifyWith (roletype2string $ roleIdentification2subject subject) id
+      action = Action
+        { qfd: ActionEffect compiledAction { capturedBindingNames = nub ((_.name <$> typedParameters) <> compiledAction.capturedBindingNames) }
+        , readable: actionName
+        , id: actionId
+        }
+    if explicitSignature then do
+      declarations <- getsDF (maybe OBJ.empty (\a -> a) <<< _.declaredContextActions)
+      case lookup actionName declarations, qualifiedUsers of
+        Just _, _ -> throwError $ Custom $ "Duplicate action declaration: " <> actionName
+        Nothing, [ userRoleType ] -> modifyDF \dfr -> dfr
+          { declaredContextActions = Just $ insert actionName { contextType: currentContext, userRoleType, action } declarations }
+        _, _ -> throwError $ Custom $ "Action " <> actionName <> " requires a single user role type."
+    else modifyAllSubjectRoles qualifiedUsers actionName action stateSpecs
     where
     -- Add the action to the map of StateSpecs to an Object of Action identifier to Action of all user roles.
     -- (Actions are double indexed in user roles: first by StateSpec, then by Action identifier).

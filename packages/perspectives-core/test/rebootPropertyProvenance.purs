@@ -177,8 +177,11 @@ main = runTest $ suite "Big Bang provenance and completion without reboot operat
           repositoryTester <- newTester tools testCase actor
           serverReference <- newRole repositoryTester.context $ tools <> "$" <> testCase <> "$Server"
           linkRole serverReference server.external
-          referenceReader repositoryTester.context (tools <> "$" <> testCase <> "$ReferenceReaders") admin
-          witness repositoryTester.subject repository (couchdb <> "$CouchdbServer$Repositories$NameSpace") repositoryTester.context
+          adminType <- ENR <$> toStable (EnumeratedRoleType $ couchdb <> "$CouchdbServer$Admin")
+          witness adminType repository (couchdb <> "$CouchdbServer$Repositories$NameSpace") server.context
+          namespace <- toStable $ EnumeratedPropertyType $ couchdb <> "$CouchdbServer$Repositories$NameSpace"
+          testerProof <- findPropertyProvenance author repositoryTester.subject repository namespace [ SetPropertyValue ]
+          liftAff $ assert "Repository setup must use the server Admin, not the test's Tester" $ not $ isJust testerProof
         database <- newContext $ couchdb <> "$BespokeDatabase"
         databaseRegistration <- newRole server.context $ couchdb <> "$CouchdbServer$BespokeDatabases"
         linkRole databaseRegistration database.external

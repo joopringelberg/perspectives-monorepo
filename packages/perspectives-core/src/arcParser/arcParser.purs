@@ -51,6 +51,8 @@ import Perspectives.Identifiers (getFirstMatch, isModelUri)
 import Perspectives.Parsing.Arc.AST (ActionE(..), AuthorOnly(..), AutomaticEffectE(..), ChatE(..), ColumnE(..), ContextActionE(..), ContextE(..), ContextPart(..), FieldConstraintE, FillPropertyValueE, FormE(..), FreeFormScreenE(..), MarkDownE(..), NotificationE(..), PerspectivePosition(..), PropertyE(..), PropertyFacet(..), PropertyMapping(..), PropertyPart(..), PropertyVerbE(..), PropsOrView(..), RoleE(..), RoleIdentification(..), RolePart(..), RoleVerbE(..), RowE(..), ScreenE(..), ScreenElement(..), SelfOnly(..), SentenceE(..), SentencePartE(..), StateE(..), StateQualifiedPart(..), StateSpecification(..), TabE(..), TableE(..), TableFormE(..), TableFormOrWhenE(..), TableFormSectionE(..), TypeAheadFillerE(..), TypeAheadFormE(..), ViewE(..), WhatE(..), WhenE(..), WhenTableFormE(..), WhiteSpaceRegime(..), WhoWhatWhereScreenE(..), WidgetCommonFields, roleIdentification2subject)
 import Perspectives.Parsing.Arc.AST.ReplaceIdentifiers (replaceIdentifier)
 import Perspectives.Parsing.Arc.Expression (parseJSDate, propertyRange, regexExpression, startOf, step, typeCombinations)
+import Perspectives.Parsing.Arc.Identifiers (lowerCaseAlphaNumName)
+import Perspectives.Parsing.Arc.AST (ActionParameterE, ActionParameterTypeE(..))
 import Perspectives.Parsing.Arc.Expression.AST (SimpleStep(..), Step(..))
 import Perspectives.Parsing.Arc.Identifiers (arcIdentifier, boolean, email, lowerCaseName, prefixedName, qualifiedName, reserved, stringUntilNewline)
 import Perspectives.Parsing.Arc.IndentParser (IP, arcPosition2Position, ensureNoTabs, entireBlock, entireBlock1, getArcParserState, getCurrentContext, getCurrentState, getObject, getPosition, getStateIdentifier, getSubject, inSubContext, isEof, isIndented, isNextLine, nestedBlock, protectObject, protectOnEntry, protectOnExit, protectSubject, sameOrOutdented', setObject, setOnEntry, setOnExit, setSubject, withArcParserState, withEntireBlock)
@@ -193,6 +195,7 @@ contextE = withPos do
       "context" -> explicitObjectState >>= flip withArcParserState contextRoleE
       "external" -> externalRoleState >>= flip withArcParserState externalRoleE
       "state" -> STATE <$> stateE
+      "action" -> CSQP <$> declaredContextActionE
       "aspect" -> aspectRole
       "on" -> do
         (Tuple first second) <- twoReservedWords
@@ -1515,6 +1518,7 @@ actionE :: IP (List StateQualifiedPart)
 actionE = do
   start <- getPosition
   id <- reserved "action" *> token.identifier
+  parameters <- actionParameters
   { subject, state, object, currentContext } <- getArcParserState
   case subject, object of
     Nothing, _ -> fail "User role is not specified, "
@@ -1524,7 +1528,7 @@ actionE = do
         if kw == "letA" then Let <$> letWithAssignment
         else stagedStatements
       end <- getPosition
-      pure $ singleton $ CA $ ContextActionE { id, subject: s, object: currentContext, state, effect, start, end }
+      pure $ singleton $ CA $ ContextActionE { id, parameters, explicitSignature: false, subject: s, object: currentContext, state, effect, start, end }
     Just s, Just o ->
       if subjectIsCalculated s && stateIsSubjectState state then do
         -- For a Calculated User role, we can not use SubjectState. Hence we use ContextState.
@@ -1534,14 +1538,14 @@ actionE = do
           if kw == "letA" then Let <$> letWithAssignment
           else stagedStatements
         end <- getPosition
-        pure $ singleton $ AC $ ActionE { id, subject: s, object: o, state: effectiveState, effect, start, end }
+        pure $ singleton $ AC $ ActionE { id, parameters, subject: s, object: o, state: effectiveState, effect, start, end }
       else do
         kw <- option "" (lookAhead reservedIdentifier)
         effect <-
           if kw == "letA" then Let <$> letWithAssignment
           else stagedStatements
         end <- getPosition
-        pure $ singleton $ AC $ ActionE { id, subject: s, object: o, state, effect, start, end }
+        pure $ singleton $ AC $ ActionE { id, parameters, subject: s, object: o, state, effect, start, end }
   where
   subjectIsCalculated :: RoleIdentification -> Boolean
   subjectIsCalculated r = case unsafePartial roleIdentification2subject r of
@@ -1552,6 +1556,49 @@ actionE = do
   stateIsSubjectState s = case s of
     SubjectState _ _ -> true
     _ -> false
+
+declaredContextActionE :: IP (List StateQualifiedPart)
+declaredContextActionE = withPos do
+  start <- getPosition
+  owner <- getCurrentContext
+  name <- reserved "action" *> token.identifier
+  parameters <- actionParameters
+  indented <- isIndented
+  nextLine <- isNextLine
+  if not (indented && nextLine) then fail "Expected an indented action signature: 'for <user-role>' and 'in <context-type>'. "
+  else withPos do
+    subject <- reserved "for" *> arcIdentifier
+    checkIndent
+    target <- ContextType <$> (reserved "in" *> arcIdentifier)
+    checkIndent
+    kw <- option "" (lookAhead reservedIdentifier)
+    effect <- if kw == "letA" then Let <$> letWithAssignment else stagedStatements
+    end <- getPosition
+    pure $ singleton $ CA $ ContextActionE
+      { id: unwrap owner <> "$" <> name
+      , parameters
+      , explicitSignature: true
+      , subject: ExplicitRole target (ENR $ EnumeratedRoleType subject) start
+      , object: target
+      , state: ContextState target Nothing
+      , effect
+      , start
+      , end
+      }
+
+actionParameters :: IP (Array ActionParameterE)
+actionParameters = option [] $
+  token.symbol "(" *> (fromFoldable <$> sepBy parameter token.comma) <* token.symbol ")"
+  where
+  parameter = do
+    position <- getPosition
+    name <- lowerCaseAlphaNumName <* token.whiteSpace
+    _ <- token.symbol ":"
+    parameterType <-
+      (reserved "context" *> (ContextParameter <$> arcIdentifier))
+        <|> (reserved "role" *> (RoleParameter <$> arcIdentifier))
+        <|> (ValueParameter <$> propertyRange)
+    pure { name, parameterType, position }
 
 sentenceE :: IP SentenceE
 sentenceE = do

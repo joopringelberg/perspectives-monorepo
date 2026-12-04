@@ -191,14 +191,19 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
   ---- Notice that the Repository will be identified by its NameSpace property, where dots are replaced by underscores.
   ---- So this case produces repository perspectives_domains, identified by pub:https://perspectives.domains/cw_servers_and_repositories/#perspectives_domains
   ------------------------------------------------------------------------------
+  action InitialisePerspectivesRepository
+    for cm:CouchdbServer$Admin
+    in cm:CouchdbServer
+    letA
+      repo <- create role Repositories
+    in
+      NameSpace = "perspectives.domains" for repo
+      AdminEndorses = true for repo
+  
   case CreatePerspectivesDomainsRepository
     aspect mm:Test
 
     context Server filledBy cm:CouchdbServer
-
-    user ReferenceReaders = Server >> binding >> context >> (cm:CouchdbServer$Admin union cm:CouchdbServer$Accounts)
-      perspective on Server
-        only ()
 
     external
       state Success =
@@ -219,28 +224,13 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
       perspective on Server
         only (CreateAndFill)
 
-      -- Same perspective as cm:CouchdbServer$Admin      
-      perspective on Server >> binding >> context >> Repositories
-        all roleverbs
-        props (Repositories$NameSpace, AdminEndorses, IsPublic, AdminLastName) verbs (Consult)
-        props (IsPublic, NameSpace_, HasDatabases) verbs (SetPropertyValue)
-        in object state WithoutExternalDatabase
-          props (AdminEndorses) verbs (SetPropertyValue)
-        in object state CreateDatabases
-          props (IsPublic) verbs (SetPropertyValue)
-        in object state NoNameSpace
-          props (Repositories$NameSpace) verbs (SetPropertyValue, AddPropertyValue)
-
       action RunTest
         letA
           server <- cm:MyCouchdbApp >> CouchdbServers >> binding >> context >>= first
-          repo <- create role cm:CouchdbServer$Repositories in server
         in
           bind server >> extern to Server
-          once settled
-            TestName = "CreatePerspectivesDomainsRepository - create the repository perspectives.domains." for extern
-            NameSpace = "perspectives.domains" for repo
-            AdminEndorses = true for repo
+          TestName = "CreatePerspectivesDomainsRepository - create the repository perspectives.domains." for extern
+          runContextAction mm:InitialisePerspectivesRepository for cm:CouchdbServer$Admin in server      
 
   ------------------------------------------------------------------------------
   ---- CREATE REPOSITORY JOOPRINGELBERG.NL
@@ -250,14 +240,19 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
   ---- Notice that the Repository will be identified by its NameSpace property, where dots are replaced by underscores.
   ---- So this case produces repository joopringelberg_nl, identified by pub:https://joopringelberg.nl/cw_servers_and_repositories/#joopringelberg_nl
   ------------------------------------------------------------------------------
+  action InitialiseJoopringelbergNlRepository
+    for cm:CouchdbServer$Admin
+    in cm:CouchdbServer
+    letA
+      repo <- create role Repositories
+    in
+      NameSpace = "joopringelberg.nl" for repo
+      AdminEndorses = true for repo
+
   case CreateJoopringelbergNlRepository
     aspect mm:Test
 
     context Server filledBy cm:CouchdbServer
-
-    user ReferenceReaders = Server >> binding >> context >> (cm:CouchdbServer$Admin union cm:CouchdbServer$Accounts)
-      perspective on Server
-        only ()
 
     external
       state Success = 
@@ -277,28 +272,13 @@ domain model://joopringelberg.nl#RepositoryTools@1.0
       perspective on Server
         only (CreateAndFill)
 
-      -- Same perspective as cm:CouchdbServer$Admin      
-      perspective on Server >> binding >> context >> Repositories
-        all roleverbs
-        props (Repositories$NameSpace, AdminEndorses, IsPublic, AdminLastName) verbs (Consult)
-        props (IsPublic, NameSpace_, HasDatabases) verbs (SetPropertyValue)
-        in object state WithoutExternalDatabase
-          props (AdminEndorses) verbs (SetPropertyValue)
-        in object state CreateDatabases
-          props (IsPublic) verbs (SetPropertyValue)
-        in object state NoNameSpace
-          props (Repositories$NameSpace) verbs (SetPropertyValue, AddPropertyValue)
-
       action RunTest
         letA
           server <- cm:MyCouchdbApp >> CouchdbServers >> binding >> context >>= first
-          repo <- create role cm:CouchdbServer$Repositories in server
         in
           bind server >> extern to Server
-          once settled
-            TestName = "CreateJoopringelbergNlRepository - create the repository joopringelberg.nl." for extern
-            NameSpace = "joopringelberg.nl" for repo
-            AdminEndorses = true for repo
+          TestName = "CreateJoopringelbergNlRepository - create the repository joopringelberg.nl." for extern
+          runContextAction mm:InitialiseJoopringelbergNlRepository for cm:CouchdbServer$Admin in server
 
   ------------------------------------------------------------------------------
   ---- CREATE BIGBANGSDATABASE
