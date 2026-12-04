@@ -26,7 +26,7 @@ module Perspectives.DomeinCache
   where
 
 import Control.Monad.Cont.Trans (lift)
-import Control.Monad.Except (throwError)
+import Control.Monad.Except (catchError, throwError)
 import Control.Monad.State (StateT, execStateT, get, put) as State
 import Data.Array (head)
 import Data.Either (Either(..))
@@ -39,6 +39,7 @@ import Data.Show (show)
 import Data.TraversableWithIndex (traverseWithIndex)
 import Data.Tuple (Tuple(..))
 import Effect.Aff.AVar (AVar, put, take)
+import Effect.Aff.AVar (empty) as AVar
 import Effect.Aff.Class (liftAff)
 import Effect.Exception (error)
 import Foreign (Foreign)
@@ -54,6 +55,7 @@ import Perspectives.InstanceRepresentation (PerspectRol(..))
 import Perspectives.Logging (traceInstall, traceModel, warnModel)
 import Perspectives.ModelDependencies (build, patch, versionToInstall)
 import Perspectives.Persistence.API (addAttachment, fromBlob, getAttachment, tryGetDocument)
+import Perspectives.Persistence.Types (withFreshVariableBindings)
 import Perspectives.Persistent (forceSaveDomeinFile, getDomeinFile, getPerspectRol, modelDatabaseName, removeEntiteit, saveEntiteit, tryGetPerspectEntiteit, tryRemoveEntiteit, updateRevision)
 import Perspectives.PerspectivesState (domeinCacheRemove, getModelToLoad, getModelUnderCompilation, getTranslationTable, lookupModelUri, setTranslationTable)
 import Perspectives.Representation.CalculatedProperty (CalculatedProperty(..))
@@ -71,6 +73,14 @@ import Simple.JSON (readJSON)
 
 storeDomeinFileInCache :: ModelUri Stable -> DomeinFile Stable -> MonadPerspectives (AVar (DomeinFile Stable))
 storeDomeinFileInCache id df = cacheEntity id df
+
+requestModelLoad :: ModelUri Stable -> MonadPerspectives Unit
+requestModelLoad model = do
+  requests <- getModelToLoad
+  reply <- liftAff AVar.empty
+  liftAff $ put (LoadModel model reply) requests
+  install <- liftAff $ take reply
+  withFreshVariableBindings install
 
 removeDomeinFileFromCache :: ModelUri Stable -> MonadPerspectives Unit
 removeDomeinFileFromCache = void <<< domeinCacheRemove <<< unwrap
@@ -159,27 +169,12 @@ retrieveDomeinFile m@(ModelUri modelUri') = do
           version <- case modelUriVersion modelUri of
             Nothing -> map _.semver <$> getVersionToInstall domeinFileId
             Just v -> pure $ Just v
-          modelToLoadAVar <- getModelToLoad
           traceInstall $ "retrieveDomeinFile' requesting JIT load of: " <> modelUri
-          liftAff $ put (LoadModel (ModelUri ((unversionedModelUri modelUri) <> (maybe "" ((<>) "@") version)))) modelToLoadAVar
-          result <- liftAff $ take modelToLoadAVar
-          traceInstall $ "retrieveDomeinFile' got response from JIT loader for: " <> modelUri
-          -- Now the forking process waits (blocks) until retrieveFromDomeinFile fills it with another LoadModel request.
-          case result of
-            -- We now take up communication with the forked process that actually loads the model:
-            HotLine hotline -> do
-              loadingResult <- liftAff $ take hotline
-              case loadingResult of
-                -- The stop condition for this recursion is tryGetPerspectEntiteit!
-                -- It will now find the model in the local database (but not yet in cache)
-                -- the recursive call will then load the translations table.
-                ModelLoaded -> do
-                  traceInstall $ "retrieveDomeinFile' succesfully JIT loaded model, will proceed to load it: " <> modelUri
-                  retrieveDomeinFile domeinFileId
-                LoadingFailed reason -> throwError (error $ "Cannot get " <> modelUri <> " from a repository. Reason: " <> reason)
-                _ -> throwError (error $ "Model retrieval from repository was not executed for " <> modelUri <> ".")
-            -- This should not happen
-            _ -> throwError (error $ "Unexpected response from the forked model loading process for " <> modelUri <> ". Response is: " <> show result)
+          catchError
+            (requestModelLoad $ ModelUri ((unversionedModelUri modelUri) <> (maybe "" ((<>) "@") version)))
+            \reason -> throwError (error $ "Cannot get " <> modelUri <> " from a repository. Reason: " <> show reason)
+          traceInstall $ "retrieveDomeinFile' succesfully JIT loaded model, will proceed to load it: " <> modelUri
+          retrieveDomeinFile domeinFileId
         -- The model was available in the local database, but as it was not in cache, we have to load the translations.
         Just df -> do
           traceModel $ "retrieveDomeinFile' found model in local database but not in cache: " <> modelUri

@@ -62,6 +62,7 @@ import Test.SidecarUniqueTypeNames (theSuite) as SUTN
 import Test.Persistence.Authentication (theSuite) as PA
 import Test.VariableBindings (theSuite) as VB
 import Test.TransactionQueue (theSuite) as TQ
+import Test.TransactionOwnership (ownershipSuite)
 import Test.VersionedDeltas (theSuite) as VD
 import Test.Lsp.Members (theSuite) as LSPM
 
@@ -97,6 +98,7 @@ main = runTest do
   PA.theSuite
   VB.theSuite -- Variable bindings are private to a fiber
   TQ.theSuite
+  ownershipSuite
   VD.theSuite
   LSPM.theSuite
   IRP.theSuite

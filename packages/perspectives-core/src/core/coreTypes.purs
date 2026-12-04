@@ -40,7 +40,7 @@ module Perspectives.CoreTypes
   , DbName
   , DeltaCache
   , DomeinCache
-  , IndexedResource(..)
+  , module IndexedResource
   , InformedAssumption(..)
   , IntegrityFix(..)
   , IntegrityFixResult(..)
@@ -195,6 +195,7 @@ import Perspectives.Representation.TypeIdentifiers (ContextType, EnumeratedPrope
 import Perspectives.ResourceIdentifiers.Parser (pouchdbDatabaseName)
 import Perspectives.SideCar.PhantomTypedNewtypes (ModelUri, Readable, Stable)
 import Perspectives.Sync.Transaction (Transaction)
+import Perspectives.IndexedResource (IndexedResource(..)) as IndexedResource
 import Perspectives.TransactionQueue (TransactionQueue)
 import Prelude (class Eq, class Monad, class Monoid, class Ord, class Semigroup, class Show, Unit, bind, compare, discard, eq, pure, show, unit, ($), (<$>), (<<<), (<>), (*>), (>>=))
 import Simple.JSON (class ReadForeign, class WriteForeign)
@@ -270,9 +271,6 @@ type PerspectivesExtraState =
   -- Do not confuse with transactionFlag! This member is used for numbering transactions that are sent to peers.
   , transactionNumber :: Int
 
-  -- Indentation level for logging
-  , transactionLevel :: String
-
   , brokerService :: AVar BrokerService
 
   , stompClient :: Maybe StompClient
@@ -304,8 +302,6 @@ type PerspectivesExtraState =
 
   -- We treat the entities as Foreign here and force them to be instances of i in Persistent when we store them into the database.
   , entitiesToBeStored :: Array ResourceToBeStored
-
-  , indexedResourceToCreate :: AVar IndexedResource
 
   , missingResource :: AVar IntegrityFix
 
@@ -510,14 +506,11 @@ type PendingDrainState = { draining :: Boolean, dirty :: Boolean, escalated :: I
 newPendingDrainGuard :: Unit -> PendingDrainGuard
 newPendingDrainGuard _ = unsafePerformEffect (PendingDrainGuard <$> Ref.new { draining: false, dirty: false, escalated: 0, escalatedPeers: 0 })
 
-data JustInTimeModelLoad = LoadModel (ModelUri Stable) | ModelLoaded | LoadingFailed String | Stop | HotLine (AVar JustInTimeModelLoad)
+data JustInTimeModelLoad = LoadModel (ModelUri Stable) (AVar (MonadPerspectives Unit)) | Stop
 
 instance Show JustInTimeModelLoad where
-  show (LoadModel uri) = "LoadModel " <> unwrap uri
-  show ModelLoaded = "ModelLoaded"
-  show (LoadingFailed msg) = "LoadingFailed " <> msg
+  show (LoadModel uri _) = "LoadModel " <> unwrap uri
   show Stop = "Stop"
-  show (HotLine _) = "HotLine <AVar>"
 
 -----------------------------------------------------------
 -- ASSUMPTIONS
@@ -857,13 +850,6 @@ instance ordOrderedDelta :: Ord OrderedDelta where
   compare (OrderedDelta _ i) (OrderedDelta _ j) = compare i j
 
 -----------------------------------------------------------
--- INDEXEDRESOURCE
------------------------------------------------------------
-data IndexedResource
-  = IndexedContext ContextInstance String
-  | IndexedRole RoleInstance String
-
------------------------------------------------------------
 -- CLASS CACHEABLE
 -----------------------------------------------------------
 class (Identifiable v i, Revision v, Newtype i String) <= Cacheable v i | v -> i, i -> v where
@@ -891,7 +877,7 @@ class (Cacheable v i, WriteForeign v, ReadForeign v) <= Persistent v i | i -> v,
   resourceIdToBeStored :: i -> ResourceToBeStored
   typeOfInstance :: i -> ResourceToBeStored
 
-data IntegrityFix = Missing ResourceToBeStored (AVar IntegrityFixResult) | StopFixing
+data IntegrityFix = Missing ResourceToBeStored (AVar (MonadPerspectives IntegrityFixResult)) | StopFixing
 
 data IntegrityFixResult = FixRestored | FixUnavailable | FixFailed String
 

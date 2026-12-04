@@ -29,9 +29,8 @@ import Control.Monad.Reader (ReaderT(..), runReaderT)
 import Data.Array (cons)
 import Data.List (elem)
 import Data.Map (Map, empty, insert, lookup, values) as Map
-import Data.Maybe (Maybe(..), isJust)
+import Data.Maybe (Maybe(..), isJust, maybe)
 import Data.Nullable (null)
-import Data.String (Pattern(..), stripSuffix)
 import Effect (Effect)
 import Effect.Aff.AVar (AVar, put, read, take, tryRead)
 import Effect.Aff.Class (liftAff)
@@ -42,13 +41,13 @@ import Foreign.Object (Object, empty, singleton)
 import Foreign.Object (lookup, insert, delete) as OBJ
 import LRUCache (Cache, clear, defaultCreateOptions, defaultGetOptions, delete, get, newCache, set)
 import Perspectives.AMQP.Stomp (StompClient, createStompClient)
-import Perspectives.CoreTypes (AssumptionRegister, BrokerService, ContextInstances, DeltaCache, DomeinCache, IndexedResource, IntegrityFix, JustInTimeModelLoad, LogConfig, LogLevel(..), LogTopic, MonadPerspectives, PerspectivesState, QueryInstances, RepeatingTransaction, ResourceDeltasCache, ResourceVersionCache, RolInstances, RoleInstanceDeltasCache, RuntimeOptions, TranslationTable, TypeFix, Warning, invalidateRoleNormalisationCache, newPendingDrainGuard, newPendingSettledStack, removeInternally)
+import Perspectives.CoreTypes (AssumptionRegister, BrokerService, ContextInstances, DeltaCache, DomeinCache, IntegrityFix, JustInTimeModelLoad, LogConfig, LogLevel(..), LogTopic, MonadPerspectives, PerspectivesState, QueryInstances, RepeatingTransaction, ResourceDeltasCache, ResourceVersionCache, RolInstances, RoleInstanceDeltasCache, RuntimeOptions, TranslationTable, TypeFix, Warning, invalidateRoleNormalisationCache, newPendingDrainGuard, newPendingSettledStack, removeInternally)
 import Perspectives.DomeinFile (DomeinFile)
 import Perspectives.Instances.Environment (Environment, _pushFrame, addVariable, lookup) as ENV
 import Perspectives.Logging.DefaultLevels (defaultLogLevels)
 import Perspectives.Persistence.API (PouchdbUser)
 import Perspectives.Persistence.State (getSystemIdentifier)
-import Perspectives.Persistence.Types (Credential(..), MonadPouchdb(..), variableBindingsRef)
+import Perspectives.Persistence.Types (Credential(..), MonadPouchdb(..), transactionScope, variableBindingsRef)
 import Perspectives.Representation.InstanceIdentifiers (PerspectivesUser(..), RoleInstance)
 import Perspectives.ResourceIdentifiers (createDefaultIdentifier)
 import Perspectives.SideCar.PhantomTypedNewtypes (ModelUri(..), Readable, Stable)
@@ -62,13 +61,12 @@ newPerspectivesState
   -> AVar JustInTimeModelLoad
   -> RuntimeOptions
   -> AVar BrokerService
-  -> AVar IndexedResource
   -> AVar IntegrityFix
   -> AVar TypeFix
   -> AVar Boolean
   -> String
   -> PerspectivesState
-newPerspectivesState uinfo transFlag transactionWithTiming modelToLoad runtimeOptions brokerService indexedResourceToCreate missingResource typeToBeFixed userIntegrityChoiceAVar currentLanguage =
+newPerspectivesState uinfo transFlag transactionWithTiming modelToLoad runtimeOptions brokerService missingResource typeToBeFixed userIntegrityChoiceAVar currentLanguage =
   { rolInstances: newCache defaultCreateOptions
   , contextInstances: newCache defaultCreateOptions
   , domeinCache: newCache defaultCreateOptions
@@ -90,7 +88,6 @@ newPerspectivesState uinfo transFlag transactionWithTiming modelToLoad runtimeOp
   , post: Nothing
   , developmentRepository: "http://127.0.0.1:5984/repository/"
   , transactionNumber: 0
-  , transactionLevel: ""
   , brokerService
   , stompClient: Nothing
   , stompClientFactory: createStompClient
@@ -105,7 +102,6 @@ newPerspectivesState uinfo transFlag transactionWithTiming modelToLoad runtimeOp
   , publicRolesJustLoaded: []
   , runtimeOptions
   , entitiesToBeStored: []
-  , indexedResourceToCreate
   , missingResource
   , userIntegrityChoice: userIntegrityChoiceAVar
   , currentLanguage
@@ -209,19 +205,7 @@ nextTransactionNumber = do
 
 -- | Increases with two spaces every time we run an embedded transaction.
 transactionLevel :: MonadPerspectives String
-transactionLevel = gets _.transactionLevel
-
--- | Increases the transaction level with two spaces.
-increaseTransactionLevel :: MonadPerspectives Unit
-increaseTransactionLevel = modify \s -> s { transactionLevel = s.transactionLevel <> "  " }
-
--- | Decreases the transaction level with two spaces.
-decreaseTransactionLevel :: MonadPerspectives Unit
-decreaseTransactionLevel = modify \s -> s
-  { transactionLevel = case stripSuffix (Pattern "  ") s.transactionLevel of
-      Just s' -> s'
-      Nothing -> ""
-  }
+transactionLevel = map (maybe "" _.level) transactionScope
 
 getBrokerService :: MonadPerspectives BrokerService
 getBrokerService = gets _.brokerService >>= liftAff <<< read
@@ -272,9 +256,6 @@ getPublicRolesJustLoaded = gets _.publicRolesJustLoaded
 
 clearPublicRolesJustLoaded :: MonadPerspectives Unit
 clearPublicRolesJustLoaded = modify \s -> s { publicRolesJustLoaded = [] }
-
-getIndexedResourceToCreate :: MonadPerspectives (AVar IndexedResource)
-getIndexedResourceToCreate = gets _.indexedResourceToCreate
 
 getMissingResource :: MonadPerspectives (AVar IntegrityFix)
 getMissingResource = gets _.missingResource

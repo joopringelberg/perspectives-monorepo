@@ -88,7 +88,7 @@ import Perspectives.Parsing.Messages (PerspectivesError(..))
 import Perspectives.Persistence.API (AttachmentName, AuthoritySource(..), MonadPouchdb, addDocument, deleteDocument, ensureAuthentication, getDocument, isOffLine, retrieveDocumentVersion, startsWithDatabaseEndpoint)
 import Perspectives.Persistence.API (addAttachment) as P
 import Perspectives.Persistence.State (getSystemIdentifier)
-import Perspectives.Persistence.Types (resourceRepairAllowed)
+import Perspectives.Persistence.Types (resourceRepairAllowed, withFreshVariableBindings)
 import Perspectives.PerspectivesState (getMissingResource)
 import Perspectives.Representation.Class.Cacheable (Revision_, cacheEntity, changeRevision, readEntiteitFromCache, rev, setRevision, takeEntiteitFromCache, tryReadEntiteitFromCache)
 import Perspectives.Representation.Class.Identifiable (identifier, identifier_)
@@ -222,7 +222,8 @@ fetchEntiteit tryToFix id = ensureAuthentication (Resource $ unwrap id) \_ ->
           missingResourceAVar <- getMissingResource
           response <- liftAff empty
           liftAff $ put (Missing (typeOfInstance id) response) missingResourceAVar
-          result <- liftAff $ take response
+          repair <- liftAff $ take response
+          result <- withFreshVariableBindings repair
           case result of
             FixRestored -> do
               warnResource ("fetchEntiteit: resource " <> unwrap id <> " restored successfully, retrying fetch.")

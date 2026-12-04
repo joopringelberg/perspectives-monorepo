@@ -27,26 +27,29 @@ import Prelude
 import Control.Alt (class Alt, (<|>))
 import Control.Plus (class Plus)
 import Control.Parallel.Class (class Parallel, parallel, sequential)
-import Control.Monad.Error.Class (class MonadError, class MonadThrow)
+import Control.Monad.Error.Class (class MonadError, class MonadThrow, throwError)
 import Control.Monad.Except (runExcept)
 import Control.Monad.Reader (ReaderT(..), asks, runReaderT, withReaderT, class MonadAsk, class MonadReader)
 import Control.Monad.Rec.Class (class MonadRec)
 import Data.Either (Either(..))
-import Data.Maybe (Maybe, maybe)
+import Data.Maybe (Maybe(..), maybe)
 import Data.Newtype (class Newtype)
 import Effect (Effect)
 import Effect.AVar (AVar)
-import Effect.Aff (Aff, Error, ParAff)
-import Effect.Aff.AVar (new)
+import Effect.Aff (Aff, Error, ParAff, bracket)
+import Effect.Aff.AVar (new, put, tryTake)
+import Effect.Aff.AVar (read) as AVar
 import Effect.Aff.Class (class MonadAff)
 import Effect.Class (class MonadEffect, liftEffect)
 import Effect.Ref (Ref)
-import Effect.Ref (new, read) as Ref
+import Effect.Ref (new, read, write) as Ref
+import Effect.Exception (error)
 import Foreign (Foreign, MultipleErrors)
 import Foreign.Object (Object, empty, singleton)
 import Perspectives.Couchdb.Revision (Revision_)
 import Perspectives.Instances.Environment (Environment)
 import Perspectives.Instances.Environment (_pushFrame, empty) as ENV
+import Perspectives.Performance (timed)
 import Perspectives.Representation.InstanceIdentifiers (PerspectivesUser)
 import Simple.JSON (read, readImpl, readJSON', write, E)
 
@@ -127,6 +130,11 @@ encodePouchdbUser' = write
 -- | The query/action variable bindings (e.g. `currentcontext`, `currentactor`, letA variables).
 type VariableBindings = Environment (Array String)
 
+type TransactionScope =
+  { active :: Ref Boolean
+  , level :: String
+  }
+
 -- | The reader context of MonadPouchdb.
 -- | `state` is shared by all fibers that run against the same PDR.
 -- | `variableBindings` is private to a single run of MonadPouchdb (see `runMonadPouchdbWithState`),
@@ -136,6 +144,7 @@ type PouchdbContext f =
   { state :: AVar (PouchdbState f)
   , variableBindings :: Ref VariableBindings
   , resourceRepairAllowed :: Boolean
+  , transactionScope :: Maybe TransactionScope
   }
 
 -- | A newtype over ReaderT (PouchdbContext f) Aff.
@@ -193,7 +202,45 @@ runMonadPouchdbWithState :: forall f a. MonadPouchdb f a -> AVar (PouchdbState f
 runMonadPouchdbWithState (MonadPouchdb mp) state = do
   -- ENV.empty is a single, shared JS object that ENV.addVariable mutates in place; hence a fresh frame.
   variableBindings <- liftEffect $ Ref.new (ENV._pushFrame ENV.empty)
-  runReaderT mp { state, variableBindings, resourceRepairAllowed: true }
+  runReaderT mp { state, variableBindings, resourceRepairAllowed: true, transactionScope: Nothing }
+
+transactionScope :: forall f. MonadPouchdb f (Maybe TransactionScope)
+transactionScope = MonadPouchdb (asks _.transactionScope)
+
+-- | Only the outer owner acquires/releases the flag; awaited nested work keeps its ownership.
+withTransactionOwnership :: forall f a. AVar Boolean -> MonadPouchdb f a -> MonadPouchdb f a
+withTransactionOwnership flag (MonadPouchdb action) = MonadPouchdb $ ReaderT \context ->
+  case context.transactionScope of
+    Just scope -> do
+      active <- liftEffect $ Ref.read scope.active
+      unless active $ throwError $ error "Cannot reuse a completed transaction scope."
+      runReaderT action context { transactionScope = Just scope { level = scope.level <> "  " } }
+    Nothing ->
+      let
+        acquire = do
+          available <- tryTake flag
+          case available of
+            Nothing -> pure Nothing
+            Just _ -> do
+              active <- liftEffect $ Ref.new true
+              pure $ Just { active, level: "" }
+        release Nothing = pure unit
+        release (Just scope) = do
+          liftEffect $ Ref.write false scope.active
+          put true flag
+        run = do
+          -- Waiting is cancellable; acquisition after the read is atomic and non-blocking.
+          void $ timed "transaction.flag.wait" "" $ AVar.read flag
+          bracket acquire release case _ of
+            Nothing -> run
+            Just scope -> runReaderT action context { transactionScope = Just scope }
+      in
+        run
+
+withFreshVariableBindings :: forall f a. MonadPouchdb f a -> MonadPouchdb f a
+withFreshVariableBindings (MonadPouchdb action) = MonadPouchdb $ ReaderT \context -> do
+  variableBindings <- liftEffect $ Ref.new (ENV._pushFrame ENV.empty)
+  runReaderT action context { variableBindings = variableBindings }
 
 -- | The Ref holding the variable bindings of the current run of MonadPouchdb.
 variableBindingsRef :: forall f. MonadPouchdb f (Ref VariableBindings)
@@ -202,7 +249,7 @@ variableBindingsRef = MonadPouchdb (asks _.variableBindings)
 resourceRepairAllowed :: forall f. MonadPouchdb f Boolean
 resourceRepairAllowed = MonadPouchdb (asks _.resourceRepairAllowed)
 
--- | Restoration must not wait for another request to the same serial repair worker.
+-- | Restoration must not recursively repair resources whose construction is also missing.
 withoutResourceRepair :: forall f a. MonadPouchdb f a -> MonadPouchdb f a
 withoutResourceRepair (MonadPouchdb action) =
   MonadPouchdb (withReaderT (\context -> context { resourceRepairAllowed = false }) action)

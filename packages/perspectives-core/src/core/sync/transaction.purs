@@ -43,6 +43,7 @@ import Perspectives.ApiTypes (CorrelationIdentifier)
 import Perspectives.Couchdb.Revision (class Revision)
 import Perspectives.Data.EncodableMap as ENCMAP
 import Perspectives.ModelDependencies (sysUser)
+import Perspectives.IndexedResource (IndexedResource)
 import Perspectives.Representation.InstanceIdentifiers (ContextInstance, PerspectivesUser, RoleInstance)
 import Perspectives.Representation.TypeIdentifiers (EnumeratedRoleType(..), RoleType(..))
 import Perspectives.ScheduledAssignment (ScheduledAssignment, StateEvaluation)
@@ -80,6 +81,7 @@ newtype Transaction = Transaction
       , createdContexts :: Array ContextInstance
       -- Used in runEntryAndExitActions to enter the root state of a new context.
       , createdRoles :: Array RoleInstance
+      , indexedResources :: Array IndexedResource
       -- No Delta and no InvertedQueryResult (leading to state evaluation) should be constructed using one of the
       -- resources in the next two members.
       -- No state condition should depend on them either, but we do not have a mechanism to compute state conditions
@@ -181,6 +183,7 @@ instance ReadForeign Transaction where
       , modelsToBeRemoved: []
       , createdContexts: []
       , createdRoles: []
+      , indexedResources: []
       , untouchableRoles: []
       , untouchableContexts: []
       , userRoleBottoms: MAP.empty
@@ -228,6 +231,7 @@ createTransaction authoringRole sharing =
       , modelsToBeRemoved: []
       , createdContexts: []
       , createdRoles: []
+      , indexedResources: []
       , untouchableContexts: []
       , untouchableRoles: []
       , userRoleBottoms: MAP.empty
@@ -268,6 +272,7 @@ isEmptyTransaction (Transaction tr) =
     && null tr.modelsToBeRemoved
     && null tr.createdContexts
     && null tr.createdRoles
+    && null tr.indexedResources
 
 newtype UninterpretedTransactionForPeer = UninterpretedTransactionForPeer Foreign
 

@@ -48,15 +48,14 @@ import Effect.Ref (Ref)
 import Effect.Ref (new, read, write) as Ref
 import Effect.Unsafe (unsafePerformEffect)
 import Foreign (Foreign)
-import Foreign.Object (fromFoldable, singleton)
+import Foreign.Object (fromFoldable)
 import IDBKeyVal (clear, idbGet, idbSet)
 import Main.RecompileBasicModels (addIndexedNames)
 import Perspectives.AMQP.IncomingPost (retrieveBrokerService, incomingPost)
 import Perspectives.Api (resumeApi, setupApi) as API
-import Perspectives.ApiTypes (PropertySerialization(..), RolSerialization(..))
 import Perspectives.Assignment.Update (setProperty)
 import Perspectives.Authenticate (getPrivateKey, getTransportPrivateKey)
-import Perspectives.CoreTypes (IndexedResource(..), IntegrityFix(..), IntegrityFixResult(..), JustInTimeModelLoad(..), LogLevel(..), LogTopic(..), MonadPerspectivesTransaction, PerspectivesState, RepeatingTransaction(..), RuntimeOptions, MonadPerspectives, (##=), (##>>))
+import Perspectives.CoreTypes (IntegrityFix(..), IntegrityFixResult(..), JustInTimeModelLoad(..), LogLevel(..), LogTopic(..), MonadPerspectivesTransaction, PerspectivesState, RepeatingTransaction(..), RuntimeOptions, MonadPerspectives, (##=), (##>>))
 import Perspectives.Couchdb (SecurityDocument(..))
 import Perspectives.DataUpgrade (runDataUpgrades)
 import Perspectives.DataUpgrade.RecompileLocalModels as RECOMPILE
@@ -66,10 +65,9 @@ import Perspectives.Extern.Couchdb (addModelToLocalStore, isInitialLoad)
 import Perspectives.Extern.Utilities (pdrVersion)
 import Perspectives.External.CoreModules (addAllExternalFunctions)
 import Perspectives.Identifiers (buitenRol)
-import Perspectives.Instances.Builders (createAndAddRoleInstance)
 import Perspectives.Instances.ObjectGetters (context, externalRole)
 import Perspectives.Logging (debugInstall, pdrLog)
-import Perspectives.ModelDependencies (backupAutomatically, indexedContext, indexedContextName, indexedRole, indexedRoleName, onStartUp, sysUser, userWithCredentialsAuthorizedDomain, userWithCredentialsPassword, userWithCredentialsUsername)
+import Perspectives.ModelDependencies (backupAutomatically, onStartUp, sysUser, userWithCredentialsAuthorizedDomain, userWithCredentialsPassword, userWithCredentialsUsername)
 import Perspectives.ModelTranslation (getCurrentLanguageFromIDB)
 import Perspectives.ModelUpgrade (runModelUpgrades)
 import Perspectives.Names (getMySystem)
@@ -163,7 +161,6 @@ runPDR_ usr rawPouchdbUser options callback = do
       brokerService <- empty
       transactionWithTiming <- empty
       modelToLoad <- empty
-      indexedResourceToCreate <- empty
       missingResource <- empty
       typeToBeFixed <- empty
       userIntegrityChoice <- empty
@@ -181,7 +178,6 @@ runPDR_ usr rawPouchdbUser options callback = do
                 modelToLoad
                 options
                 brokerService
-                indexedResourceToCreate
                 missingResource
                 typeToBeFixed
                 userIntegrityChoice
@@ -201,15 +197,13 @@ runPDR_ usr rawPouchdbUser options callback = do
       void $ forkAff $ forkTimedTransactions transactionWithTiming state
 
       -- Fork aff to load models just in time.
-      void $ forkAff $ forkJustInTimeModelLoader modelToLoad state
+      void $ forkAff $ forkJustInTimeModelLoader modelToLoad
 
       -- Fork aff to restore referential integrity
-      void $ forkAff $ forkReferentialIntegrityFixer missingResource state
+      void $ forkAff $ forkReferentialIntegrityFixer missingResource
 
       -- Fork aff to save to the database
       void $ forkAff $ forkDatabasePersistence state
-
-      void $ forkAff $ forkCreateIndexedResources indexedResourceToCreate state
 
       -- Start by running data upgrades. We need the private key now if we want to make changes to data!
       runPerspectivesWithState
@@ -532,104 +526,47 @@ backupUserDatabases url = do
       )
       \e -> logPerspectivesError $ Custom $ "Could not back up database " <> source <> ": " <> show e
 
-forkCreateIndexedResources :: AVar IndexedResource -> AVar PerspectivesState -> Aff Unit
-forkCreateIndexedResources av state = do
-  -- take the contents of the AVar that holds an IndexedResource
-  ir <- read av
-  (try $ runPerspectivesWithState (create ir) state) >>=
-    case _ of
-      Left e -> do
-        logPerspectivesError (Custom $ "Error on creating indexedResource : " <> show e)
-        void $ take av
-      Right _ -> void $ take av
-  forkCreateIndexedResources av state
-  where
-  create :: IndexedResource -> MonadPerspectives Unit
-  create ir = case ir of
-    IndexedContext (ContextInstance cid) iName -> do
-      mysystem <- getMySystem
-      void $ runEmbeddedIfNecessary
-        false -- We do not share IndexedRole or IndexedContext.
-        (ENR $ EnumeratedRoleType sysUser)
-        ( createAndAddRoleInstance (EnumeratedRoleType indexedContext) mysystem
-            ( RolSerialization
-                { id: Nothing
-                , binding: Just $ buitenRol cid
-                , properties: PropertySerialization (singleton indexedContextName [ iName ])
-                }
-            )
-        )
-    IndexedRole (RoleInstance rid) iName -> do
-      mysystem <- getMySystem
-      void $ runEmbeddedIfNecessary
-        false
-        (ENR $ EnumeratedRoleType sysUser)
-        ( createAndAddRoleInstance (EnumeratedRoleType indexedRole) mysystem
-            ( RolSerialization
-                { id: Nothing
-                , binding: Just rid
-                , properties: PropertySerialization (singleton indexedRoleName [ iName ])
-                }
-            )
-        )
-
-forkJustInTimeModelLoader :: AVar JustInTimeModelLoad -> AVar PerspectivesState -> Aff Unit
-forkJustInTimeModelLoader modelToLoadAVar state = run
+forkJustInTimeModelLoader :: AVar JustInTimeModelLoad -> Aff Unit
+forkJustInTimeModelLoader modelToLoadAVar = run
   where
   run :: Aff Unit
   run = do
     modelLoad <- take modelToLoadAVar
     case modelLoad of
-      LoadModel dfId -> do
-        -- Create an AVar for communication between the requester and the fiber we'll fork shortly:
-        hotline <- empty
-        -- Return the hotline to the requester:
-        put (HotLine hotline) modelToLoadAVar
-        -- now fork a process that will actually load the model (and it will use the HotLine to 
-        -- return the results to the requester):
-        loadingProcess <- forkAff $ do
-          runPerspectivesWithState
-            ( runEmbeddedIfNecessary
-                doNotShareWithPeers
-                (ENR $ EnumeratedRoleType sysUser)
-                ( do
-                    lift $ debugInstall $ "Will just-in-time load " <> show dfId
-                    void $ addModelToLocalStore dfId isInitialLoad
-                )
-            )
-            state
-          -- Report back to retrieveDomeinFile on the Aff level, i.e. when the embedded loading on the level of
-          -- MonadPerspectives has been run.
-          liftAff $ put ModelLoaded hotline
-        catchError (joinFiber loadingProcess)
-          \e -> do
-            logPerspectivesError $ Custom $ "Embedded (just in time) model load failed, because: " <> show e
-            liftAff $ put (LoadingFailed $ show e) hotline
-        -- and repeat
+      LoadModel dfId reply -> do
+        -- The requester executes this computation, retaining its ownership and cancellation.
+        put
+          ( catchError
+              ( runEmbeddedIfNecessary doNotShareWithPeers (ENR $ EnumeratedRoleType sysUser) do
+                  lift $ debugInstall $ "Will just-in-time load " <> show dfId
+                  void $ addModelToLocalStore dfId isInitialLoad
+              )
+              \e -> do
+                liftAff $ logPerspectivesError $ Custom $ "Just-in-time model load failed, because: " <> show e
+                throwError e
+          )
+          reply
         run
       Stop -> pure unit
-      -- Other cases should not happen; we just ignore them here.
-      _ -> run
 
-forkReferentialIntegrityFixer :: AVar IntegrityFix -> AVar PerspectivesState -> Aff Unit
-forkReferentialIntegrityFixer missingResourceAVar state = run
+forkReferentialIntegrityFixer :: AVar IntegrityFix -> Aff Unit
+forkReferentialIntegrityFixer missingResourceAVar = run
   where
   run :: Aff Unit
   run = do
     integrityFix <- take missingResourceAVar
     case integrityFix of
       Missing missingResource hotline -> do
-        result <- try $ runPerspectivesWithState (fixReferences missingResource) state
-        case result of
-          Left e -> do
-            logPerspectivesError $ Custom $ "Fixing referential integrity failed, because: " <> show e
-            liftAff $ put (FixFailed $ show e) hotline
-          -- Report back to the caller on the Aff level, i.e. when the fixing on the level of
-          -- MonadPerspectives has been executed.
-          Right restored ->
-            if restored then liftAff $ put FixRestored hotline
-            else liftAff $ put FixUnavailable hotline
-        -- and repeat
+        put
+          ( do
+              result <- try $ fixReferences missingResource
+              case result of
+                Left e -> do
+                  liftAff $ logPerspectivesError $ Custom $ "Fixing referential integrity failed, because: " <> show e
+                  pure $ FixFailed $ show e
+                Right restored -> pure $ if restored then FixRestored else FixUnavailable
+          )
+          hotline
         run
       -- This we never send, currently.
       StopFixing -> pure unit
@@ -662,7 +599,6 @@ createAccount_ pouchdbUser runtimeOptions maybeIdentityDocument = do
   brokerService <- empty
   transactionWithTiming <- empty
   modelToLoad <- empty
-  indexedResourceToCreate <- empty
   missingResource <- empty
   typeToBeFixed <- empty
   userIntegrityChoice <- empty
@@ -673,7 +609,6 @@ createAccount_ pouchdbUser runtimeOptions maybeIdentityDocument = do
     modelToLoad
     runtimeOptions
     brokerService
-    indexedResourceToCreate
     missingResource
     typeToBeFixed
     userIntegrityChoice
@@ -684,13 +619,11 @@ createAccount_ pouchdbUser runtimeOptions maybeIdentityDocument = do
     put choice s.userIntegrityChoice
 
   -- Fork aff to load models just in time.
-  void $ forkAff $ forkJustInTimeModelLoader modelToLoad state
+  void $ forkAff $ forkJustInTimeModelLoader modelToLoad
   -- Fork aff to restore referential integrity (captured so we can kill it when done).
-  integrityFiber <- forkAff $ forkReferentialIntegrityFixer missingResource state
+  integrityFiber <- forkAff $ forkReferentialIntegrityFixer missingResource
   -- Fork aff to save to the database (captured so we can kill it when done).
   persistenceFiber <- forkAff $ forkDatabasePersistence state
-  -- Fork aff to create indexed roles and contexts (captured so we can kill it when done).
-  indexedResourceFiber <- forkAff $ forkCreateIndexedResources indexedResourceToCreate state
 
   -- Set up.
   runPerspectivesWithState
@@ -710,7 +643,6 @@ createAccount_ pouchdbUser runtimeOptions maybeIdentityDocument = do
   let done = error "createAccount_ complete"
   killFiber done integrityFiber
   killFiber done persistenceFiber
-  killFiber done indexedResourceFiber
 
 reCreateInstances :: Foreign -> RuntimeOptions -> (Boolean -> Effect Unit) -> Effect Unit
 reCreateInstances rawPouchdbUser options callback = void $ runAff handler
@@ -722,7 +654,6 @@ reCreateInstances rawPouchdbUser options callback = void $ runAff handler
         brokerService <- empty
         transactionWithTiming <- empty
         modelToLoad <- empty
-        indexedResourceToCreate <- empty
         missingResource <- empty
         typeToBeFixed <- empty
         userIntegrityChoice <- empty
@@ -733,14 +664,11 @@ reCreateInstances rawPouchdbUser options callback = void $ runAff handler
           modelToLoad
           options
           brokerService
-          indexedResourceToCreate
           missingResource
           typeToBeFixed
           userIntegrityChoice
-        -- Fork aff to create indexed roles and contexts.
-        void $ forkAff $ forkCreateIndexedResources indexedResourceToCreate state
         -- Fork aff to restore referential integrity
-        void $ forkAff $ forkReferentialIntegrityFixer missingResource state
+        void $ forkAff $ forkReferentialIntegrityFixer missingResource
         -- Register the function that delivers user integrity choices from the frontend.
         liftEffect $ Proxy.registerPutUserIntegrityChoice \choice -> launchAff_ do
           s <- read state
@@ -781,7 +709,6 @@ resetAccount usr rawPouchdbUser options callback = void $ runAff handler
         brokerService <- empty
         transactionWithTiming <- empty
         modelToLoad <- empty
-        indexedResourceToCreate <- empty
         missingResource <- empty
         typeToBeFixed <- empty
         userIntegrityChoice <- empty
@@ -792,7 +719,6 @@ resetAccount usr rawPouchdbUser options callback = void $ runAff handler
           modelToLoad
           options
           brokerService
-          indexedResourceToCreate
           missingResource
           typeToBeFixed
           userIntegrityChoice
@@ -892,7 +818,6 @@ removeAccount usr rawPouchdbUser callback = void $ runAff handler
         transactionWithTiming <- empty
         modelToLoad <- empty
         typeToBeFixed <- empty
-        indexedResourceToCreate <- empty
         missingResource <- empty
         userIntegrityChoice <- empty
         state <- getCurrentLanguageFromIDB >>= new <<< newPerspectivesState
@@ -902,7 +827,6 @@ removeAccount usr rawPouchdbUser callback = void $ runAff handler
           modelToLoad
           defaultRuntimeOptions
           brokerService
-          indexedResourceToCreate
           missingResource
           typeToBeFixed
           userIntegrityChoice
@@ -940,7 +864,6 @@ recompileLocalModels rawPouchdbUser callback = void $ runAff handler
         brokerService <- empty
         transactionWithTiming <- empty
         modelToLoad <- empty
-        indexedResourceToCreate <- empty
         missingResource <- empty
         typeToBeFixed <- empty
         userIntegrityChoice <- empty
@@ -951,7 +874,6 @@ recompileLocalModels rawPouchdbUser callback = void $ runAff handler
           modelToLoad
           defaultRuntimeOptions
           brokerService
-          indexedResourceToCreate
           missingResource
           typeToBeFixed
           userIntegrityChoice
@@ -1079,7 +1001,6 @@ recoverFromRecoveryPoint rawPouchdbUser callback = void $ runAff handler
         brokerService <- empty
         transactionWithTiming <- empty
         modelToLoad <- empty
-        indexedResourceToCreate <- empty
         missingResource <- empty
         typeToBeFixed <- empty
         userIntegrityChoice <- empty
@@ -1090,7 +1011,6 @@ recoverFromRecoveryPoint rawPouchdbUser callback = void $ runAff handler
           modelToLoad
           defaultRuntimeOptions
           brokerService
-          indexedResourceToCreate
           missingResource
           typeToBeFixed
           userIntegrityChoice

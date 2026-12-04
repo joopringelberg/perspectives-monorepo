@@ -30,6 +30,7 @@ import Perspectives.CoreTypes (ResourceToBeStored(..))
 import Perspectives.Couchdb.Revision (changeRevision, rev)
 import Perspectives.Data.EncodableMap as EM
 import Perspectives.InstanceRepresentation (PerspectContext(..), PerspectRol(..))
+import Perspectives.ModelDependencies (sysUser)
 import Perspectives.Parsing.Arc.PhaseThree (trueCondition)
 import Perspectives.Persistence.API (addDocument, addDocumentImpl, deleteDatabase, getDocumentWithConflictsImpl, withDatabase, withForce)
 import Perspectives.Persistence.DeltaStore (storeDeltaFromSignedDelta)
@@ -48,7 +49,7 @@ import Perspectives.Representation.Perspective (Perspective(..), StateSpec(..))
 import Perspectives.Representation.State (StateFulObject(..), constructState)
 import Perspectives.Representation.Verbs (RoleVerb(..), RoleVerbList(..))
 import Perspectives.Representation.TypeIdentifiers (EnumeratedRoleType(..), RoleType(..), StateIdentifier(..))
-import Perspectives.RunMonadPerspectivesTransaction (computeStateEvaluations)
+import Perspectives.RunMonadPerspectivesTransaction (computeStateEvaluations, runMonadPerspectivesTransaction')
 import Perspectives.RunPerspectives (runPerspectivesWithState, runPerspectivesWithoutCouchdb)
 import Perspectives.ScheduledAssignment (StateEvaluation(..))
 import Perspectives.Sync.InvertedQueryResult (InvertedQueryResult(..))
@@ -164,7 +165,7 @@ theSuite = suite "Persistence recovery" do
       state <- ask
       requests <- getMissingResource
       liftAff $ bracket
-        (forkAff $ forkReferentialIntegrityFixer requests state)
+        (forkAff $ forkReferentialIntegrityFixer requests)
         (killFiber $ error "Integrity-fixer regression test finished")
         \_ -> flip runPerspectivesWithState state do
           let missing = [ ContextInstance "def:#missing-one", ContextInstance "def:#missing-two" ]
@@ -176,6 +177,24 @@ theSuite = suite "Persistence recovery" do
             Left failure -> do
               assert "Each caller must receive its own resource identifier" $ contains (Pattern $ unwrap context) (message failure)
               assert "Unavailable evidence must not be reported as deletion" $ contains (Pattern "references are retained") (message failure)
+
+  test "awaits missing-resource repair inside an owning transaction without deadlock" $ withinRepairTimeout do
+    runPerspectivesWithoutCouchdb "transactional-resource-recovery" do
+      state <- ask
+      requests <- getMissingResource
+      liftAff $ bracket
+        (forkAff $ forkReferentialIntegrityFixer requests)
+        (killFiber $ error "Transactional integrity-fixer regression test finished")
+        \_ -> flip runPerspectivesWithState state do
+          result <- runMonadPerspectivesTransaction' true (ENR $ EnumeratedRoleType sysUser)
+            $ lift
+            $ try
+            $ getPerspectContext
+            $ ContextInstance "def:#missing-inside-transaction"
+          liftAff $ case result of
+            Right _ -> assert "Missing construction must not be reported as restored" false
+            Left failure -> assert "The request must report unavailability rather than wait behind its parent" $
+              contains (Pattern "references are retained") (message failure)
 
   test "fails nested restoration lookups without waiting for another repair request" $ withinRepairTimeout do
     runPerspectivesWithoutCouchdb "nested-resource-recovery" do

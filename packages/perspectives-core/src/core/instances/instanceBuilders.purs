@@ -51,8 +51,6 @@ import Data.Show (show)
 import Data.Traversable (for, traverse)
 import Data.TraversableWithIndex (forWithIndex)
 import Data.Tuple (Tuple(..), snd)
-import Effect.Aff.AVar (put)
-import Effect.Aff.Class (liftAff)
 import Foreign.Object (empty, insert)
 import Perspectives.ApiTypes (ContextSerialization(..), PropertySerialization(..), RolSerialization(..))
 import Perspectives.Assignment.SerialiseAsDeltas (noNewPeer, serialisedAsDeltasFor)
@@ -71,7 +69,7 @@ import Perspectives.Names (expandDefaultNamespaces, getMySystem, lookupIndexedCo
 import Perspectives.Parsing.Messages (PerspectivesError)
 import Perspectives.Persistence.PropertyHistoryStore (storeLocalDeltaWithHistory)
 import Perspectives.Persistent (saveEntiteit, tryGetPerspectEntiteit)
-import Perspectives.PerspectivesState (getIndexedResourceToCreate)
+import Perspectives.Sync.Transaction (Transaction(..))
 import Perspectives.Query.UnsafeCompiler (getRoleInstances)
 import Perspectives.Representation.Class.Cacheable (ContextType(..), EnumeratedPropertyType(..), EnumeratedRoleType(..), cacheEntity)
 import Perspectives.Representation.Class.PersistentType (getEnumeratedRole)
@@ -259,11 +257,8 @@ createAndAddRoleInstance_ roleType@(EnumeratedRoleType rtype) contextId (RolSeri
 
 scheduleIndexedResourceCreation :: IndexedResource -> MonadPerspectivesTransaction Unit
 scheduleIndexedResourceCreation ir = do
-  -- Fetch the AVar that holds the IndexedResource to create
-  av <- lift $ getIndexedResourceToCreate
-  -- Put the resource into it. Notice that this blocks; however, there is a fiber continuously waiting 
-  -- and it will take the IndexedResourece out of the AVar as soon as possible.
-  liftAff $ put ir av
+  modify \(Transaction transaction) ->
+    Transaction transaction { indexedResources = transaction.indexedResources <> [ ir ] }
 
 -- | If made before, returns the indexed role.
 -- | Iff the role type is indexed, create an entry for IndexedRoles in System and fill it with this role.

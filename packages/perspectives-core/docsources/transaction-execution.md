@@ -28,6 +28,7 @@ Every transaction runs with a mutable `Transaction` record that accumulates all 
 | `deltas` | `Array DeltaInTransaction` | Signed deltas to be distributed to peers |
 | `createdContexts` | `Array ContextInstance` | Contexts created during this pass (cleared per phase1 iteration) |
 | `createdRoles` | `Array RoleInstance` | Roles created during this pass (cleared per phase1 iteration) |
+| `indexedResources` | `Array IndexedResource` | Pending persistent index registrations, drained by the owning cascade |
 | `rolesToExit` | `Array RoleInstance` | Roles whose states must be exited before physical removal |
 | `scheduledAssignments` | `Array ScheduledAssignment` | Deferred operations: `ContextRemoval`, `RoleRemoval`, `RoleUnbinding`, `ExecuteDestructiveEffect` |
 | `invertedQueryResults` | `Array InvertedQueryResult` | Context/role instance sets that need state re-evaluation (phase2) |
@@ -105,14 +106,43 @@ After the non-sharing transaction finishes, `detectPublicStateChanges` is called
 ## Initialization: `runMonadPerspectivesTransaction'`
 
 1. Create a fresh `Transaction` with the given `authoringRole` and an empty record.
-2. **Lower the transaction flag** — an `AVar Boolean` that serialises concurrent transactions. Taking the value (lowering the flag) means "a transaction is now running". Callers block until the flag is available.
+2. **Establish transaction ownership.** An outer execution lowers the transaction flag, an `AVar Boolean` that serialises unrelated transactions. Waiting is cancellable. A nested execution retains its caller's ownership without touching the flag.
 3. Assign a unique, monotonically increasing `transactionNumber` (for logging).
 4. **Push a fresh frame** onto the `PendingSettledStack` (see [§9](#9-once-settled-staged-actions-the-pendingsettledstack)).
 5. Execute the action (either the user action or `executeTransaction`), then immediately enter `phase1`.
 6. **Pop the frame** and, on success, hand its contents to `transactionWithTiming` for dispatch; on failure, discard it.
-7. **Raise the flag** again on success or failure (guaranteed by an error boundary).
+7. **Raise the flag** when the outer execution finishes, fails, or is cancelled. Nested executions never release it.
 
-Nested ("embedded") transactions are supported via `runEmbeddedTransaction` / `runEmbeddedIfNecessary`. These explicitly raise the flag so that `runMonadPerspectivesTransaction'` can take it again. A nesting depth counter (`transactionLevel`) is maintained for log indentation. Because they go through the same `runMonadPerspectivesTransaction'` entry point, they push and pop their own `PendingSettledStack` frame too — see §9 for why this matters.
+Nested ("embedded") transactions are supported via `runEmbeddedTransaction` / `runEmbeddedIfNecessary`. Ownership and log indentation live in the execution-local `PouchdbContext`, not in the shared runtime state. A fresh `runMonadPerspectives` execution starts without ownership, even if another transaction is running. Nested calls still create their own `Transaction` and `PendingSettledStack` frame; frame cleanup also runs on cancellation and never pops an already-consumed frame twice. See §9 for settlement semantics.
+
+### Awaited services and index registration
+
+JIT model loading and missing-resource repair use per-request reply AVars. Their
+dispatchers return computations for the requester to execute and await, rather
+than performing mutations in independent worker fibers. This preserves the
+requester's transaction ownership and propagates cancellation to the actual work.
+The computations use fresh variable-binding frames so installer/repair bindings
+cannot overwrite the caller's environment. Repair still suppresses recursive
+repair requests.
+
+An ordinary read that needs a model starts installation as an outer transaction.
+A transaction that needs the same service runs installation nested, retaining its
+lock. Queuing that nested installation behind its waiting parent would deadlock.
+
+Indexed constructors still update the in-memory name maps immediately. They
+append persistent registrations to their own transaction's `indexedResources`
+array instead of blocking on a worker mailbox. Phase 1 drains these registrations
+in a nested non-sharing transaction and revisits newly scheduled registrations
+before the cascade finishes. There is no independent index-registration worker.
+
+This replaces the global-flag nesting heuristic: previously an independent worker
+could mistake another execution's busy flag for permission to run embedded. If
+the original execution finished first, the worker could then block raising an
+already-raised flag until an unrelated transaction happened to consume it.
+
+Run `pnpm run test:transactionOwnership` for focused ownership, cancellation,
+nested JIT and index-registration regressions. Transactional repair is covered by
+the persistence-recovery suite.
 
 ---
 
@@ -143,6 +173,7 @@ also make removals scheduled by exit actions local-only.
 ## Phase 1: Monotonic Actions and Exit Handling
 
 `phase1` is entered after the initial action and recurses until a stable state is reached.
+Each pass first drains pending persistent index registrations.
 
 ### Step 1.1 – Mark resources as untouchable
 
@@ -464,7 +495,7 @@ Each stage is compiled into a separate `Updater` (`Perspectives.Representation.A
 
 **The fix.** `scheduleSettledTransaction` no longer dispatches immediately. `PerspectivesState` now holds a `pendingSettledTransactions :: PendingSettledStack` (`Perspectives.CoreTypes`) — a mutable stack of frames, each an `Array RepeatingTransaction` of not-yet-dispatched `SettledTransaction`s (backed by an `Effect.Ref`, created via the same "pure factory + `unsafePerformEffect`" pattern already used for `LRUCache`). `scheduleSettledTransaction` appends to the *top* frame instead of touching the AVar.
 
-`runMonadPerspectivesTransaction'` (`whenFlagIsDown`) pushes a new, empty frame right after taking the transaction flag down, and pops it right before raising the flag again:
+`runMonadPerspectivesTransaction'` pushes a new, empty frame after establishing ownership and pops it once the transaction's cascade finishes:
 - on success, *after* `phase1`/`phase2` have fully run, the popped frame's entries are `put` onto `transactionWithTiming` one by one (this is the only place that AVar is written to for settled stages now);
 - on failure, the popped frame is discarded (a failed transaction's staged continuations do not run).
 
@@ -472,7 +503,7 @@ Because every `runMonadPerspectivesTransaction'` call — top-level *or* embedde
 - a stage scheduled while an **embedded** sub-transaction is running is appended to *that* sub-transaction's own frame, and is dispatched when *that* embedded call finishes (before it returns control to its caller) — well before the outer transaction's own frame is even considered for draining;
 - a stage scheduled by the **outer** action is only dispatched once phase1/phase2 of the *entire* outer transaction — including every embedded sub-transaction it triggered — has completed.
 
-In other words, `once settled` continuations are now both **chained** (stage *n+1* is only constructed once stage *n* has run) and **stacked** (an outer frame is only drained once every frame nested inside it has been drained first) — matching what the name always implied, rather than racing a global semaphore against unrelated flag-raise windows opened for a different purpose.
+In other words, `once settled` continuations are now both **chained** (stage *n+1* is only constructed once stage *n* has run) and **stacked** (an outer frame is only drained once every frame nested inside it has been drained first). Explicit transaction ownership also eliminates the flag-raise windows described in the historical bug above.
 
 See `Perspectives.CoreTypes` (`PendingSettledStack`, `newPendingSettledStack`, `pushPendingSettledFrame`, `popPendingSettledFrame`, `appendPendingSettled`), `Perspectives.CompileTimeFacets.scheduleSettledTransaction`, and `Perspectives.RunMonadPerspectivesTransaction.whenFlagIsDown`.
 
@@ -487,7 +518,7 @@ The ARC statements `runContextAction <ArcIdentifier> for <ArcIdentifier> in <ste
 - `runMonadPerspectivesTransactionAwaitingSettlement` is a variant of `runMonadPerspectivesTransaction'` that, instead of calling `dispatchSettledFrame` (which hands the popped frame to `transactionWithTiming` for asynchronous pickup), calls `drainSettledFrame`, which runs each entry **synchronously**, via a recursive call to `runSettledEntryAwaitingSettlement`.
 - `runEmbeddedIfNecessaryAwaitingSettlement` is a variant of `runEmbeddedIfNecessary` that calls the above instead of `runMonadPerspectivesTransaction'`.
 
-Because `PendingSettledStack` push/pop already nests like a call stack (see §9), this composes correctly with the invoked action's own `once settled` stages without any special-casing: a stage scheduled while running inside this embedded, awaiting call is appended to *that call's own* frame, and `drainSettledFrame` (not the ordinary async dispatch) is what pops and runs it — before the embedding call returns to its caller. If the invoked action itself calls `runContextAction`/`runRoleAction` again, the same mechanism nests arbitrarily deep, always depth-first.
+Because `PendingSettledStack` push/pop already nests like a call stack (see §9), this composes correctly with the invoked action's own `once settled` stages without any special-casing: a stage scheduled while running inside this embedded, awaiting call is appended to *that call's own* frame, and `withSettledFrame` pops it and runs its entries synchronously, rather than dispatching them asynchronously, before the embedding call returns to its caller. If the invoked action itself calls `runContextAction`/`runRoleAction` again, the same mechanism nests arbitrarily deep, always depth-first.
 
 **Scope.** Only the invoked action's own chain is drained synchronously. Anything scheduled on the *calling* action's own (outer, ordinary) transaction frame — e.g. unrelated automatic actions triggered elsewhere in the same transaction — is unaffected and still dispatched the ordinary, asynchronous, breadth-first way once that outer transaction settles.
 

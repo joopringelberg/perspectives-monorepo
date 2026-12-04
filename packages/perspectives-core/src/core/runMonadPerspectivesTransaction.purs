@@ -24,46 +24,53 @@ module Perspectives.RunMonadPerspectivesTransaction where
 
 import Control.Monad.AvarMonadAsk (get, gets, modify) as AA
 import Control.Monad.Error.Class (catchError, throwError, try)
-import Control.Monad.Reader (lift, runReaderT)
+import Control.Monad.Reader (ReaderT(..), lift, runReaderT)
 import Data.Array (difference, filter, filterA, index, intercalate, length, null, sort, unsafeIndex, cons, reverse)
 import Data.Either (either)
 import Data.Foldable (foldl, for_)
 import Data.Map as MAP
-import Data.Maybe (Maybe(..), fromJust, isNothing)
+import Data.Maybe (Maybe(..), fromJust)
 import Data.Newtype (over, unwrap)
 import Data.Set as Set
 import Data.Traversable (for)
 import Data.TraversableWithIndex (forWithIndex)
 import Data.Tuple (Tuple(..))
 import Data.Unfoldable (replicate)
-import Effect.Aff.AVar (new, put, take, tryRead)
+import Effect.Aff (bracket)
+import Effect.Aff.AVar (new, put, read)
 import Effect.Aff.Class (liftAff)
 import Effect.AVar (AVar)
 import Effect.Class (liftEffect)
 import Effect.Exception (error)
+import Effect.Ref as Ref
+import Foreign.Object (singleton)
 import Partial.Unsafe (unsafePartial)
 import Perspectives.CollectAffectedContexts (reEvaluatePublicFillerChanges)
 import Perspectives.ContextStateCompiler (enteringState, evaluateContextState, exitingState)
-import Perspectives.CoreTypes (MPT, MonadPerspectives, MonadPerspectivesTransaction, PendingSettledStack, RepeatingTransaction(..), liftToInstanceLevel, popPendingSettledFrame, pushPendingSettledFrame, (##=), (##>), (##>>))
+import Perspectives.CoreTypes (IndexedResource(..), MPT, MonadPerspectives, MonadPerspectivesTransaction, RepeatingTransaction(..), liftToInstanceLevel, popPendingSettledFrame, pushPendingSettledFrame, (##=), (##>), (##>>))
+import Perspectives.ApiTypes (PropertySerialization(..), RolSerialization(..))
 import Perspectives.Deltas (TransactionPerUser, distributeTransaction, publicRoleTransactions, sendPeerTransactions)
 import Perspectives.DependencyTracking.Dependency (lookupActiveSupportedEffect)
 import Perspectives.Error.Pretty (humanizePerspectivesWarning)
 import Perspectives.External.HiddenFunctionCache (lookupHiddenFunction, lookupHiddenFunctionNArgs)
 import Perspectives.HiddenFunction (HiddenFunction)
-import Perspectives.Identifiers (hasLocalName)
+import Perspectives.Identifiers (buitenRol, hasLocalName)
+import Perspectives.Instances.Builders (createAndAddRoleInstance)
 import Perspectives.Instances.Combinators (exists')
 import Perspectives.Instances.Me (getMyType)
 import Perspectives.Instances.ObjectGetters (Filler_(..), context, contextType, filler2filledFromDatabase_, getActiveRoleStates, getActiveStates, roleType, roleType_)
 import Perspectives.Logging (debugState, errorCompiler, warnState)
-import Perspectives.ModelDependencies (sysUser)
+import Perspectives.ModelDependencies (indexedContext, indexedContextName, indexedRole, indexedRoleName, sysUser)
+import Perspectives.Names (getMySystem)
 import Perspectives.ModelRemoval (removeModelFromLocalDatabase)
 import Perspectives.Persistent (entityExists, saveMarkedPublicResources)
 import Perspectives.Performance (timed)
-import Perspectives.PerspectivesState (addBinding, addWarning, clearPublicRolesJustLoaded, decreaseTransactionLevel, getPublicRolesJustLoaded, increaseTransactionLevel, nextTransactionNumber, pushFrame, restoreFrame, transactionFlag, transactionLevel)
+import Perspectives.PerspectivesState (addBinding, addWarning, clearPublicRolesJustLoaded, getPublicRolesJustLoaded, nextTransactionNumber, pushFrame, restoreFrame, transactionFlag, transactionLevel)
+import Perspectives.Persistence.Types (MonadPouchdb(..), transactionScope, withTransactionOwnership)
 import Perspectives.Query.QueryTypes (Calculation(..))
 import Perspectives.Query.UnsafeCompiler (context2propertyValue, getCalculatedRoleInstances)
 import Perspectives.Representation.Class.PersistentType (StateIdentifier)
-import Perspectives.Representation.InstanceIdentifiers (ContextInstance, RoleInstance, Value(..))
+import Perspectives.Representation.InstanceIdentifiers (ContextInstance(..), RoleInstance(..), Value(..))
 import Perspectives.Representation.TypeIdentifiers (CalculatedRoleType(..), EnumeratedRoleType(..), RoleType(..))
 import Perspectives.RoleStateCompiler (enteringRoleState, evaluateRoleState, exitingRoleState)
 import Perspectives.SaveUserData (changeRoleBinding, removeContextInstance, removeRoleInstance, stateEvaluationAndQueryUpdatesForContext, queryUpdatesForRole)
@@ -74,7 +81,7 @@ import Perspectives.Sync.InvertedQueryResult (InvertedQueryResult(..))
 import Perspectives.Sync.Transaction (Transaction(..), TransactionDestination(..), clearTransactionDeltas, createTransaction)
 import Perspectives.Types.ObjectGetters (contextRootStates, publicUrl_, roleRootStates)
 import Perspectives.Warning (PerspectivesWarning(..))
-import Prelude (Unit, bind, discard, flip, join, not, pure, show, unit, unless, void, ($), (&&), (*>), (<$>), (<<<), (<>), (==), (>), (>=>), (>>=), (||), (/=))
+import Prelude (Unit, bind, discard, flip, join, not, pure, show, unit, unless, void, when, ($), (&&), (*>), (<$>), (<<<), (<>), (==), (>), (>=>), (>>=), (||), (/=))
 import Unsafe.Coerce (unsafeCoerce)
 
 -----------------------------------------------------------
@@ -104,58 +111,55 @@ runMonadPerspectivesTransaction'
   -> RoleType
   -> MonadPerspectivesTransaction o
   -> (MonadPerspectives o)
-runMonadPerspectivesTransaction' share authoringRole a = (liftAff $ createTransaction authoringRole share) >>= liftAff <<< new >>= runReaderT whenFlagIsDown
-  where
-  -- | Wait until the TransactionFlag can be taken down, then run the action; raise it again.
-  whenFlagIsDown :: MonadPerspectivesTransaction o
-  whenFlagIsDown = do
-    -- 0. Only execute the transaction when we can take the flag down.
-    t <- lift $ transactionFlag
-    lift $ timed "transaction.flag.wait" "" (liftAff $ void $ take t)
-    transactionNumber <- lift $ nextTransactionNumber
-    AA.modify \trns -> over Transaction (\tr -> tr { transactionNumber = transactionNumber }) trns
-    padding <- lift transactionLevel
-    lift $ debugState (padding <> "Starting " <> (if share then "" else "non-") <> "sharing transaction " <> show transactionNumber)
-    -- Push a fresh frame: "once settled" continuations scheduled during this transaction (including
-    -- anything it triggers, nested embedded transactions included) are collected here instead of being
-    -- dispatched immediately. See PendingSettledStack in coreTypes.purs.
-    (pendingSettledStack :: PendingSettledStack) <- lift (AA.gets _.pendingSettledTransactions :: MonadPerspectives PendingSettledStack)
-    lift $ liftEffect $ pushPendingSettledFrame pendingSettledStack
-    catchError
-      do
-        -- Execute the value that accumulates Deltas in a Transaction.
-        result <- timed "transaction.action" (show transactionNumber) a
-        r <- timed "transaction.cascade" (show transactionNumber) (phase1 share authoringRole result)
-        -- Only now that this transaction (and everything it triggered) has fully settled, hand the
-        -- continuations scheduled during it over to transactionWithTiming for dispatch.
-        dispatchSettledFrame pendingSettledStack
-        -- 5. Raise the flag
-        _ <- lift $ liftAff $ put true t
-        lift $ debugState (padding <> "Ending transaction " <> show transactionNumber)
-        pure r
-      \e -> do
-        -- The transaction failed: discard any continuations it scheduled, but still pop the frame to
-        -- keep the stack balanced.
-        _ <- lift $ liftEffect $ popPendingSettledFrame pendingSettledStack
-        -- 5. Raise the flag
-        _ <- lift $ liftAff $ put true t
-        lift $ debugState (padding <> "Ending transaction " <> show transactionNumber)
-        throwError e
+runMonadPerspectivesTransaction' share authoringRole action = runTransaction false share authoringRole action
 
-  -- | Pops the current top frame and hands each of its entries over to transactionWithTiming,
-  -- | for forkTimedTransactions (in Main.purs) to actually run. Called only once this transaction's
-  -- | own phase1/phase2 (and everything nested inside it) have fully completed.
-  dispatchSettledFrame :: PendingSettledStack -> MonadPerspectivesTransaction Unit
-  dispatchSettledFrame pendingSettledStack = do
-    (frame :: Array RepeatingTransaction) <- lift $ liftEffect $ popPendingSettledFrame pendingSettledStack
-    (timingAVar :: AVar RepeatingTransaction) <- lift (AA.gets _.transactionWithTiming :: MonadPerspectives (AVar RepeatingTransaction))
-    for_ frame \rt -> lift $ liftAff $ put rt timingAVar
+runTransaction :: forall o. Boolean -> Boolean -> RoleType -> MonadPerspectivesTransaction o -> MonadPerspectives o
+runTransaction awaitSettlement share authoringRole action = do
+  flag <- transactionFlag
+  withTransactionOwnership flag do
+    transactionNumber <- nextTransactionNumber
+    padding <- transactionLevel
+    debugState (padding <> "Starting " <> (if share then "" else "non-") <> "sharing transaction " <> show transactionNumber)
+    result <- withSettledFrame finish do
+      transaction <- liftAff $ createTransaction authoringRole share
+      ref <- liftAff $ new $ over Transaction (\tr -> tr { transactionNumber = transactionNumber }) transaction
+      flip runReaderT ref do
+        value <- timed "transaction.action" (show transactionNumber) action
+        timed "transaction.cascade" (show transactionNumber) (phase1 share authoringRole value)
+    debugState (padding <> "Ending transaction " <> show transactionNumber)
+    pure result
+  where
+  finish frame =
+    if awaitSettlement then for_ frame runSettledEntryAwaitingSettlement
+    else do
+      timingAVar <- AA.gets _.transactionWithTiming
+      for_ frame \entry -> liftAff $ put entry timingAVar
+
+withSettledFrame :: forall o. (Array RepeatingTransaction -> MonadPerspectives Unit) -> MonadPerspectives o -> MonadPerspectives o
+withSettledFrame finish (MonadPouchdb action) = MonadPouchdb $ ReaderT \context -> do
+  stack <- _.pendingSettledTransactions <$> read context.state
+  bracket
+    (liftEffect $ pushPendingSettledFrame stack *> Ref.new true)
+    ( \pending -> liftEffect do
+        active <- Ref.read pending
+        when active $ void $ popPendingSettledFrame stack
+    )
+    \pending -> do
+      result <- runReaderT action context
+      frame <- liftEffect do
+        entries <- popPendingSettledFrame stack
+        Ref.write false pending
+        pure entries
+      case finish frame of
+        MonadPouchdb dispatch -> runReaderT dispatch context
+      pure result
 
 -- | In phase1 we handle:
 -- | createdContexts, createdRoles, rolesToExit and ScheduledAssignments that are a ContextRemoval, a RoleUnbinding or a ExecuteDestructiveEffect.
 -- | The first three are cleared out; from the last we remove the ExecuteDestructiveEffect and RoleUnbinding items.
 phase1 :: forall o. Boolean -> RoleType -> o -> MonadPerspectivesTransaction o
 phase1 share authoringRole r = do
+  drainIndexedResources
   padding <- lift transactionLevel
   transactionNumber <- AA.gets (\(Transaction tr) -> tr.transactionNumber)
   lift $ debugState $ padding <> "Entering phase1 of transaction " <> show transactionNumber
@@ -284,6 +288,7 @@ phase1 share authoringRole r = do
           || (not $ null tr.rolesToExit)
           || (not $ null tr.createdContexts)
           || (not $ null tr.createdRoles)
+          || (not $ null tr.indexedResources)
     )
   if recur then phase1 share authoringRole r
   else do
@@ -307,6 +312,31 @@ phase1 share authoringRole r = do
   criterium (ExecuteDestructiveEffect _ _ _) = false
   criterium _ = true
 
+drainIndexedResources :: MonadPerspectivesTransaction Unit
+drainIndexedResources = do
+  resources <- AA.gets \(Transaction transaction) -> transaction.indexedResources
+  unless (null resources) do
+    AA.modify \(Transaction transaction) -> Transaction transaction { indexedResources = [] }
+    lift $ runEmbeddedTransaction false (ENR $ EnumeratedRoleType sysUser) do
+      system <- lift getMySystem
+      for_ resources \resource -> case resource of
+        IndexedContext (ContextInstance contextId) name ->
+          void $ createAndAddRoleInstance (EnumeratedRoleType indexedContext) system
+            ( RolSerialization
+                { id: Nothing
+                , binding: Just $ buitenRol contextId
+                , properties: PropertySerialization $ singleton indexedContextName [ name ]
+                }
+            )
+        IndexedRole (RoleInstance roleId) name ->
+          void $ createAndAddRoleInstance (EnumeratedRoleType indexedRole) system
+            ( RolSerialization
+                { id: Nothing
+                , binding: Just roleId
+                , properties: PropertySerialization $ singleton indexedRoleName [ name ]
+                }
+            )
+
 phase2 :: forall o. Boolean -> RoleType -> o -> MonadPerspectivesTransaction o
 phase2 share authoringRole r = do
   padding <- lift transactionLevel
@@ -326,6 +356,7 @@ phase2 share authoringRole r = do
           || (not $ null (tr.rolesToExit `difference` rolesToExit))
           || (not $ null (tr.createdContexts `difference` createdContexts))
           || (not $ null (tr.createdRoles `difference` createdRoles))
+          || (not $ null tr.indexedResources)
     )
   if reRunPhase1 then (lift $ debugState $ padding <> "Rerun phase1 for transaction " <> show transactionNumber) *> phase1 share authoringRole r
   else do
@@ -583,14 +614,7 @@ runSterileTransaction a =
     >>= liftAff <<< new
     >>= runReaderT a
 
--- | Run a transaction even though another was already running.
--- | The transaction flag embedded in PerspectivesState enables us to run just one transaction at a time.
--- | We use this to execute transactions of various peers (including the own user) one by one,
--- | not mingling the effects.
--- | However, we have occasions where we want to run a transaction irrespective of whether another is running.
--- | Obviously, we should only do this when we can reason that no harm will be done.
--- | This is the case, for example, when we want to parse an ARC file, or when we want to add another model
--- | to the installation.
+-- | Run a nested transaction only when this execution owns the outer transaction.
 runEmbeddedTransaction
   :: forall o
    . Boolean
@@ -598,67 +622,19 @@ runEmbeddedTransaction
   -> MonadPerspectivesTransaction o
   -> (MonadPerspectives o)
 runEmbeddedTransaction share authoringRole a = do
-  t <- transactionFlag
-  flagIsDown <- isNothing <$> (liftAff $ tryRead t)
-  if flagIsDown then do
-    -- Because the transactionFlag AVar is empty (== the flag is down), we know a transaction is not running.
-    -- 1. Raise the flag.
-    increaseTransactionLevel
-    padding <- transactionLevel
-    _ <- liftAff $ put true t
-    debugState $ padding <> "Starting embedded " <> (if share then "" else "non-") <> "sharing transaction."
-    catchError
-      do
-        -- 2. Run the transaction (this will lower and raise the flag again, setting it to 1).
-        -- runMonadPerspectivesTransaction has an internal Error Boundary that guarantees the flag is handled.
-        -- In other words, it is guaranteed to be up again when it is finished. But it may throw!
-        result <- runMonadPerspectivesTransaction' share authoringRole a
-        -- 2. Lower it again.
-        decreaseTransactionLevel
-        _ <- liftAff $ take t
-        debugState $ padding <> "Ending embedded transaction."
-        pure result
-      \e -> do
-        decreaseTransactionLevel
-        _ <- liftAff $ take t
-        debugState (padding <> "Ending embedded transaction in failure: " <> show e)
-        throwError e
-  else throwError (error "runEmbeddedTransaction is not run inside another transaction.")
+  scope <- transactionScope
+  case scope of
+    Nothing -> throwError (error "runEmbeddedTransaction is not run inside another transaction.")
+    Just _ -> runMonadPerspectivesTransaction' share authoringRole a
 
--- | Runs an embedded transaction if a transaction is being run; just runs it otherwise.
--- | Has an internal error boundary that guarantees that the flag is restored.
+-- | Nest only in the caller's own transaction; unrelated executions wait for admission.
 runEmbeddedIfNecessary
   :: forall o
    . Boolean
   -> RoleType
   -> MonadPerspectivesTransaction o
   -> (MonadPerspectives o)
-runEmbeddedIfNecessary share authoringRole a = do
-  t <- transactionFlag
-  flagIsDown <- isNothing <$> (liftAff $ tryRead t)
-  if flagIsDown then do
-    -- Because the transactionFlag AVar is empty (== the flag is down), we know a transaction is not running.
-    -- 1. Raise the flag.
-    _ <- liftAff $ put true t
-    increaseTransactionLevel
-    padding <- transactionLevel
-    debugState $ padding <> "Starting embedded " <> (if share then "" else "non-") <> "sharing transaction" <> " because it was necessary."
-    -- 2. Run the transaction (this is guaranteed to lower and raise the flag again because of an internal error boundary, setting it to 1 - but it may throw again!).
-    catchError
-      do
-        result <- runMonadPerspectivesTransaction' share authoringRole a
-        -- 2. Lower it again.
-        decreaseTransactionLevel
-        _ <- liftAff $ take t
-        debugState $ padding <> "Ending transaction that needed to be embedded."
-        pure result
-      \e -> do
-        decreaseTransactionLevel
-        _ <- liftAff $ take t
-        debugState $ padding <> ("Ending transaction that needed to be embedded in failure. " <> show e)
-        throwError e
-  -- Otherwise, since a transaction is already running, we queue up behind it.
-  else runMonadPerspectivesTransaction' share authoringRole a
+runEmbeddedIfNecessary share authoringRole action = runMonadPerspectivesTransaction' share authoringRole action
 
 -----------------------------------------------------------
 -- AWAITING SETTLEMENT (depth-first, awaitable action invocation)
@@ -675,39 +651,7 @@ runMonadPerspectivesTransactionAwaitingSettlement
   -> RoleType
   -> MonadPerspectivesTransaction o
   -> (MonadPerspectives o)
-runMonadPerspectivesTransactionAwaitingSettlement share authoringRole a = (liftAff $ createTransaction authoringRole share) >>= liftAff <<< new >>= runReaderT whenFlagIsDown
-  where
-  whenFlagIsDown :: MonadPerspectivesTransaction o
-  whenFlagIsDown = do
-    t <- lift $ transactionFlag
-    lift $ liftAff $ void $ take t
-    transactionNumber <- lift $ nextTransactionNumber
-    AA.modify \trns -> over Transaction (\tr -> tr { transactionNumber = transactionNumber }) trns
-    padding <- lift transactionLevel
-    lift $ debugState (padding <> "Starting " <> (if share then "" else "non-") <> "sharing transaction (awaiting settlement) " <> show transactionNumber)
-    (pendingSettledStack :: PendingSettledStack) <- lift (AA.gets _.pendingSettledTransactions :: MonadPerspectives PendingSettledStack)
-    lift $ liftEffect $ pushPendingSettledFrame pendingSettledStack
-    catchError
-      do
-        r <- a >>= phase1 share authoringRole
-        -- Drain this transaction's own settled continuations now, synchronously, instead of
-        -- dispatching them to the asynchronous scheduler.
-        lift $ drainSettledFrame pendingSettledStack
-        _ <- lift $ liftAff $ put true t
-        lift $ debugState (padding <> "Ending transaction (awaiting settlement) " <> show transactionNumber)
-        pure r
-      \e -> do
-        _ <- lift $ liftEffect $ popPendingSettledFrame pendingSettledStack
-        _ <- lift $ liftAff $ put true t
-        lift $ debugState (padding <> "Ending transaction (awaiting settlement) " <> show transactionNumber)
-        throwError e
-
-  -- | Pops this transaction's own frame and runs each entry to completion, depth-first,
-  -- | before returning.
-  drainSettledFrame :: PendingSettledStack -> MonadPerspectives Unit
-  drainSettledFrame pendingSettledStack = do
-    (frame :: Array RepeatingTransaction) <- liftEffect $ popPendingSettledFrame pendingSettledStack
-    for_ frame runSettledEntryAwaitingSettlement
+runMonadPerspectivesTransactionAwaitingSettlement share authoringRole action = runTransaction true share authoringRole action
 
 -- | Runs a single scheduled continuation to completion, depth-first (including every
 -- | `once settled` continuation it in turn schedules), instead of handing it to the
@@ -740,28 +684,7 @@ runEmbeddedIfNecessaryAwaitingSettlement
   -> RoleType
   -> MonadPerspectivesTransaction o
   -> (MonadPerspectives o)
-runEmbeddedIfNecessaryAwaitingSettlement share authoringRole a = do
-  t <- transactionFlag
-  flagIsDown <- isNothing <$> (liftAff $ tryRead t)
-  if flagIsDown then do
-    _ <- liftAff $ put true t
-    increaseTransactionLevel
-    padding <- transactionLevel
-    debugState $ padding <> "Starting embedded " <> (if share then "" else "non-") <> "sharing transaction (awaiting settlement) because it was necessary."
-    catchError
-      do
-        result <- runMonadPerspectivesTransactionAwaitingSettlement share authoringRole a
-        decreaseTransactionLevel
-        _ <- liftAff $ take t
-        debugState $ padding <> "Ending transaction that needed to be embedded (awaiting settlement)."
-        pure result
-      \e -> do
-        decreaseTransactionLevel
-        _ <- liftAff $ take t
-        debugState $ padding <> ("Ending transaction that needed to be embedded (awaiting settlement) in failure. " <> show e)
-        throwError e
-  -- Otherwise, since a transaction is already running, we queue up behind it, awaiting settlement too.
-  else runMonadPerspectivesTransactionAwaitingSettlement share authoringRole a
+runEmbeddedIfNecessaryAwaitingSettlement share authoringRole action = runMonadPerspectivesTransactionAwaitingSettlement share authoringRole action
 
 -----------------------------------------------------------
 -- EXECUTEEFFECT

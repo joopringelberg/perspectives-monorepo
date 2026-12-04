@@ -44,7 +44,7 @@
 -- | Synchronisation between instances is intentionally left out of scope here;
 -- | see PR #339 for the stubbed AMQP transport that enables Layer 3 sync tests.
 -- | `startPDRInstance` starts only the background fibers required for model
--- | loading, in-memory persistence, indexed-resource creation and referential
+-- | loading, in-memory persistence, transaction-scoped index registration and referential
 -- | integrity: the same set that `createAccount_` uses.
 
 module Test.PDRInstance where
@@ -68,7 +68,7 @@ import Effect.Class.Console (log)
 import Effect.Exception (message)
 import Effect.Ref as Ref
 import Foreign.Object (empty) as OBJ
-import Main (forkCreateIndexedResources, forkDatabasePersistence, forkJustInTimeModelLoader, forkReferentialIntegrityFixer, forkTimedTransactions, retrieveAllCredentials)
+import Main (forkDatabasePersistence, forkJustInTimeModelLoader, forkReferentialIntegrityFixer, forkTimedTransactions, retrieveAllCredentials)
 import Main.RecompileBasicModels (addIndexedNames)
 import Perspectives.AMQP.IncomingPost (incomingPost, retrieveBrokerService)
 import Perspectives.AMQP.Stomp (deactivate)
@@ -77,7 +77,7 @@ import Perspectives.ApiTypes (PropertySerialization(..), RolSerialization(..))
 import Perspectives.Assignment.RunAction (runActionForObject, runContextAction)
 import Perspectives.Assignment.Update (setProperty)
 import Perspectives.Authenticate (getPrivateKey, getTransportPrivateKey)
-import Perspectives.CoreTypes (BrokerService, IndexedResource, IntegrityFix, JustInTimeModelLoad(..), LogTopic(..), MonadPerspectives, MonadPerspectivesTransaction, RepeatingTransaction, ResourceToBeStored, RuntimeOptions, TypeFix, (##>))
+import Perspectives.CoreTypes (BrokerService, IntegrityFix, JustInTimeModelLoad(..), LogTopic(..), MonadPerspectives, MonadPerspectivesTransaction, RepeatingTransaction, ResourceToBeStored, RuntimeOptions, TypeFix, (##>))
 import Perspectives.CoreTypes (LogLevel(..)) as CT
 import Perspectives.Extern.Files (getPFileTextValue)
 import Perspectives.External.CoreModules (addAllExternalFunctions)
@@ -186,7 +186,7 @@ testPouchdbUser userName =
 -- |   1. Create all required AVars.
 -- |   2. Construct the initial `PerspectivesState`.
 -- |   3. Fork the background service fibers (JIT model loader, database
--- |      persistence, referential integrity fixer, indexed resource creator).
+-- |      persistence and referential integrity fixer).
 -- |   4. Install external functions, load the private key, create user
 -- |      databases, run `setupUser` and persist the initial resources.
 -- |
@@ -201,7 +201,6 @@ startPDRInstance pouchdbUser runtimeOptions mLogColor bus = do
   brokerService <- (empty :: Aff (AVar BrokerService))
   transactionWithTiming <- (empty :: Aff (AVar RepeatingTransaction))
   modelToLoad <- (empty :: Aff (AVar JustInTimeModelLoad))
-  indexedResourceToCreate <- (empty :: Aff (AVar IndexedResource))
   missingResource <- (empty :: Aff (AVar IntegrityFix))
   typeToBeFixed <- (empty :: Aff (AVar TypeFix))
   userIntegrityChoice <- (empty :: Aff (AVar Boolean))
@@ -214,7 +213,6 @@ startPDRInstance pouchdbUser runtimeOptions mLogColor bus = do
     modelToLoad
     runtimeOptions
     brokerService
-    indexedResourceToCreate
     missingResource
     typeToBeFixed
     userIntegrityChoice
@@ -255,10 +253,9 @@ startPDRInstance pouchdbUser runtimeOptions mLogColor bus = do
   -- Start background service fibers.
   -- The JIT model loader is stopped gracefully via `put Stop modelToLoad`;
   -- the remaining fibers are killed directly on shutdown.
-  void $ forkAff $ forkJustInTimeModelLoader modelToLoad state
-  integrityFiber <- forkAff $ forkReferentialIntegrityFixer missingResource state
+  void $ forkAff $ forkJustInTimeModelLoader modelToLoad
+  integrityFiber <- forkAff $ forkReferentialIntegrityFixer missingResource
   persistenceFiber <- forkAff $ forkDatabasePersistence state
-  indexedResourceFiber <- forkAff $ forkCreateIndexedResources indexedResourceToCreate state
   -- Fork aff to capture transactions to run.
   void $ forkAff $ forkTimedTransactions transactionWithTiming state
 
@@ -324,7 +321,6 @@ startPDRInstance pouchdbUser runtimeOptions mLogColor bus = do
       -- Kill the remaining daemon fibers.
       killFiber done integrityFiber
       killFiber done persistenceFiber
-      killFiber done indexedResourceFiber
       traverse_ (killFiber done) postFiber
       log $ pouchdbUser.systemIdentifier <> " PDRInstance shutdown complete"
 
@@ -354,7 +350,6 @@ startPDRInstanceFromSnapshotWithHook pouchdbUser runtimeOptions mLogColor bus sn
   brokerService <- (empty :: Aff (AVar BrokerService))
   transactionWithTiming <- (empty :: Aff (AVar RepeatingTransaction))
   modelToLoad <- (empty :: Aff (AVar JustInTimeModelLoad))
-  indexedResourceToCreate <- (empty :: Aff (AVar IndexedResource))
   missingResource <- (empty :: Aff (AVar IntegrityFix))
   typeToBeFixed <- (empty :: Aff (AVar TypeFix))
   userIntegrityChoice <- (empty :: Aff (AVar Boolean))
@@ -367,7 +362,6 @@ startPDRInstanceFromSnapshotWithHook pouchdbUser runtimeOptions mLogColor bus sn
     modelToLoad
     runtimeOptions
     brokerService
-    indexedResourceToCreate
     missingResource
     typeToBeFixed
     userIntegrityChoice
@@ -405,10 +399,9 @@ startPDRInstanceFromSnapshotWithHook pouchdbUser runtimeOptions mLogColor bus sn
     Nothing -> pure unit
 
   -- Start background service fibers.
-  void $ forkAff $ forkJustInTimeModelLoader modelToLoad state
-  integrityFiber <- forkAff $ forkReferentialIntegrityFixer missingResource state
+  void $ forkAff $ forkJustInTimeModelLoader modelToLoad
+  integrityFiber <- forkAff $ forkReferentialIntegrityFixer missingResource
   persistenceFiber <- forkAff $ forkDatabasePersistence state
-  indexedResourceFiber <- forkAff $ forkCreateIndexedResources indexedResourceToCreate state
   -- Fork aff to capture transactions to run.
   void $ forkAff $ forkTimedTransactions transactionWithTiming state
 
@@ -452,7 +445,6 @@ startPDRInstanceFromSnapshotWithHook pouchdbUser runtimeOptions mLogColor bus sn
       put Stop modelToLoad
       killFiber done integrityFiber
       killFiber done persistenceFiber
-      killFiber done indexedResourceFiber
       traverse_ (killFiber done) postFiber
 
   pure { stateAVar: state, shutdown, name: pouchdbUser.systemIdentifier }

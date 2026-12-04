@@ -46,7 +46,6 @@ runPerspectives userName password perspectivesUser systemId host port mp = do
   brokerService <- empty
   transactionWithTiming <- empty
   modelToLoad <- empty
-  indexedResourceToCreate <- empty
   missingResource <- empty
   typeToBeFixed <- empty
   userIntegrityChoice <- empty
@@ -63,7 +62,6 @@ runPerspectives userName password perspectivesUser systemId host port mp = do
           modelToLoad
           defaultRuntimeOptions
           brokerService
-          indexedResourceToCreate
           missingResource
           typeToBeFixed
           userIntegrityChoice
@@ -84,7 +82,6 @@ runPerspectivesWithoutCouchdb userName mp = do
   brokerService <- empty
   transactionWithTiming <- empty
   modelToLoad <- empty
-  indexedResourceToCreate <- empty
   missingResource <- empty
   typeToBeFixed <- empty
   userIntegrityChoice <- empty
@@ -101,7 +98,6 @@ runPerspectivesWithoutCouchdb userName mp = do
           modelToLoad
           defaultRuntimeOptions
           brokerService
-          indexedResourceToCreate
           missingResource
           typeToBeFixed
           userIntegrityChoice
