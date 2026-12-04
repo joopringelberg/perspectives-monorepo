@@ -141,6 +141,8 @@ state Ready = exists Participants
 
 A state becomes active when its condition is true and exits when it is false. Nested states are evaluated within their parent state's active scope; a nested state is not active if its parent is inactive. Contexts have an always-true root state; role declarations also have a root state. State conditions are queries, not imperative tests. `on entry` and `on exit` blocks run automatically on transitions; actions can create further changes, which can themselves change state conditions.
 
+An evaluation that leaves a state unchanged does not prevent later reevaluation in the same transaction. After a state enters or exits, normal evaluation preserves that activation until the next transaction, preventing repeated condition-driven transitions. Active parents still revisit their substates. Forced exits caused by an enclosing state exiting or an instance being removed still apply.
+
 `do [for <user-role>]` declares an automatic action for a state transition. Without `for`, the current subject/user role is used when the state supplies one. An action can also be declared by `action <Name>` and can be exposed through a perspective. State and perspective scope determine which role/context instances and local names are available; verify scope before reusing an expression in another block.
 
 ## 6. Statements, side effects, and transaction ordering

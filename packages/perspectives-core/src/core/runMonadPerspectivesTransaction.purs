@@ -54,7 +54,7 @@ import Perspectives.Identifiers (hasLocalName)
 import Perspectives.Instances.Combinators (exists')
 import Perspectives.Instances.Me (getMyType)
 import Perspectives.Instances.ObjectGetters (Filler_(..), context, contextType, filler2filledFromDatabase_, getActiveRoleStates, getActiveStates, roleType, roleType_)
-import Perspectives.Logging (debugState, errorCompiler, traceState, warnState)
+import Perspectives.Logging (debugState, errorCompiler, warnState)
 import Perspectives.ModelDependencies (sysUser)
 import Perspectives.ModelRemoval (removeModelFromLocalDatabase)
 import Perspectives.Persistent (entityExists, saveMarkedPublicResources)
@@ -67,7 +67,7 @@ import Perspectives.Representation.InstanceIdentifiers (ContextInstance, RoleIns
 import Perspectives.Representation.TypeIdentifiers (CalculatedRoleType(..), EnumeratedRoleType(..), RoleType(..))
 import Perspectives.RoleStateCompiler (enteringRoleState, evaluateRoleState, exitingRoleState)
 import Perspectives.SaveUserData (changeRoleBinding, removeContextInstance, removeRoleInstance, stateEvaluationAndQueryUpdatesForContext, queryUpdatesForRole)
-import Perspectives.ScheduledAssignment (DeletionOrigin(..), ScheduledAssignment(..), StateEvaluation(..), contextsToBeRemoved)
+import Perspectives.ScheduledAssignment (DeletionOrigin(..), ScheduledAssignment(..), StateEvaluation(..), contextsToBeRemoved, stateEvalKey, stateKeyForContext, stateKeyForRole)
 import Perspectives.Sidecar.ToReadable (toReadable)
 import Perspectives.Sync.HandleTransaction (executeDeltas, expandDeltas)
 import Perspectives.Sync.InvertedQueryResult (InvertedQueryResult(..))
@@ -418,17 +418,7 @@ phase2 share authoringRole r = do
     else do
       lift $ debugState $ padding <> "Re-evaluating state evaluations that depend on a removed resource: " <> (show postponedStateEvaluations)
       if null postponedStateEvaluations then pure unit
-      -- We must remove these postponedStateEvaluations from the Transaction. Otherwise they will not really be evaluated if they had been evaluated before.
       else do
-        AA.modify \t -> over Transaction
-          ( \tr -> tr
-              { executedStateKeys = foldl
-                  (\acc se -> Set.delete (stateEvalKey se) acc)
-                  tr.executedStateKeys
-                  postponedStateEvaluations
-              }
-          )
-          t
         runSharing share authoringRole (evaluateStates (dedupeStateEvaluations postponedStateEvaluations))
       -- Do NOT reset modelsToBeRemoved here: the recursive call of phase2 removes them once no postponed evaluations remain.
       AA.modify \t -> over Transaction (\tr -> tr { postponedStateEvaluations = [] }) t
@@ -575,29 +565,16 @@ evaluateStates :: Array StateEvaluation -> MonadPerspectivesTransaction Unit
 evaluateStates stateEvaluations' =
   void $ for stateEvaluations' \s -> case s of
     ContextStateEvaluation stateId contextId -> do
-      let k = stateKeyForContext stateId contextId
-      already <- AA.gets \(Transaction tr) -> Set.member k tr.executedStateKeys
-      -- Evaluate a state only once per transaction. If it has already been evaluated, we skip it.
-      if already then (lift $ humanizePerspectivesWarning (ContextStateHasBeenEvaluatedBefore contextId stateId) >>= traceState <<< show) *> pure unit
-      else do
-        -- Provide a new frame for the current context variable binding.
-        oldFrame <- lift pushFrame
-        lift $ addBinding "currentcontext" [ unwrap contextId ]
-        (evaluateContextState contextId stateId)
-        lift $ restoreFrame oldFrame
-        -- Register that we evaluated this (state, context)
-        AA.modify \t -> over Transaction (\tr -> tr { executedStateKeys = Set.insert k tr.executedStateKeys }) t
+      oldFrame <- lift pushFrame
+      lift $ addBinding "currentcontext" [ unwrap contextId ]
+      evaluateContextState contextId stateId
+      lift $ restoreFrame oldFrame
     RoleStateEvaluation stateId roleId -> do
-      let k = stateKeyForRole stateId roleId
-      already <- AA.gets \(Transaction tr) -> Set.member k tr.executedStateKeys
-      if already then (lift $ humanizePerspectivesWarning (RoleStateHasBeenEvaluatedBefore roleId stateId) >>= traceState <<< show) *> pure unit
-      else do
-        cid <- lift (roleId ##>> context)
-        oldFrame <- lift pushFrame
-        lift $ addBinding "currentcontext" [ unwrap cid ]
-        evaluateRoleState roleId stateId
-        lift $ restoreFrame oldFrame
-        AA.modify \t -> over Transaction (\tr -> tr { executedStateKeys = Set.insert k tr.executedStateKeys }) t
+      cid <- lift (roleId ##>> context)
+      oldFrame <- lift pushFrame
+      lift $ addBinding "currentcontext" [ unwrap cid ]
+      evaluateRoleState roleId stateId
+      lift $ restoreFrame oldFrame
 
 -- | Run and discard the transaction.
 runSterileTransaction :: forall o. MonadPerspectivesTransaction o -> (MonadPerspectives o)
@@ -859,18 +836,6 @@ detectPublicStateChanges = do
 
 pad :: Int -> String
 pad n = intercalate "" $ replicate n " "
-
--- Helper key constructors
-stateKeyForContext :: StateIdentifier -> ContextInstance -> String
-stateKeyForContext sid cid = unwrap sid <> ":C:" <> unwrap cid
-
-stateKeyForRole :: StateIdentifier -> RoleInstance -> String
-stateKeyForRole sid rid = unwrap sid <> ":R:" <> unwrap rid
-
--- Key for a StateEvaluation (used for per-batch deduplication)
-stateEvalKey :: StateEvaluation -> String
-stateEvalKey (ContextStateEvaluation sid cid) = unwrap sid <> ":C:" <> unwrap cid
-stateEvalKey (RoleStateEvaluation sid rid) = unwrap sid <> ":R:" <> unwrap rid
 
 -- Deduplicate a batch of StateEvaluation values (first occurrence wins)
 dedupeStateEvaluations :: Array StateEvaluation -> Array StateEvaluation

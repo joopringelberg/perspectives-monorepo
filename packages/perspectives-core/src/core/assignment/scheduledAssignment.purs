@@ -34,6 +34,7 @@ import Data.Array (filter)
 import Data.Eq.Generic (genericEq)
 import Data.Generic.Rep (class Generic)
 import Data.Maybe (Maybe)
+import Data.Newtype (unwrap)
 import Data.Show.Generic (genericShow)
 import Partial.Unsafe (unsafePartial)
 import Perspectives.Representation.InstanceIdentifiers (ContextInstance, RoleInstance)
@@ -93,6 +94,16 @@ contextsToBeRemoved assignments = unsafePartial getContext <$> filter isContextR
 data StateEvaluation
   = ContextStateEvaluation StateIdentifier ContextInstance
   | RoleStateEvaluation StateIdentifier RoleInstance
+
+stateKeyForContext :: StateIdentifier -> ContextInstance -> String
+stateKeyForContext sid cid = unwrap sid <> ":C:" <> unwrap cid
+
+stateKeyForRole :: StateIdentifier -> RoleInstance -> String
+stateKeyForRole sid rid = unwrap sid <> ":R:" <> unwrap rid
+
+stateEvalKey :: StateEvaluation -> String
+stateEvalKey (ContextStateEvaluation sid cid) = stateKeyForContext sid cid
+stateEvalKey (RoleStateEvaluation sid rid) = stateKeyForRole sid rid
 
 derive instance genericStateEvaluation :: Generic StateEvaluation _
 

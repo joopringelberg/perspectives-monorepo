@@ -51,7 +51,7 @@ import Perspectives.ApiTypes (PropertySerialization(..), RolSerialization(..))
 import Perspectives.Assignment.SentenceCompiler (CompiledSentence, compileRoleSentence)
 import Perspectives.Assignment.SerialiseAsDeltas (serialiseRoleInstancesAndPropertiesForInitialVisibility)
 import Perspectives.Assignment.StateCache (CompiledAutomaticAction, CompiledNotification, CompiledRoleState, CompiledStateDependentPerspective, cacheCompiledRoleState, retrieveCompiledRoleState)
-import Perspectives.Assignment.Update (ConditionResult(..), isUndetermined, setActiveRoleState, setInActiveRoleState)
+import Perspectives.Assignment.Update (ConditionResult(..), hasStateTransitioned, isUndetermined, recordStateTransition, setActiveRoleState, setInActiveRoleState)
 import Perspectives.CompileActionEffect (compileActionEffectWith)
 import Perspectives.CompileRoleAssignment (compileAssignmentFromRole, withAuthoringRole)
 import Perspectives.CompileTimeFacets (addTimeFacets)
@@ -148,7 +148,11 @@ evaluateRoleState roleId stateId = do
   if unwrap stateId == unwrap rType || isInParentState then do
     padding <- lift transactionLevel
     lift $ toReadable stateId >>= \readableStateId -> traceState (padding <> "Evaluating role state " <> unwrap readableStateId <> ": " <> unwrap roleId)
-    roleIsInState' <- conditionSatisfied roleId stateId
+    transitioned <- hasStateTransitioned $ RoleStateEvaluation stateId roleId
+    -- Keep this state fixed after a transition, but continue evaluating its active substates.
+    roleIsInState' <-
+      if transitioned then Determined <$> lift (isActive stateId roleId)
+      else conditionSatisfied roleId stateId
     case roleIsInState' of
       Determined roleIsInState ->
         if roleIsInState then do
@@ -187,6 +191,7 @@ enteringRoleState roleId stateId = do
   -- Add the state identifier to the states in the role instance, triggering query updates
   -- just before running the current Transaction is finished.
   setActiveRoleState stateId roleId
+  recordStateTransition $ RoleStateEvaluation stateId roleId
   { automaticOnEntry, notifyOnEntry, perspectivesOnEntry } <- getCompiledState stateId
   -- Run automatic actions in the current Transaction, but only if
   -- the end user fills the allowedUser role in this context.
@@ -320,6 +325,7 @@ notify compiledSentence contextGetter roleId = do
 -- | Ensure that the current context is available in the environment before applying this function!
 exitingRoleState :: RoleInstance -> StateIdentifier -> MonadPerspectivesTransaction Unit
 exitingRoleState roleId stateId = do
+  recordStateTransition $ RoleStateEvaluation stateId roleId
   padding <- lift transactionLevel
   lift $ toReadable stateId >>= \readableStateId -> traceState (padding <> "Exiting role state " <> unwrap readableStateId <> " for role " <> unwrap roleId)
 

@@ -293,7 +293,7 @@ These scripts verify that phase 1 recurses correctly when an action produces new
 
 ### T19 — Same state is not entered twice in a single transaction
 
-**Path exercised:** The `executedStateKeys` set prevents the `(stateId, instanceId)` pair from being processed more than once, even when multiple code paths converge on the same state.
+**Path exercised:** The `executedStateKeys` set records actual transitions, preventing repeated condition-driven entry or exit even when multiple code paths converge on the same state. Unchanged states remain eligible for reevaluation after dependency changes.
 
 **Model setup:** Context type `C` with a role `R`.  The root state of `C` has an `on entry` action that sets a counter property `EntryCount` (incrementing by 1) on a recorder role.
 
@@ -302,6 +302,8 @@ These scripts verify that phase 1 recurses correctly when an action produces new
 **Triggering action:** The user performs an action that triggers `enteringState` for `C`'s root state both via phase-1 (because `C` appears in `createdContexts`) and again via phase-2 inverted-query results.
 
 **Expected outcome:** `EntryCount` equals exactly 1.  The `executedStateKeys` guard has prevented a double execution.
+
+The focused `Test.StateEvaluation` suite also checks late false-to-true activation of context and role states, including both repository-creation `Success` conditions. It verifies that an already-entered parent revisits its substates, unchanged active states can exit after later changes, and entry/exit actions cannot undo their transition until a fresh transaction. It runs as part of `Test.TransactionExecutionTests`.
 
 ---
 

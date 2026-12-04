@@ -12,6 +12,7 @@ import Effect.Aff (launchAff_)
 import Effect.Class (liftEffect)
 import Perspectives.CoreTypes (LogLevel(..), LogTopic(..))
 import Test.SinglePDRScaffold (ModelTest, SinglePDRModelConfiguration, SinglePDRResults, LogConfiguration, TestModelLoadMethod(..), emptyLogConfiguration, getSinglePDRResults)
+import Test.StateEvaluation (stateEvaluationSuite)
 import Test.Unit (TestSuite, suite, test)
 import Test.Unit.Assert (assert)
 import Test.Unit.Main (runTest)
@@ -25,6 +26,7 @@ main = launchAff_ do
 transactionExecutionSuite :: SinglePDRResults -> TestSuite
 transactionExecutionSuite results =
   suite "Transaction execution tests" do
+    stateEvaluationSuite
     for_ results \result -> case result of
       Right { testName, testSucceeded } ->
         test (testName <> " should succeed") do

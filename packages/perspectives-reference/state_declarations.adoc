@@ -253,9 +253,13 @@ perspective on Payment
 
 ==== One atomic moment
 
-A transaction represents a single atomic moment in time. All state transitions that occur within it are considered simultaneous from the model's perspective. To prevent oscillation — where state A's entry action causes state B to become valid, whose entry action causes state A to become valid again, and so on — the PDR guarantees that each `(state, role/context instance)` pair is evaluated **at most once per transaction**. If a state's own entry action invalidates its condition, the resulting re-evaluation is suppressed within that transaction. The state remains registered as active until the next transaction provides a fresh opportunity to evaluate it.
+A transaction represents a single atomic moment in time. All state transitions that occur within it are considered simultaneous from the model's perspective. A state whose evaluation causes no transition remains eligible for re-evaluation when its dependencies change. For example, an initially false condition can become true later in the same transaction and cause the state to enter.
 
-This is not merely a performance optimisation: it is a **termination guarantee** for the production-rule engine.
+To prevent oscillation, the PDR permits **at most one condition-driven transition per `(state, role/context instance)` pair per transaction**. Once a state enters or exits, further evaluations preserve its activation for the remainder of that transaction. If a state's own entry action invalidates its condition, the state remains registered as active until the next transaction provides a fresh opportunity to evaluate it. Similarly, an exit action cannot cause immediate re-entry in that same transaction.
+
+An active parent's sub-states are still evaluated, even if the parent has already transitioned. A parent evaluated early must not prevent a sub-state from becoming active after a later dependency change. Forced exits when an enclosing state exits or an instance is removed still apply.
+
+This transition guard is not merely a performance optimisation: it prevents self-invalidating automatic effects from cycling within a transaction.
 
 ==== Programmatic exit via a delayed action
 

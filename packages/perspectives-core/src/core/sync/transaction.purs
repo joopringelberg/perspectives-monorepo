@@ -97,6 +97,7 @@ newtype Transaction = Transaction
       -- module cycles. Use read_ to transform to Maybe TransactionForPeer.
       , identityDocument :: Maybe UninterpretedTransactionForPeer
       , transactionNumber :: Int
+      -- States that have entered or exited; unchanged conditions remain eligible for reevaluation.
       , executedStateKeys :: Set.Set String
       -- When true, addDelta skips storeDeltaFromSignedDelta because the
       -- deltas being processed were either already stored (executeTransaction path) or

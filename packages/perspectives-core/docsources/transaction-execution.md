@@ -35,7 +35,7 @@ Every transaction runs with a mutable `Transaction` record that accumulates all 
 | `untouchableContexts` | `Array ContextInstance` | Contexts marked for removal; no deltas or state evaluations should target them |
 | `untouchableRoles` | `Array RoleInstance` | Roles marked for removal; same invariant |
 | `postponedStateEvaluations` | `Array StateEvaluation` | State evaluations deferred because they depend on an untouchable resource |
-| `executedStateKeys` | `Set String` | `(stateId, instanceId)` pairs already processed; prevents duplicate execution |
+| `executedStateKeys` | `Set String` | `(stateId, instanceId)` pairs that have entered or exited; prevents repeated condition-driven transitions |
 | `modelsToBeRemoved` | `Array ModelUri` | Models to be deleted after the transaction |
 | `localRemovals` | `Set String` | Identifiers of contexts and roles removed locally: their removal is not shared with peers |
 | `removingLocally` | `Boolean` | True while the exit actions of a locally removed context or role run; removals scheduled meanwhile are local too |
@@ -240,7 +240,9 @@ Phase 1 ends by calling `phase2`.
    - If already in state but condition still true: evaluate sub-states only.
 4. If new `invertedQueryResults` were added during this pass, recurse (go back to step 1 of this loop).
 
-`executedStateKeys` prevents the same `(stateId, instanceId)` pair from being evaluated more than once per outer phase-1/phase-2 pass.
+Deduplication applies to each pending batch, not to the lifetime of the transaction. An evaluation that leaves a state unchanged does not consume its transition opportunity: later dependency changes can still make an inactive state enter or an active state exit.
+
+`executedStateKeys` records actual entries and exits, including recursive substate transitions and phase-1 root entry. Once a pair has transitioned, normal evaluation preserves its current activation for the rest of that transaction. An active state's substates are still visited, even when the parent has already transitioned. Forced exits when an enclosing state exits or an instance is removed still apply.
 
 Runs under `runSharing` for non-sharing transactions.
 
@@ -413,6 +415,8 @@ detectPublicStateChanges
 The stated goal is to delay destructive operations until all constructive operations have completed. Phase 1 successfully defers `RoleUnbinding`, `ExecuteDestructiveEffect`, `ContextRemoval`, and `RoleRemoval` to step 1.9 and phase 2, respectively. However, **state exits** (`automaticOnExit` actions) are executed as part of phase 1 (steps 1.5 and 1.6), interleaved with state entries. Exit actions can themselves be destructive (e.g. `delete`, `unbind`). Those produce further `ScheduledAssignment` items that are deferred to the *next recursive call* of phase 1, but the exit itself runs during the same phase-1 pass as the entries. Modellers should be aware that `on exit` blocks do not enjoy the same "last" guarantee as `remove context` / `remove role` statements.
 
 ### 2. `executedStateKeys` and state re-entry within one transaction
+Condition-driven entry or exit records the state key before automatic effects run. Subsequent evaluations cannot undo that transition in the same transaction, preventing self-invalidating entry/exit actions from oscillating. Evaluations that cause no transition remain eligible for later dependency changes; guarding an active parent does not block evaluation of its substates.
+
 When a role exits its states (step 1.5), the corresponding state keys are removed from `executedStateKeys`. This allows the same state to be entered again for that role instance in the same transaction if the role is re-created. While intentional (supporting "delete and recreate" patterns), it creates a risk: if an automatic action on state entry recreates the same role and the role's state then causes the same exit again, the system will loop until some external condition breaks the cycle (e.g. a predicate becomes false). The `executedStateKeys` mechanism does **not** guard against this cross-iteration cycle.
 
 ### 3. CWH and construction ordering

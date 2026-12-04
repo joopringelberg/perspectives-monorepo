@@ -51,7 +51,7 @@ import Perspectives.ApiTypes (PropertySerialization(..), RolSerialization(..))
 import Perspectives.Assignment.SentenceCompiler (CompiledSentence, compileContextSentence)
 import Perspectives.Assignment.SerialiseAsDeltas (serialiseRoleInstancesAndPropertiesForInitialVisibility)
 import Perspectives.Assignment.StateCache (CompiledContextState, cacheCompiledContextState, retrieveCompiledContextState)
-import Perspectives.Assignment.Update (ConditionResult(..), isUndetermined, setActiveContextState, setInActiveContextState)
+import Perspectives.Assignment.Update (ConditionResult(..), hasStateTransitioned, isUndetermined, recordStateTransition, setActiveContextState, setInActiveContextState)
 import Perspectives.CompileActionEffect (compileActionEffectWith)
 import Perspectives.CompileAssignment (compileAssignment, withAuthoringRole)
 import Perspectives.CompileTimeFacets (addTimeFacets)
@@ -135,7 +135,11 @@ evaluateContextState contextId stateId = do
   let (parentStateId :: StateIdentifier) = (over StateIdentifier typeUri2typeNameSpace_) stateId
   isInParentState <- lift $ isActive parentStateId contextId
   if unwrap stateId == unwrap cType || isInParentState then do
-    contextIsInState' <- conditionSatisfied contextId stateId
+    transitioned <- hasStateTransitioned $ ContextStateEvaluation stateId contextId
+    -- Keep this state fixed after a transition, but continue evaluating its active substates.
+    contextIsInState' <-
+      if transitioned then Determined <$> lift (isActive stateId contextId)
+      else conditionSatisfied contextId stateId
     case contextIsInState' of
       Determined contextIsInState ->
         if contextIsInState then do
@@ -176,6 +180,7 @@ enteringState contextId stateId = do
   -- Add the state identifier to the path of states in the context instance, triggering query updates
   -- just before running the current Transaction is finished.
   setActiveContextState stateId contextId
+  recordStateTransition $ ContextStateEvaluation stateId contextId
   { automaticOnEntry, perspectivesOnEntry, notifyOnEntry } <- getCompiledState stateId
   -- Run automatic actions in the current Transaction, but only if
   -- the end user fills the allowedUser role in this context.
@@ -277,6 +282,7 @@ notify compiledSentence contextId = do
 -- | Ensure that the current context is available in the environment before applying this function!
 exitingState :: ContextInstance -> StateIdentifier -> MonadPerspectivesTransaction Unit
 exitingState contextId stateId = do
+  recordStateTransition $ ContextStateEvaluation stateId contextId
   padding <- lift transactionLevel
   lift $ debugState (padding <> "Exiting context state " <> unwrap stateId <> " for context " <> unwrap contextId)
   -- Recur. We do this first, because we have to exit the deepest nested substate first.

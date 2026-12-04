@@ -49,6 +49,7 @@ import Data.Maybe (Maybe(..), fromMaybe, isJust, isNothing, maybe)
 import Data.MediaType (MediaType(..))
 import Data.Monoid.Disj (Disj(..))
 import Data.Newtype (ala, over, unwrap)
+import Data.Set as Set
 import Data.Traversable (for)
 import Data.Tuple (Tuple(..), fst)
 import Effect.Class (liftEffect)
@@ -85,6 +86,7 @@ import Perspectives.Representation.Class.Cacheable (EnumeratedPropertyType, Enum
 import Perspectives.Representation.InstanceIdentifiers (ContextInstance, RoleInstance, Value(..))
 import Perspectives.Representation.TypeIdentifiers (RoleType, StateIdentifier(..))
 import Perspectives.ResourceIdentifiers (databaseLocation, resourceIdentifier2DocLocator)
+import Perspectives.ScheduledAssignment (StateEvaluation, stateEvalKey)
 import Perspectives.Sidecar.ToReadable (toReadable)
 import Perspectives.StrippedDelta (stripResourceSchemes)
 import Perspectives.Sync.ConstructionBaseline (selectRoleConstruction)
@@ -634,6 +636,13 @@ setMe cid me = do
 -- | (not necessarily and usually not an instance of sys:PerspectivesSystem$User)
 getSubject :: MonadPerspectivesTransaction RoleType
 getSubject = gets (_.authoringRole <<< unwrap)
+
+hasStateTransitioned :: StateEvaluation -> MonadPerspectivesTransaction Boolean
+hasStateTransitioned evaluation = gets \(Transaction tr) -> Set.member (stateEvalKey evaluation) tr.executedStateKeys
+
+recordStateTransition :: StateEvaluation -> MonadPerspectivesTransaction Unit
+recordStateTransition evaluation = modify $ over Transaction \tr ->
+  tr { executedStateKeys = Set.insert (stateEvalKey evaluation) tr.executedStateKeys }
 
 -----------------------------------------------------------
 -- SETACTIVECONTEXTSTATE
