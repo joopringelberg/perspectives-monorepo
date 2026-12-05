@@ -21,7 +21,7 @@ module Test.Parsing.Arc.ActionStages where
 
 import Prelude
 
-import Data.Array (concat, filter, fromFoldable, head, length)
+import Data.Array (concat, filter, fromFoldable, head, last, length)
 import Data.Either (Either(..))
 import Data.Foldable (any, for_)
 import Data.Maybe (Maybe(..))
@@ -217,16 +217,55 @@ theSuite = suite "Action settlement stages" do
     parsed <- runIndentParser source (domain <* eof)
     case parsed of
       Left err -> assert (show err) false
-      Right root -> case contextEffects "CreateBigBangsDatabase" root of
-        [ Let (LetStep { stages }) ] -> do
-          equal [ 2, 4, 1, 1, 1 ] (map length stages)
-          case stages of
-            [ [ Bind server, Bind tools ], _, [ PropertyAssignment endorsement ], [ PropertyAssignment publication ], [ PropertyAssignment completion ] ] -> do
-              equal [ "Server", "ToolsApp" ] [ server.roleIdentifier, tools.roleIdentifier ]
-              equal [ "Endorsed", "Public", "Finished" ]
-                [ endorsement.propertyIdentifier, publication.propertyIdentifier, completion.propertyIdentifier ]
-            _ -> assert "Expected stored references before separate endorsement, publication and completion stages" false
-        _ -> assert "Expected the staged bespoke database action" false
+      Right root -> do
+        let declared name = contextEffects name root
+        case contextEffects "CreateBigBangsDatabase" root of
+          [ Let (LetStep { stages: [ [ Bind server, Bind tools, PropertyAssignment _, RunContextAction initialise, PropertyAssignment completion ] ] }) ] -> do
+            equal [ "Server", "ToolsApp" ] [ server.roleIdentifier, tools.roleIdentifier ]
+            equal "mm:InitialiseBigBangsDatabase" initialise.actionIdentifier
+            equal "cm:CouchdbServer$Admin" initialise.userRoleIdentifier
+            assert "The native action must receive the exact source context" $
+              case initialise.arguments of
+                [ sourceContext ] -> isVariable "currentcontext" sourceContext
+                _ -> false
+            equal "Finished" completion.propertyIdentifier
+          _ -> assert "Expected stored references, the native action call, then completion" false
+        case declared "InitialiseBigBangsDatabase" of
+          [ Let (LetStep { bindings: [ Stat "database" (CreateContext database) ], stages: [ [ PropertyAssignment name ], [ RunContextAction initialiseOwner ] ] }) ] -> do
+            equal "cm:BespokeDatabase" database.contextTypeIdentifier
+            equal (Just "BespokeDatabases") database.roleTypeIdentifier
+            equal "EnteredDatabaseName" name.propertyIdentifier
+            equal "mm:InitialiseBigBangsDatabaseOwner" initialiseOwner.actionIdentifier
+            equal "cm:BespokeDatabase$CBAdmin" initialiseOwner.userRoleIdentifier
+            assert "The source context must survive database construction settlement" $
+              case initialiseOwner.arguments of
+                [ sourceContext ] -> isVariable "source" sourceContext
+                _ -> false
+          _ -> assert ("Expected database construction before the settled CBAdmin action: " <> show (declared "InitialiseBigBangsDatabase")) false
+        case declared "InitialiseBigBangsDatabaseOwner" of
+          [ Let (LetStep { bindings: [ Stat "owner" (CreateRole owner) ], stages: [ [ Bind_ filling ], [ RunContextAction remember, PropertyAssignment endorsement ], [ RunContextAction publish ] ] }) ] -> do
+            equal "Owner" owner.roleIdentifier
+            assert "CBAdmin must fill the exact newly created Owner" $
+              isVariable "currentactor" filling.bindingExpression && isVariable "owner" filling.binderExpression
+            equal "mm:RememberBigBangsDatabaseOwner" remember.actionIdentifier
+            equal "mm:CreateBigBangsDatabase$Tester" remember.userRoleIdentifier
+            assert "The callback must receive the exact Owner and target the original source" $
+              isVariable "source" remember.contextExpression && case remember.arguments of
+                [ createdOwner ] -> isVariable "owner" createdOwner
+                _ -> false
+            equal "Endorsed" endorsement.propertyIdentifier
+            equal "mm:PublishBigBangsDatabase" publish.actionIdentifier
+            equal "cm:BespokeDatabase$Owner" publish.userRoleIdentifier
+            assert "Publication must target the same database" $ isVariable "currentcontext" publish.contextExpression
+          _ -> assert "Expected Owner filling, then endorsement, then settled Owner publication" false
+        case declared "RememberBigBangsDatabaseOwner" of
+          [ Statements [ Bind remembered ] ] -> do
+            equal "BespokeDatabaseOwner" remembered.roleIdentifier
+            assert "The callback must save the supplied Owner rather than rediscover it" $ isVariable "owner" remembered.bindingExpression
+          _ -> assert "Expected the exact-Owner callback" false
+        case declared "PublishBigBangsDatabase" of
+          [ Statements [ PropertyAssignment publication ] ] -> equal "Public" publication.propertyIdentifier
+          _ -> assert "Expected the native Owner's publication action" false
 
   test "browser preparation installs AMQPtestSetup before reporting success" do
     source <- readTextFile UTF8 "src/model/testmodels/rebootUniverse@2.0.arc"
@@ -251,6 +290,9 @@ bigBangEffects = contextEffects "ExecuteBigBang"
 
 contextEffects :: String -> ContextE -> Array Statements
 contextEffects target (ContextE { contextParts }) = fromFoldable contextParts >>= case _ of
+  STATE (StateE { stateParts }) -> fromFoldable stateParts >>= case _ of
+    CA (ContextActionE { id, effect }) | last (split (Pattern "$") id) == Just target -> [ effect ]
+    _ -> []
   CE child@(ContextE { id, contextParts: parts }) ->
     if id == target then fromFoldable parts >>= case _ of
       RE (RoleE { roleParts }) -> fromFoldable roleParts >>= case _ of
@@ -260,6 +302,11 @@ contextEffects target (ContextE { contextParts }) = fromFoldable contextParts >>
       _ -> []
     else contextEffects target child
   _ -> []
+
+isVariable :: String -> Step -> Boolean
+isVariable expected = case _ of
+  Simple (Variable _ actual) -> expected == actual
+  _ -> false
 
 -- The action header is two columns to the left of its body.
 prefixActionIndent :: String -> String
