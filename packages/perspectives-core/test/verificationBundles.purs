@@ -13,7 +13,7 @@ import Crypto.Subtle.Constants.EC (ecdsa, p384)
 import Crypto.Subtle.Key.Generate (ec, generateKeyPair)
 import Crypto.Subtle.Key.Types (CryptoKeyPair(..), exportKey, jwk, sign, verify)
 import Data.Either (Either(..), isLeft)
-import Data.Array (elem)
+import Data.Array (elem, filter)
 import Data.Foldable (for_)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), isJust)
@@ -36,6 +36,7 @@ import Perspectives.InstanceRepresentation (PerspectRol(..))
 import Perspectives.ModelDependencies as DEP
 import Perspectives.Persistence.ResourceVersionStore (resetResourceVersion)
 import Perspectives.Persistence.DeltaStore (getDeltasForResource, storeDeltaFromSignedDelta)
+import Perspectives.Persistence.DeltaStoreTypes (DeltaStoreRecord(..))
 import Perspectives.Persistence.Types (withoutResourceRepair)
 import Perspectives.Persistent (getPerspectRol)
 import Perspectives.Representation.Class.Cacheable (cacheEntity)
@@ -52,7 +53,7 @@ import Perspectives.Sync.DeltaInTransaction (DeltaInTransaction(..))
 import Perspectives.Sync.HandleTransaction (TransactionOutcome(..), executeTransaction, executeTransactionWithOutcome, verifyTransaction)
 import Perspectives.Sync.SignedDelta (SignedDelta(..))
 import Perspectives.StrippedDelta (stripResourceSchemes)
-import Perspectives.Sync.VersionedDelta (currentMinReaderVersion, currentUniverseEpoch, signVersionedDelta)
+import Perspectives.Sync.VersionedDelta (DeltaEnvelope(..), currentMinReaderVersion, currentUniverseEpoch, parseIncomingDelta, signVersionedDelta)
 import Perspectives.TypesForDeltas (ContextDelta(..), ContextDeltaType(..), RoleBindingDelta(..), RoleBindingDeltaType(..), RolePropertyDelta(..), RolePropertyDeltaType(..), UniverseRoleDelta(..), UniverseRoleDeltaType(..))
 import Perspectives.Sync.Transaction (PublicKeyInfo, Transaction(..))
 import Perspectives.Sync.TransactionForPeer (TransactionForPeer(..), currentTransactionForPeer, deduplicatePublicKeys, removeUnusedPublicKeys)
@@ -69,6 +70,56 @@ main = runTest theSuite
 
 theSuite :: TestSuite
 theSuite = suite "Verification bundle identities" do
+  test "captures provenance without recipients and preserves it when history is exported later" $
+    withSigningFixture true \_ -> do
+      grantVisibleProperty
+      lift do
+        AA.modify \state -> state { perspectivesUser = PerspectivesUser $ unwrap Binding.localPeer }
+        PerspectRol actor <- getPerspectRol Binding.userId
+        void $ cacheEntity Binding.userId $ PerspectRol actor { binding = Just Binding.localPeer }
+      filling <- signAuthorityBinding Binding.userId Binding.localPeer
+      lift $ storeDeltaFromSignedDelta filling
+      AA.modify $ over Transaction \t -> t { deltas = [] }
+      shipPropertyDelta [] $ Left $ RolePropertyDelta
+        { id: Binding.visibleId
+        , roleType: Binding.visibleType
+        , property: Binding.visibleProperty
+        , deltaType: SetProperty
+        , values: [ Value "updated" ]
+        , subject: ENR Binding.userType
+        , resourceKey: unwrap Binding.visibleId <> "#" <> unwrap Binding.visibleProperty
+        , resourceVersion: 2
+        , provenance: Nothing
+        }
+      Transaction { deltas: immediate } <- AA.get
+      liftAff $ equal [] immediate
+      records <- lift $ getDeltasForResource (unwrap Binding.visibleId <> "#" <> unwrap Binding.visibleProperty)
+      case filter (\(DeltaStoreRecord record) -> record.resourceVersion == 2) records of
+        [ record@(DeltaStoreRecord { signedDelta }) ] -> do
+          case parseIncomingDelta (unwrap signedDelta).encryptedDelta of
+            Right (RolePropertyEnvelope (RolePropertyDelta property)) -> do
+              let
+                RolePropertyDelta expected = stripResourceSchemes $ RolePropertyDelta property
+                  { provenance = Just
+                      { subjectInstance: Binding.userId
+                      , subjectInstanceType: Binding.userType
+                      , evaluationContext: Binding.contextId
+                      , evaluationContextType: Binding.contextType
+                      , objectInstance: Binding.visibleId
+                      , objectInstanceType: Binding.visibleType
+                      }
+                  }
+              liftAff $ equal expected.provenance property.provenance
+            _ -> liftAff $ assert "The stored write must be a property delta" false
+          addStoredDeltas [ Binding.newRemotePeer ] [ record ]
+          Transaction { deltas } <- AA.get
+          let sent = map (_.delta <<< unwrap) deltas
+          liftAff do
+            assert "Export must preserve the original signed write" $ elem signedDelta sent
+            assert "The original write must be signed" $ isJust (unwrap signedDelta).signature
+            assert "Export must include the deferred authority evidence" $ elem filling sent
+        _ -> liftAff $ assert "The write must be stored even without recipients" false
+
   for_ [ "stored export", "initial visibility", "forwarding", "checkpoint" ] \mode ->
     test ("includes signed property authority for " <> mode) $
       withSigningFixture true \_ -> do

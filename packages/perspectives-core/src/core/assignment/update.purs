@@ -585,25 +585,23 @@ saveFile r property arrayBuf mimeType fileName = do
 -- SHIPPING PROPERTY DELTAS WITH PROVENANCE
 -----------------------------------------------------------
 -- | Add a property delta to the transaction. A delta received from a peer (Right) is forwarded as is.
--- | A locally created delta (Left) is signed first; if it will be shipped to peers, it carries the
--- | instance-level provenance of the write. The shared outgoing-delta path adds its authority bundle.
+-- | A locally created delta (Left) captures provenance before signing, even without current recipients.
+-- | The shared outgoing-delta path adds its authority bundle when it is shipped to peers.
 shipPropertyDelta :: Array RoleInstance -> Either RolePropertyDelta SignedDelta -> MonadPerspectivesTransaction Unit
 shipPropertyDelta users (Right signedDelta) = addDelta (DeltaInTransaction { users, delta: signedDelta })
 shipPropertyDelta users (Left (RolePropertyDelta r)) = do
-  provenance <-
-    if null users then pure Nothing
-    else lift do
-      author <- getPerspectivesUser
-      mprovenance <- catchError
-        (findPropertyProvenance author r.subject r.id r.property (verbsForPropertyDeltaType r.deltaType))
-        \e -> do
-          warnAuth $ "Could not compute property provenance: " <> show e
-          pure Nothing
-      when (isNothing mprovenance) $ logWhen Warn AUTH do
-        readableProperty <- toReadable r.property
-        readableSubject <- toReadable r.subject
-        pure $ "No property provenance found for " <> show r.deltaType <> " of " <> unwrap readableProperty <> " on " <> unwrap r.id <> " by subject " <> show readableSubject <> "; receivers fall back to the type-level check."
-      pure mprovenance
+  provenance <- lift do
+    author <- getPerspectivesUser
+    mprovenance <- catchError
+      (findPropertyProvenance author r.subject r.id r.property (verbsForPropertyDeltaType r.deltaType))
+      \e -> do
+        warnAuth $ "Could not compute property provenance: " <> show e
+        pure Nothing
+    when (isNothing mprovenance) $ logWhen Warn AUTH do
+      readableProperty <- toReadable r.property
+      readableSubject <- toReadable r.subject
+      pure $ "No property provenance found for " <> show r.deltaType <> " of " <> unwrap readableProperty <> " on " <> unwrap r.id <> " by subject " <> show readableSubject <> "; receivers fall back to the type-level check."
+    pure mprovenance
   signedDelta <- signVersionedDelta (stripResourceSchemes (RolePropertyDelta r { provenance = provenance }))
   addDelta (DeltaInTransaction { users, delta: signedDelta })
 

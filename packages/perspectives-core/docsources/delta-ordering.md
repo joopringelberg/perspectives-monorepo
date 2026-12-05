@@ -650,7 +650,11 @@ author fills, the context in which the perspective's object query was
 evaluated, and the object instance whose filler chain reaches the storage
 instance. The sender computes it with `findPropertyProvenance`
 (`Perspectives.Checking.PropertyProvenance`) in `shipPropertyDelta`, using the
-same witness search the receiver uses (`findWitness`). When no witness is found
+same witness search the receiver uses (`findWitness`). Every locally created
+property delta attempts this search before signing, even when it has no current
+recipients: its stored history may become visible to a peer later. Supporting
+authority bundles are collected when the stored delta is exported, without
+rewriting its original signed provenance. When no witness is found
 (for example a property set by `sys:Me` or on an own role), the delta is sent
 without provenance and an `AUTH` warning is logged.
 
