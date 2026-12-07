@@ -11,29 +11,32 @@ import Control.Monad.Error.Class (throwError)
 import Control.Monad.Reader (ask)
 import Control.Monad.Trans.Class (lift)
 import Control.Parallel (parallel, parTraverse, sequential)
-import Data.Array (any, elem)
+import Data.Array (any, elem, length)
 import Data.Either (Either(..))
 import Data.Foldable (for_)
 import Data.Maybe (Maybe(..), fromMaybe, isJust, isNothing)
 import Data.Newtype (unwrap)
 import Data.String (Pattern(..), contains)
+import Data.Tuple (Tuple(..))
 import Decacheable (decache)
 import Effect (Effect)
 import Effect.Aff (Aff, Milliseconds(..), bracket, delay, error, forkAff, killFiber, message, try)
 import Effect.Aff.Class (liftAff)
 import Effect.Aff.Compat (fromEffectFnAff)
 import Effect.Class (liftEffect)
-import Foreign.Object (insert, singleton)
+import Foreign.Object (insert, lookup, singleton)
 import Main (forkReferentialIntegrityFixer)
+import Perspectives.Assignment.Update (addRoleInstanceToContext)
 import Perspectives.ContextAndRole (defaultContextRecord, defaultRolRecord)
 import Perspectives.CoreTypes (ResourceToBeStored(..))
 import Perspectives.Couchdb.Revision (changeRevision, rev)
 import Perspectives.Data.EncodableMap as EM
 import Perspectives.InstanceRepresentation (PerspectContext(..), PerspectRol(..))
+import Perspectives.Instances.CreateRole (constructEmptyRole)
 import Perspectives.ModelDependencies (sysUser)
 import Perspectives.Parsing.Arc.PhaseThree (trueCondition)
 import Perspectives.Persistence.API (addDocument, addDocumentImpl, deleteDatabase, getDocumentWithConflictsImpl, withDatabase, withForce)
-import Perspectives.Persistence.DeltaStore (storeDeltaFromSignedDelta)
+import Perspectives.Persistence.DeltaStore (getDeltasForResource, storeDeltaFromSignedDelta)
 import Perspectives.Persistence.RunEffectAff (runEffectFnAff3)
 import Perspectives.Persistence.Types (PouchdbDatabase, runMonadPouchdb, withoutResourceRepair)
 import Perspectives.Persistent (entitiesDatabaseName, forceSaveRole, getPerspectContext, getPerspectRol, removeEntiteit, saveEntiteit_, saveMarkedResources)
@@ -70,6 +73,37 @@ main = runTest theSuite
 
 theSuite :: TestSuite
 theSuite = suite "Persistence recovery" do
+  for_ [ false, true ] \unlinked ->
+    test ("adding a role to a public context only schedules a context save when linked: unlinked=" <> show unlinked) $
+      Verification.withSigningFixture true \_ -> do
+        let
+          publicContextId = ContextInstance "pub:cw_membership_regression#service"
+          newRoleId = RoleInstance "def:#new-membership"
+        original <- lift do
+          EnumeratedRole roleType <- getEnumeratedRole Binding.visibleType
+          void $ cacheInDomeinFile Binding.visibleType $ EnumeratedRole roleType { unlinked = unlinked }
+          PerspectContext context <- getPerspectContext Binding.contextId
+          let publicContext = PerspectContext context { id = publicContextId, _id = "service" }
+          void $ cacheEntity publicContextId publicContext
+          pure publicContext
+        void $ constructEmptyRole publicContextId Binding.visibleType 0 newRoleId
+        lift $ modify \state -> state { entitiesToBeStored = [] }
+        addRoleInstanceToContext publicContextId Binding.visibleType (Tuple newRoleId Nothing)
+        pending <- lift $ gets _.entitiesToBeStored
+        actual <- lift $ getPerspectContext publicContextId
+        history <- lift $ getDeltasForResource (unwrap newRoleId)
+        liftAff do
+          equal (not unlinked) $ elem (Ctxt publicContextId) pending
+          equal 2 $ length history
+          equal (not unlinked) $ elem newRoleId
+            $ fromMaybe []
+            $ lookup (unwrap Binding.visibleType) (unwrap actual).rolInContext
+          if unlinked then do
+            equal (unwrap original).rolInContext (unwrap actual).rolInContext
+            equal (unwrap original).me (unwrap actual).me
+            assert "The unlinked role must still be scheduled for persistence" $ elem (Rle newRoleId) pending
+          else pure unit
+
   test "restores a role from retained construction history and emits its navigation warning" $ withinRepairTimeout $
     Verification.withSigningFixture true \_ -> do
       let

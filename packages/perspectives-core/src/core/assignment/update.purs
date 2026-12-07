@@ -169,7 +169,7 @@ addRoleInstanceToContext contextId rolName (Tuple roleId receivedDelta) = do
       if roleTypeIsUnlinked then pure unit
       else
         lift $ cacheAndSave contextId (changeContext_me changedContext (Just roleId))
-    else lift $ cacheAndSave contextId changedContext
+    else unless unlinked $ lift $ cacheAndSave contextId changedContext
 
     subject <- getSubject
     delta <- case receivedDelta of

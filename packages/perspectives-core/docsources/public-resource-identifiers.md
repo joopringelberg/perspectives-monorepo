@@ -41,6 +41,12 @@ On read/write, parseResourceIdentifier splits pub identifiers into:
 
 The resulting database part is passed to PouchDB.
 
+Adding an `unlinked` role to a public context does not modify or schedule a save
+of that context: unlinked roles are not listed in its membership map. The role
+itself is still persisted, and its construction and membership deltas are retained
+for synchronisation. For example, broker signup creates an unlinked `Accounts`
+role without rewriting the published broker-service context.
+
 ## Parsing rules
 
 The identifier parser now accepts both forms for pub:
