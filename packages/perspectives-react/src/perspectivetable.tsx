@@ -203,6 +203,7 @@ interface PerspectiveTableProps
   , showcontrolsandcaption?: boolean
   , showAsAccordionItem?: boolean
   , showDetails? : boolean
+  , openContextOnClick?: boolean
   , sortOnHiddenProperty?: PropertyType
   , sortAscending?: boolean
   , typeAheadFillFromCandidates?: FilterValueEntry[]
@@ -528,6 +529,7 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
                     perspective={component.props.perspective}
                     orderedProperties={component.orderedProperties}
                     showDetails={component.props.showDetails}
+                    openContextOnClick={component.props.openContextOnClick}
                     typeAheadFillFromCandidates={component.props.typeAheadFillFromCandidates}
                     fieldConstraints={component.props.fieldConstraints}
                     />)

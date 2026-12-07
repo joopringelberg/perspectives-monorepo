@@ -39,6 +39,7 @@ interface TableRowProps
   , perspective: Perspective
   , orderedProperties: SerialisedProperty[]
   , showDetails?: boolean
+  , openContextOnClick?: boolean
   , typeAheadFillFromCandidates?: FilterValueEntry[]
   , fieldConstraints?: FieldDisplayConstraint[]
   }
@@ -47,6 +48,7 @@ export default class TableRow extends PerspectivesComponent<TableRowProps>
 {
   private ref : React.RefObject<HTMLTableRowElement>;
   private longPressTimeout: number | null;
+  private longPressTriggered = false;
   private touchStartPoint?: { x: number; y: number };
   constructor (props : TableRowProps)
   {
@@ -66,6 +68,11 @@ export default class TableRow extends PerspectivesComponent<TableRowProps>
   {
     // event.preventDefault();
     event.stopPropagation();
+    if (this.props.openContextOnClick && this.longPressTriggered)
+    {
+      this.longPressTriggered = false;
+      return;
+    }
     // Signal to Table that this row is selected.
     this.ref.current?.dispatchEvent( new CustomEvent('SetRow', 
       { detail: 
@@ -87,6 +94,12 @@ export default class TableRow extends PerspectivesComponent<TableRowProps>
           , roleType: this.props.perspective.roleType }
         ,  bubbles: true }
         ) );
+    }
+    if (this.props.openContextOnClick && event.detail < 2 &&
+        !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey)
+    {
+      this.ref.current?.dispatchEvent(new CustomEvent('OpenContext',
+        { detail: this.props.roleinstance, bubbles: true }));
     }
   }
 
@@ -162,9 +175,11 @@ export default class TableRow extends PerspectivesComponent<TableRowProps>
   handleTouchStart(event: React.TouchEvent)
   {
     if (event.touches.length === 1) {
+      this.longPressTriggered = false;
       const touch = event.touches[0];
       this.touchStartPoint = { x: touch.clientX, y: touch.clientY };
       this.longPressTimeout = window.setTimeout(() => {
+        this.longPressTriggered = true;
         this.ref.current?.dispatchEvent(new CustomEvent('RowContextMenu', {
           detail: { roleInstance: this.props.roleinstance, x: touch.clientX, y: touch.clientY },
           bubbles: true

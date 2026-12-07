@@ -101,6 +101,10 @@ The following Bootstrap components are imported and used:
 | `Button` | Various action buttons |
 | `Form` / `Form.Group` / `Form.Control` | Confirmation code for transaction import |
 
+In the hamburger menu's Apps panel, a single click or tap on an app opens its
+context. This uses `PerspectiveTable`'s opt-in `openContextOnClick` prop; ordinary
+tables retain single-click selection and double-click navigation.
+
 **`packages/perspectives-react`** (components for PDR screens):
 
 | Component | Use |

@@ -11,7 +11,7 @@ interface AppsState {
 }
 
 export class Apps extends PerspectivesComponent<AppsProps, AppsState> {
-  constructor(props: {}) {
+  constructor(props: AppsProps) {
     super(props);
     this.state = { perspective: undefined };
   }
@@ -31,7 +31,7 @@ export class Apps extends PerspectivesComponent<AppsProps, AppsState> {
     }
     else {
       // We have a perspective, produce a form.
-      return <PerspectiveTable perspective={this.state.perspective} showcontrolsandcaption={false}/>;
+      return <PerspectiveTable perspective={this.state.perspective} showcontrolsandcaption={false} openContextOnClick/>;
     }
   }
 }
