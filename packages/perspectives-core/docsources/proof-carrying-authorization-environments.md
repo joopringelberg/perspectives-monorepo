@@ -112,6 +112,11 @@ broker administrators and page authors/managers. They grant no property access
 or mutation verbs; private credentials are not part of these perspectives.
 Public replay retains its existing separate authorization behavior.
 
+The ReferenceReaders in ManageBrokerService, Add_public_pages and
+CreateRepositoryRegistryPublicPage are still required: their Tester actions
+continue to write through the stored Brokers, HypertextApp and Overview paths.
+Delegating repository initialization elsewhere did not replace these writes.
+
 RebootUniverse's TestApp Manager now selects a stored, author-bound
 ManagerIdentity rather than `sys:Me`, preserving its calculated-role interface
 for the test runners. The three calculated Owner roles are also stored bindings.
@@ -149,12 +154,16 @@ installation-independent authority:
 - PerspectivesSystem stores GlobalUpgradeHook and creates it when absent.
   Its unfilled state discovers `sys:UpgradeHook` once; property authority
   follows the binding thereafter.
-- ModelTestGroupApp stores IncomingModelTestGroups instead of deriving its
-  writable list with an indexed database query. Bound Participants register
-  their group in the local app if it is neither already incoming nor locally
-  owned. ReferenceReaders exposes these registrations to the group's Developer
-  and Participants. The Manager's original full Name-property permissions are
-  retained.
+- ModelTestGroupApp keeps incoming registrations local. Bound Participants
+  delegate registration to `mtg:RegisterIncomingModelTestGroup`, declared for
+  the target app's Manager. It skips groups already registered as incoming or
+  locally owned. App lists consult group names; names are edited inside each
+  group under its Developer or Participants authority. Developer retains
+  Consult/SetPropertyValue and Participants retains the full Name-property
+  permissions previously available through the incoming list. Name provenance
+  now follows the group's direct External perspective, without app references.
+  The app no longer has a ReferenceReaders role or shares incoming registrations
+  with other group members.
 
 Indexes remain in local discovery actions and registration conditions, not in
 these property-authority paths. Addressbook's remaining writable OtherPersons

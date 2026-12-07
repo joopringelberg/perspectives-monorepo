@@ -29,6 +29,7 @@ import Foreign (unsafeToForeign)
 import Node.Encoding (Encoding(..))
 import Node.FS.Aff (readTextFile)
 import Partial.Unsafe (unsafePartial)
+import Perspectives.Assignment.RunAction (runContextActionWithArguments)
 import Perspectives.Checking.PropertyProvenance (checkPropertyProvenance, findPropertyProvenance, refutedPropertyProvenance)
 import Perspectives.Checking.Authorization (roleHasPerspectiveOnRoleWithVerb)
 import Perspectives.CompileAssignment (compileAssignment)
@@ -63,7 +64,8 @@ import Perspectives.Representation.TypeIdentifiers (CalculatedRoleType(..), Cont
 import Perspectives.Representation.Verbs (PropertyVerb(..))
 import Perspectives.Representation.Verbs as Verbs
 import Perspectives.ResourceIdentifiers (resourceIdentifier2WriteDocLocator)
-import Perspectives.RunMonadPerspectivesTransaction (doNotShareWithPeers, runMonadPerspectivesTransaction')
+import Perspectives.RunMonadPerspectivesTransaction (doNotShareWithPeers, evaluateStates, runMonadPerspectivesTransaction', runSterileTransaction)
+import Perspectives.ScheduledAssignment (StateEvaluation(..))
 import Perspectives.Sidecar.StableIdMapping (ModelUri(..), fromLocalModels, fromRepository, loadStableMapping)
 import Perspectives.Sidecar.ToStable (toStable)
 import Perspectives.Sidecar.ToReadable (toReadable)
@@ -293,24 +295,68 @@ theSuite = suite "Big Bang provenance and completion without reboot operations" 
         compileModel groups groups "2.0" "src/model/systemmodels/ModelTestGroups@2.0.arc"
         groupApp <- newContext $ groups <> "$ModelTestGroupApp"
         otherGroupApp <- newContext $ groups <> "$ModelTestGroupApp"
-        indexContext (groups <> "$MyTestGroupApp") otherGroupApp.context
+        indexContext (groups <> "$MyTestGroupApp") groupApp.context
         group <- newContext $ groups <> "$ModelTestGroup"
         participant <- newRole group.context $ groups <> "$ModelTestGroup$Participants"
         linkRole participant actor
+        PerspectRol participantRole <- getPerspectRol participant
+        void $ cacheEntity participant $ PerspectRol participantRole
+          { isMe = true
+          , allTypes = [ participantRole.pspType ]
+          , states = [ StateIdentifier $ unwrap participantRole.pspType ]
+          }
         stateCondition (groups <> "$ModelTestGroup$Participants$RegisterIncoming") (unwrap participant) true
-        incoming <- newRole groupApp.context $ groups <> "$ModelTestGroupApp$IncomingModelTestGroups"
-        linkRole incoming group.external
-        groupManager <- calculatedSubject $ groups <> "$ModelTestGroupApp$Manager"
-        referenceReader groupApp.context (groups <> "$ModelTestGroupApp$ReferenceReaders") participant
-        witness groupManager group.external (system <> "$RoleWithName$Name") groupApp.context
-        receivedReference <- newRole otherGroupApp.context $ groups <> "$ModelTestGroupApp$IncomingModelTestGroups"
-        linkRole receivedReference group.external
+        registerState <- toStable $ StateIdentifier $ groups <> "$ModelTestGroup$Participants$RegisterIncoming"
+        runSterileTransaction $ evaluateStates [ RoleStateEvaluation registerState participant ]
+        incomingType <- ENR <$> toStable (EnumeratedRoleType $ groups <> "$ModelTestGroupApp$IncomingModelTestGroups")
+        incoming <- groupApp.context ##= getRoleInstances incomingType
+        case incoming of
+          [ reference ] -> do
+            filler <- binding_ reference
+            liftAff $ equal (Just group.external) filler
+          _ -> throwError $ error $ "Expected one app-owned incoming registration, got " <> show incoming
         stateCondition (groups <> "$ModelTestGroup$Participants$RegisterIncoming") (unwrap participant) false
+        managerType <- toStable $ CalculatedRoleType $ groups <> "$ModelTestGroupApp$Manager"
+        participantSubject <- ENR <$> toStable (EnumeratedRoleType $ groups <> "$ModelTestGroup$Participants")
+        let
+          groupManager = CR managerType
+          registerGroup source = runMonadPerspectivesTransaction' doNotShareWithPeers participantSubject $
+            runContextActionWithArguments (unwrap managerType) (groups <> "$RegisterIncomingModelTestGroup") (unwrap groupApp.context)
+              [ [ unwrap source ] ]
+        indexContext (groups <> "$MyTestGroupApp") otherGroupApp.context
+        registerGroup group.context
+        registeredAgain <- groupApp.context ##= getRoleInstances incomingType
+        unrelatedRegistrations <- otherGroupApp.context ##= getRoleInstances incomingType
+        liftAff do
+          equal incoming registeredAgain
+          equal [] unrelatedRegistrations
+        developer <- newRole group.context $ groups <> "$ModelTestGroup$Developer"
+        linkRole developer actor
+        developerSubject <- ENR <$> toStable (EnumeratedRoleType $ groups <> "$ModelTestGroup$Developer")
+        groupName <- toStable $ EnumeratedPropertyType $ system <> "$RoleWithName$Name"
+        for_ [ developerSubject, participantSubject ] \subject -> do
+          proof <- findPropertyProvenance author subject group.external groupName [ SetPropertyValue ]
+          case proof of
+            Just provenance -> do
+              liftAff do
+                equal group.context provenance.evaluationContext
+                equal group.external provenance.objectInstance
+              modify \state -> state { perspectivesUser = PerspectivesUser "def:#receiving-peer" }
+              checked <- checkPropertyProvenance author subject group.external groupName SetPropertyValue provenance
+              modify \state -> state { perspectivesUser = author }
+              liftAff $ equal (Right unit) checked
+            Nothing -> throwError $ error $ "Expected group-owned name provenance for " <> show subject
+        appNameProof <- findPropertyProvenance author groupManager group.external groupName [ SetPropertyValue ]
+        liftAff $ assert "App lists must not retain shared group-name mutation authority" $ not $ isJust appNameProof
         ownedGroup <- newContext $ groups <> "$ModelTestGroup"
         ownedParticipant <- newRole ownedGroup.context $ groups <> "$ModelTestGroup$Participants"
         linkRole ownedParticipant actor
-        ownedReference <- newRole otherGroupApp.context $ groups <> "$ModelTestGroupApp$ModelTestGroups"
+        ownedReference <- newRole groupApp.context $ groups <> "$ModelTestGroupApp$ModelTestGroups"
         linkRole ownedReference ownedGroup.external
+        registerGroup ownedGroup.context
+        afterOwned <- groupApp.context ##= getRoleInstances incomingType
+        liftAff $ equal incoming afterOwned
+        indexContext (groups <> "$MyTestGroupApp") groupApp.context
         stateCondition (groups <> "$ModelTestGroup$Participants$RegisterIncoming") (unwrap ownedParticipant) false
         service <- newContext $ broker <> "$BrokerService"
         linkRole managed service.external

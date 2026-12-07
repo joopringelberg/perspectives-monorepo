@@ -31,6 +31,15 @@ domain model://perspectives.domains#ModelTestGroups@2.0
         remove role startcontext
 
   aspect user sys:PerspectivesSystem$Installer
+
+  action RegisterIncomingModelTestGroup(source: context mtg:ModelTestGroup)
+    for mtg:ModelTestGroupApp$Manager
+    in mtg:ModelTestGroupApp
+    letA
+      registered <- filter (ModelTestGroups union IncomingModelTestGroups) with filledBy (source >> extern)
+      unregistered <- filter source >> extern with not exists registered
+    in
+      bind unregistered to IncomingModelTestGroups
   
   -------------------------------------------------------------------------------
   ---- INDEXED CONTEXT
@@ -43,11 +52,12 @@ domain model://perspectives.domains#ModelTestGroups@2.0
     user Manager = me
       perspective on ModelTestGroups
         only (CreateAndFill, RemoveContext)
-        props (Name) verbs (Consult, SetPropertyValue)
+        props (Name) verbs (Consult)
       perspective on ModelTestGroups >> binding >> context >> Developer
         only (Create, Fill)
       perspective on IncomingModelTestGroups 
-        props (Name)
+        only (Create, Fill)
+        props (Name) verbs (Consult)
 
       action CreateModelTestGroup
         letA
@@ -59,16 +69,14 @@ domain model://perspectives.domains#ModelTestGroups@2.0
 
     context IncomingModelTestGroups (relational) filledBy ModelTestGroup
 
-    user ReferenceReaders = IncomingModelTestGroups >> binding >> context >> (Developer union Participants)
-      perspective on IncomingModelTestGroups
-        only ()
-
-
   case ModelTestGroup
     external
       aspect sys:RoleWithName
     
     user Developer filledBy (sys:TheWorld$PerspectivesUsers + sys:SocialEnvironment$Persons)
+      perspective on External
+        props (Name) verbs (Consult, SetPropertyValue)
+
       perspective on Participants
         only (Create, Fill, Remove)
         props (FirstName,LastName) verbs (Consult)
@@ -103,6 +111,8 @@ domain model://perspectives.domains#ModelTestGroups@2.0
 
                       Update the model in your participants installation with the context action [[action: UpdateParticipantsModel| Update model]].
                      >
+          row
+            form External
         where
           Model
             master
@@ -117,9 +127,7 @@ domain model://perspectives.domains#ModelTestGroups@2.0
           (exists binding) and (not exists (filter mtg:MyTestGroupApp >> (ModelTestGroups union IncomingModelTestGroups) with filledBy group))
         on entry
           do for Participants
-            bind context >> extern to IncomingModelTestGroups in mtg:MyTestGroupApp
-      perspective on extern >> binder IncomingModelTestGroups
-        only (Create, Fill)
+            runContextAction mtg:RegisterIncomingModelTestGroup(currentcontext) for mtg:ModelTestGroupApp$Manager in mtg:MyTestGroupApp
       state RunUpdate = UpdateModel
         on entry
           do for Participants
@@ -128,10 +136,7 @@ domain model://perspectives.domains#ModelTestGroups@2.0
               UpdateModel = false
       
       perspective on External
-        props (Name) verbs (Consult)
-        
-      perspective on extern >> binder ModelTestGroups
-        only (Create, Fill) 
+        props (Name)
 
       perspective on Model
         props (ModelURIReadable, LastChangeDT) verbs (Consult)
@@ -155,6 +160,8 @@ domain model://perspectives.domains#ModelTestGroups@2.0
                       By participating in this model group, you grant the developer the right
                       to update the model in your installation at his discretion.
                      >
+          row
+            form External
         where
           Model
             master
