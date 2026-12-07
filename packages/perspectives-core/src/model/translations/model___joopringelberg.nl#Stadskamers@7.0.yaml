@@ -1,0 +1,1119 @@
+model://joopringelberg.nl#hlbkjnnbf6:
+  version: "7.0"
+  contexts:
+    StadskamersApp:
+      translations:
+        nl: "Stadskamers app"
+        en: "Stadskamers app"
+      indexedName:
+        name: model://joopringelberg.nl#Stadskamers$MyStadskamerApp
+        translations:
+          nl: "Mijn Stadskamers"
+          en: "Mijn Stadskamers"
+      users:
+        Medewerker:
+          translations:
+            nl: "Medewerker"
+            en: "Employee"
+          markdowns:
+            0:
+              translations:
+                orig: "### Dit is de Stadskamer App\n
+                  Je bent medewerker van een Stadskamer-organisatie.\n
+                  Onder *Waar*, hoofdje *Stadskamers* zie je de Stadskamer waar je werkt.\n
+                  Onder *Wat*, hoofdje *Mijn caseload* zie je de routes die je begeleidt."
+                nl: "### Dit is de Stadskamer App\n
+                  Je bent medewerker van een Stadskamer-organisatie.\n
+                  Onder *Waar*, hoofdje *Stadskamers* zie je de Stadskamer waar je werkt.\n
+                  Onder *Wat*, hoofdje *Mijn caseload* zie je de routes die je begeleidt."
+                en: "### This is the Stadskamers App\n
+                  You are an employee of a Stadskamer organization.\n
+                  Under *Where*, heading *Stadskamers* you see the Stadskamer where you work.\n
+                  Under *What*, heading *My case load* you see the routes you guide."
+        Deelnemer:
+          translations:
+            nl: "Deelnemer"
+            en: "Participant"
+          markdowns:
+            0:
+              translations:
+                orig: "### Dit is de Stadskamer App\n
+                  Dit is jouw Stadskamer app. Onder *Waar*, hoofdje *Routes* zie je jouw route."
+                nl: "### Dit is de Stadskamer App\n
+                  Dit is jouw Stadskamer app. Onder *Waar*, hoofdje *Routes* zie je jouw route."
+                en: "### This is the Stadskamers App\n
+                  This is your Stadskamers app. Under *Where*, heading *Routes* you see your route."
+        Manager:
+          translations:
+            nl: "Beheerder"
+            en: "Manager"
+          markdowns:
+            0:
+              translations:
+                orig: "### Dit is de Stadskamer App\n
+                  Hier kun je Stadskamer-organisaties aanmaken en beheren.\n
+                  Je kunt vier rollen spelen:\n
+                  * **Deelnemer**: als je een Stadskamer bezoekt voor zijn activiteiten.\n
+                  * *Ervaringsdeskundige* (deze rol is er nog niet in de app): als je een Stadskamer bezoekt om te helpen bij de activiteiten.\n
+                  * **Medewerker**: als je in dienst bent bij een Stadskamer.\n
+                  * **Beheerder**: als je de app inricht voor een specifieke Stadskamer.\n
+                  Kies in het menu linksboven de rol die je wilt spelen. Het scherm past zich aan de rol aan."
+                nl: "### Dit is de Stadskamer App\n
+                  Hier kun je Stadskamer-organisaties aanmaken en beheren.\n
+                  Je kunt vier rollen spelen:\n
+                  * **Deelnemer**: als je een Stadskamer bezoekt voor zijn activiteiten.\n
+                  * *Ervaringsdeskundige* (deze rol is er nog niet in de app): als je een Stadskamer bezoekt om te helpen bij de activiteiten.\n
+                  * **Medewerker**: als je in dienst bent bij een Stadskamer.\n
+                  * **Beheerder**: als je de app inricht voor een specifieke Stadskamer.\n
+                  Kies in het menu linksboven de rol die je wilt spelen. Het scherm past zich aan de rol aan."
+                en: "### This is the Stadskamers App\n
+                  Here you can create and manage Stadskamer organizations.\n
+                  You can play four roles:\n
+                  * **Participant**: when you visit a Stadskamer for its activities.\n
+                  * *Expert by experience* (this role is not yet in the app): when you visit a Stadskamer to help with the activities.\n
+                  * **Employee**: when you are employed by a Stadskamer.\n
+                  * **Manager**: when you set up the app for a specific Stadskamer.\n
+                  Choose the role you want to play in the menu at the top left. The screen adapts to the role."
+      contextroles:
+        MyCases:
+          translations:
+            nl: "Mijn caseload"
+            en: "My case load"
+        MyRoutes:
+          translations:
+            nl: "Mijn routes"
+            en: "My routes"
+        Stadskamers:
+          translations:
+            nl: "Stadskamers"
+            en: "Stadskamers"
+    Stadskamer:
+      translations:
+        nl: "Stadskamer"
+        en: "Stadskamer"
+      users:
+        Meekijker:
+          translations:
+            nl: "Meekijker"
+            en: "Observer"
+        Ambassadeurs:
+          translations:
+            nl: "Ambassadeur(s)"
+            en: "Ambassador(s)"
+          actions:
+            model://joopringelberg.nl#Stadskamers$Stadskamer$Ambassadeurs:
+              CreateRoute:
+                translations:
+                  nl: "Maak een route"
+                  en: "Create a route"
+          markdowns:
+            0:
+              translations:
+                orig: "### Stadskamer: routes\n
+                  Hier kun je routes beheren.\n
+                  Maak een route aan met de knop [[action: CreateRoute|Nieuwe route]] (is ook een actie in het menu linksboven)."
+                nl: "### Stadskamer: routes\n
+                  Hier kun je routes beheren.\n
+                  Maak een route aan met de knop [[action: CreateRoute|Nieuwe route]] (is ook een actie in het menu linksboven)."
+                en: "### Stadskamer: routes\n
+                  Here you can manage routes.\n
+                  Create a route with the button [[action: CreateRoute|New route]] (this is also an action in the menu at the top left)."
+        Employees:
+          translations:
+            nl: "Werknemer(s)"
+            en: "Employee(s)"
+          markdowns:
+            0:
+              translations:
+                orig: "### Stadskamer: de organisatie\n
+                  Hier zie je je collegas onder Wie.\n
+                  Kijk onder 'Kamers' voor de verschillende vestigingen."
+                nl: "### Stadskamer: de organisatie\n
+                  Hier zie je je collegas onder Wie.\n
+                  Kijk onder 'Kamers' voor de verschillende vestigingen."
+                en: "### Stadskamer: the organization\n
+                  Here you can see your colleagues under Who.\n
+                  Check under 'Locations' for the different branches."
+        Administrators:
+          translations:
+            nl: "Beheerder(s)"
+            en: "Administrator(s)"
+          markdowns:
+            0:
+              translations:
+                orig: "### Meekijker\n
+                  Deze rol wordt gevuld door het BrokerServices account van het Transaction-Collection-Point.\n
+                  Dat is een systeem waar Business Information verzameld wordt.\n
+                  De database van dat systeem is de basis van rapportage in de organisatie."
+                nl: "### Meekijker\n
+                  Deze rol wordt gevuld door het BrokerServices account van het Transaction-Collection-Point.\n
+                  Dat is een systeem waar Business Information verzameld wordt.\n
+                  De database van dat systeem is de basis van rapportage in de organisatie."
+                en: "### Observer\n
+                  This role is filled by the BrokerServices account of the Transaction-Collection-Point.\n
+                  This is a system where Business Information is collected.\n
+                  The database of that system is the basis for reporting in the organization."
+            1:
+              translations:
+                orig: "### Stadskamer: de organisatie\n
+                  Hier kun je medewerkers en locaties beheren.\n
+                  Er zijn twee soorte locaties: grote, met meerder activiteitencentra, en kleine, met één activiteitencentrum.\n
+                  Zo maak je een Locatie:\n
+                  * maak een Locatie of een Activiteitencentrum aan onder 'Waar' - Kamers\n
+                  * zorg dat de Medewerker die de locatie gaat beheren, op het clipboard staat\n
+                  * open de Locatie die je hebt aangemaakt\n
+                  * maak een lege rol aan onder 'Wie' - LocatieManager\n
+                  * vul de rol met de Medewerker-rol op het clipboard"
+                nl: "### Stadskamer: de organisatie\n
+                  Hier kun je medewerkers en locaties beheren.\n
+                  Er zijn twee soorte locaties: grote, met meerder activiteitencentra, en kleine, met één activiteitencentrum.\n
+                  Zo maak je een Locatie:\n
+                  * maak een Locatie of een Activiteitencentrum aan onder 'Waar' - Kamers\n
+                  * zorg dat de Medewerker die de locatie gaat beheren, op het clipboard staat\n
+                  * open de Locatie die je hebt aangemaakt\n
+                  * maak een lege rol aan onder 'Wie' - LocatieManager\n
+                  * vul de rol met de Medewerker-rol op het clipboard"
+                en: "### Stadskamer: the organization\n
+                  Here you can manage employees and locations.\n
+                  There are two types of locations: large ones, with multiple activity centers, and small ones, with a single activity center.\n
+                  How to create a Location:\n
+                  * create a Location or an Activity Center under 'Where' - Locations\n
+                  * make sure the Employee who will manage the location is on the clipboard\n
+                  * open the Location you have created\n
+                  * create an empty role under 'Who' - LocationManager\n
+                  * fill the role with the Employee role on the clipboard"
+            2:
+              translations:
+                orig: "### Participatieladder\n
+                  De Participatieladder is een referentietabel waarin de verschillende treden van de participatieladder worden beschreven.\n
+                  Je kunt hier treden aanmaken, verwijderen en bewerken.\n
+                  De voortgang van deelnemers wordt bijgehouden in hun route."
+                nl: "### Participatieladder\n
+                  De Participatieladder is een referentietabel waarin de verschillende treden van de participatieladder worden beschreven.\n
+                  Je kunt hier treden aanmaken, verwijderen en bewerken.\n
+                  De voortgang van deelnemers wordt bijgehouden in hun route."
+                en: "### Participation ladder\n
+                  The Participation ladder is a reference table describing the different steps of the participation ladder.\n
+                  Here you can create, delete and edit steps.\n
+                  The progress of participants is recorded in their route."
+            3:
+              translations:
+                orig: "### Reden niet gestart\n
+                  Deze tabel is bedoeld om redenen te verzamelen waarom deelnemers niet zijn gestart met een route.\n
+                  Je kunt hier redenen aanmaken, verwijderen en bewerken.\n
+                  De reden dat een deelnemer niet is gestart wordt vastgelegd in de route."
+                nl: "### Reden niet gestart\n
+                  Deze tabel is bedoeld om redenen te verzamelen waarom deelnemers niet zijn gestart met een route.\n
+                  Je kunt hier redenen aanmaken, verwijderen en bewerken.\n
+                  De reden dat een deelnemer niet is gestart wordt vastgelegd in de route."
+                en: "### Reason not started\n
+                  This table is meant to collect reasons why participants have not started a route.\n
+                  Here you can create, delete and edit reasons.\n
+                  The reason a participant has not started is recorded in the route."
+            4:
+              translations:
+                orig: "### Woonsituatie\n
+                  Deze tabel is bedoeld om de woonsituatie van deelnemers bij te houden.\n
+                  Je kunt hier woonsituaties aanmaken, verwijderen en bewerken.\n
+                  De woonsituatie van een deelnemer wordt vastgelegd in de route."
+                nl: "### Woonsituatie\n
+                  Deze tabel is bedoeld om de woonsituatie van deelnemers bij te houden.\n
+                  Je kunt hier woonsituaties aanmaken, verwijderen en bewerken.\n
+                  De woonsituatie van een deelnemer wordt vastgelegd in de route."
+                en: "### Housing situation\n
+                  This table is meant to keep track of the housing situation of participants.\n
+                  Here you can create, delete and edit housing situations.\n
+                  The housing situation of a participant is recorded in the route."
+            5:
+              translations:
+                orig: "### Soort activiteit\n
+                  Deze tabel is bedoeld om de verschillende soorten activiteiten bij te houden.\n
+                  Je kunt hier soorten activiteiten aanmaken, verwijderen en bewerken.\n
+                  Dit gegeven wordt alleen gebruikt voor de verantwoording naar subsidiegevers."
+                nl: "### Soort activiteit\n
+                  Deze tabel is bedoeld om de verschillende soorten activiteiten bij te houden.\n
+                  Je kunt hier soorten activiteiten aanmaken, verwijderen en bewerken.\n
+                  Dit gegeven wordt alleen gebruikt voor de verantwoording naar subsidiegevers."
+                en: "### Activity type\n
+                  This table is meant to keep track of the different types of activities.\n
+                  Here you can create, delete and edit activity types.\n
+                  This information is only used for accountability to funders."
+            6:
+              translations:
+                orig: "### Meldcode\n
+                  Deze tabel is bedoeld om de verschillende meldcodes bij te houden.\n
+                  Je kunt hier meldcodes aanmaken, verwijderen en bewerken."
+                nl: "### Meldcode\n
+                  Deze tabel is bedoeld om de verschillende meldcodes bij te houden.\n
+                  Je kunt hier meldcodes aanmaken, verwijderen en bewerken."
+                en: "### Reporting code\n
+                  This table is meant to keep track of the different reporting codes.\n
+                  Here you can create, delete and edit reporting codes."
+            7:
+              translations:
+                orig: "### Relatie noodtelefoon\n
+                  Deze tabel geeft de verschillende soorten relaties wier telefoonnummer als noodtelefoon is opgegeven."
+                nl: "### Relatie noodtelefoon\n
+                  Deze tabel geeft de verschillende soorten relaties wier telefoonnummer als noodtelefoon is opgegeven."
+                en: "### Emergency phone relationship\n
+                  This table shows the different types of relationships whose phone number is listed as an emergency phone."
+          titles:
+            0:
+              translations:
+                orig: "Organisatie"
+                nl: "Organisatie"
+                en: "Organization"
+            1:
+              translations:
+                orig: "Referentietabellen"
+                nl: "Referentietabellen"
+                en: "Reference tables"
+      things:
+        RelatieSoort:
+          translations:
+            nl: "Relatie noodtelefoon"
+            en: "Emergency phone relationship"
+        MeldCode:
+          translations:
+            nl: "Meldcode"
+            en: "Reporting code"
+          properties:
+            Code:
+              translations:
+                nl: "Code"
+                en: "Code"
+        ActivityKind:
+          translations:
+            nl: "Soort activiteit"
+            en: "Activity type"
+          properties:
+            Kind:
+              translations:
+                nl: "Soort"
+                en: "Type"
+        Woonsituatie:
+          translations:
+            nl: "Woonsituatie"
+            en: "Housing situation"
+          properties:
+            Dakloosheidsstatus:
+              translations:
+                nl: "Dakloosheidsstatus"
+                en: "Homelessness status"
+        RedenNietGestart:
+          translations:
+            nl: "Reden niet gestart"
+            en: "Reason not started"
+          properties:
+            Reden:
+              translations:
+                nl: "Reden"
+                en: "Reason"
+        Participatieladder:
+          translations:
+            nl: "Participatieladder"
+            en: "Participation ladder"
+          properties:
+            Trede:
+              translations:
+                nl: "Trede"
+                en: "Step"
+      contextroles:
+        MyCaseLoad:
+          translations:
+            nl: "Mijn caseload"
+            en: "My caseload"
+        MyRoutes:
+          translations:
+            nl: "Mijn routes"
+            en: "My routes"
+        Routes:
+          translations:
+            nl: "Routes"
+            en: "Routes"
+        Kamers:
+          translations:
+            nl: "Kamers"
+            en: "Locations"
+    Kamer:
+      translations:
+        nl: "Activiteitencentrum"
+        en: "Activity center"
+      users:
+        DeelnemersMetOntzegging:
+          translations:
+            nl: "Deelnemer met ontzegging"
+            en: "Participant with ban"
+        ActivityDeelnemers:
+          translations:
+            nl: "Deelnemer(s) in dit centrum"
+            en: "Participant(s) in this center"
+        PotentialDeelnemers:
+          translations:
+            nl: "Potentiële deelnemer"
+            en: "Potential participant"
+        Bezoeker:
+          translations:
+            nl: "Bezoeker"
+            en: "Visitor"
+          markdowns:
+            0:
+              translations:
+                orig: "### Activiteitencentrum: activiteiten\n
+                  Hier zie je wat je in dit activiteitencentrum kunt doen (kijk onder *Waar*, hoofdje *Activiteiten*)."
+                nl: "### Activiteiten in deze kamer\n
+                  Hier zie je wat je in deze Kamer kunt doen (kijk onder *Waar*, hoofdje *Activiteiten*)."
+                en: "### Activity center: activities\n
+                  Here you see what you can do in this activity center (look under *Where*, heading *Activities*)."
+        Coworkers:
+          translations:
+            nl: "Coworker"
+            en: "Coworker"
+          markdowns:
+            0:
+              translations:
+                orig: "### Activiteitencentrum: activiteiten\n
+                  Je werkt in dit activiteitencentrum."
+                nl: "### Activiteitencentrum: activiteiten\n
+                  Je werkt in dit activiteitencentrum."
+                en: "### Activity center: activities\n
+                  You work in this activity center."
+        Regisseur:
+          translations:
+            nl: "Beheerder"
+            en: "Administrator"
+          markdowns:
+            0:
+              translations:
+                orig: "### Dit is de kamer waar je werkt\n
+                  Maak een Activiteit aan onder 'Waar', hoofdje Activiteiten"
+                nl: "Dit is de kamer waar je werkt\n
+                  Maak een Activiteit aan onder 'Waar', hoofdje Activiteiten"
+                en: "This is the room where you work\n
+                  Create an Activity under 'Where', heading Activities"
+        Initializer:
+          translations:
+            nl: "Initiatiefnemer"
+            en: "Initiator"
+          markdowns:
+            0:
+              translations:
+                orig: "### Dit activiteitencentrum heeft nog geen Regisseur\n
+                  Hier kun je de Regisseur benoemen.\n
+                  De Regisseur organiseert de activiteiten.\n
+                  * maak een lege rol aan onder 'Wie' - Regisseur\n
+                  * vul met een Medewerker-rol op het clipboard of selecteer uit de lijst."
+                nl: "### Dit activiteitencentrum heeft nog geen Beheerder\n
+                  Hier kun je de Beheerder benoemen.\n
+                  De Beheerder organiseert de activiteiten.\n
+                  * maak een lege rol aan onder 'Wie' - Beheerder\n
+                  * vul met een Medewerker-rol op het clipboard of selecteer uit de lijst."
+                en: "### This activity center does not yet have a Administrator\n
+                  Here you can appoint the Administrator.\n
+                  The Administrator organizes the activities.\n
+                  * create an empty role under 'Who' - Administrator\n
+                  * fill with an Employee role on the clipboard or select from the list."
+            1:
+              translations:
+                orig: "### Dit activiteitencentrum heeft al een Regisseur\n
+                  Je hebt eerder een Regisseur benoemd."
+                nl: "### Dit activiteitencentrum heeft al een Beheerder\n
+                  Je hebt eerder een Beheerder benoemd."
+                en: "### This activity center already has a Administrator\n
+                  You have previously appointed a Administrator."
+      contextroles:
+        Stadskamer:
+          translations:
+            nl: "Stadskamer"
+            en: "Stadskamer"
+        ActivityCases:
+          translations:
+            nl: "Routes met activiteiten in dit centrum"
+            en: "Activity routes in this center"
+        Activities:
+          translations:
+            nl: "Activiteiten"
+            en: "Activities"
+    Activity:
+      translations:
+        nl: "Activiteit"
+        en: "Activity"
+      external:
+        properties:
+          EndTime:
+            translations:
+              nl: "Eindtijd"
+              en: "Ending time"
+          StartTime:
+            translations:
+              nl: "Begintijd"
+              en: "Starting time"
+          Weekday:
+            translations:
+              nl: "Weekdag"
+              en: "Weekday"
+          Kind:
+            translations:
+              nl: "Soort activiteit"
+              en: "Activity type"
+          Description:
+            translations:
+              nl: "Beschrijving"
+              en: "Description"
+      users:
+        Bezoeker:
+          translations:
+            nl: "Bezoeker"
+            en: "Visitor"
+          markdowns:
+            0:
+              translations:
+                orig: "### Activiteit\n
+                  Hier zie je wat je kunt doen in deze activiteit."
+                nl: "### Activiteit\n
+                  Hier zie je wat je kunt doen in deze activiteit."
+                en: "### Activity\n
+                  Here you can see what you can do in this activity."
+        DeelnemersMetOntzegging:
+          translations:
+            nl: "Deelnemer met ontzegging"
+            en: "Participant with ban"
+        Organizer:
+          translations:
+            nl: "Groepswerker"
+            en: "Group worker"
+          actions:
+            model://joopringelberg.nl#Stadskamers$Activity$Organizer:
+              MaakBijeenkomst:
+                translations:
+                  nl: "Maak bijeenkomst"
+                  en: "Create a meeting"
+          markdowns:
+            0:
+              translations:
+                orig: "### Activiteit\n
+                  Jij bent verantwoordelijk voor deze activiteit.\n
+                  Beschrijf je activiteit"
+                nl: "### Activiteit\n
+                  Jij bent verantwoordelijk voor deze activiteit.\n
+                  Beschrijf je activiteit"
+                en: "### Activity\n
+                  You are responsible for this activity.\n
+                  Describe your activity."
+            1:
+              translations:
+                orig: "### Activiteit: bijeenkomsten\n
+                  Hier kun je bijeenkomsten aanmaken om aanwezigheid te registreren [[action:MaakBijeenkomst|Maak bijeenkomst]].\n
+                  Een activiteit kan meerdere bijeenkomsten hebben.\n
+                  Vul de datum van de bijeenkomst in!"
+                nl: "### Activiteit: bijeenkomsten\n
+                  Hier kun je bijeenkomsten aanmaken om aanwezigheid te registreren [[action:MaakBijeenkomst|Maak bijeenkomst]].\n
+                  Een activiteit kan meerdere bijeenkomsten hebben.\n
+                  Vul de datum van de bijeenkomst in!"
+                en: "### Activity: meetings\n
+                  Here you can create meetings to register attendance [[action:MaakBijeenkomst|Create a meeting]].\n
+                  An activity can have multiple meetings.\n
+                  Enter the date of the meeting!"
+        ActiviteitBegeleider:
+          translations:
+            nl: "ActiviteitBegeleider"
+            en: "Activity Supervisor"
+          actions:
+            model://joopringelberg.nl#Stadskamers$Activity:
+              MaakBijeenkomst:
+                translations:
+                  nl: "Maak bijeenkomst"
+                  en: "Create a meeting"
+          markdowns:
+            0:
+              translations:
+                orig: "### Activiteit\n
+                  Jij bent verantwoordelijk voor deze activiteit.\n
+                  Beschrijf je activiteit"
+                nl: "### Activiteit\n
+                  Jij bent verantwoordelijk voor deze activiteit.\n
+                  Beschrijf je activiteit"
+                en: "### Activity\n
+                  You are responsible for this activity.\n
+                  Describe your activity."
+            1:
+              translations:
+                orig: "### Activiteit: bijeenkomsten\n
+                  Hier kun je bijeenkomsten aanmaken om aanwezigheid te registreren [[action:MaakBijeenkomst|Maak bijeenkomst]].\n
+                  Een activiteit kan meerdere bijeenkomsten hebben.\n
+                  Vul de datum van de bijeenkomst in!"
+                nl: "### Activiteit: bijeenkomsten\n
+                  Hier kun je bijeenkomsten aanmaken om aanwezigheid te registreren [[action:MaakBijeenkomst|Maak bijeenkomst]].\n
+                  Een activiteit kan meerdere bijeenkomsten hebben.\n
+                  Vul de datum van de bijeenkomst in!"
+                en: "### Activity: meetings\n
+                  Here you can create meetings to register attendance [[action:MaakBijeenkomst|Create a meeting]].\n
+                  An activity can have multiple meetings.\n
+                  Enter the date of the meeting!"
+        ActiviteitDeelnemer:
+          translations:
+            nl: "Deelnemer(s)"
+            en: "Participant(s)"
+          markdowns:
+            0:
+              translations:
+                orig: "### Activiteit: deelname\n
+                  Je bent deelnemer aan deze activiteit."
+                nl: "### Activiteit: deelname\n
+                  Je bent deelnemer aan deze activiteit."
+                en: "### Activity: participation\n
+                  You are a participant in this activity."
+      contextroles:
+        Stadskamer:
+          translations:
+            nl: "Stadskamer"
+            en: "Stadskamer"
+        Bijeenkomsten:
+          translations:
+            nl: "Bijeenkomsten"
+            en: "Meetings"
+    Bijeenkomst:
+      translations:
+        nl: "Bijeenkomst"
+        en: "Meeting"
+      external:
+        properties:
+          Gerapporteerd:
+            translations:
+              nl: "Aanwezigheid gerapporteerd"
+              en: "Attendance reported"
+          Titel:
+            translations:
+              nl: "Titel"
+              en: "Title"
+          Datum:
+            translations:
+              nl: "Datum"
+              en: "Date"
+      users:
+        Meekijker:
+          translations:
+            nl: "Meekijker"
+            en: "Observer"
+        Geregistreerden:
+          translations:
+            nl: "Geregistreerden"
+            en: "Registered"
+        Passanten:
+          translations:
+            nl: "Passanten"
+            en: "Passersby"
+        EenmaligeDeelnemers:
+          translations:
+            nl: "Eenmalige deelnemers"
+            en: "One-time participants"
+        Aanwezigen:
+          translations:
+            nl: "Aanwezige(n)"
+            en: "Participant(s)"
+          properties:
+            Aanwezig:
+              translations:
+                nl: "Aanwezig"
+                en: "Present"
+        Organizer:
+          translations:
+            nl: "Groepswerker"
+            en: "Group worker"
+          markdowns:
+            0:
+              translations:
+                orig: "### Bijeenkomst: datum en rapportage\n
+                  Vul de datum van de bijeenkomst in.\n
+                  Na de bijeenkomst kun je hier ook aangeven of de bijeenkomst is gerapporteerd.\n
+                  Daarmee sluit je hem af en kun je niets meer aanpassen."
+                nl: "### Bijeenkomst: datum en rapportage\n
+                  Vul de datum van de bijeenkomst in.\n
+                  Na de bijeenkomst kun je hier ook aangeven of de bijeenkomst is gerapporteerd.\n
+                  Daarmee sluit je hem af en kun je niets meer aanpassen."
+                en: "### Meeting: date and reporting\n
+                  Fill in the date of the meeting.\n
+                  After the meeting, you can also indicate here whether the meeting has been reported.\n
+                  This closes it and you can no longer make any changes."
+            1:
+              translations:
+                orig: "### Bijeenkomst: deelnemers\n
+                  * Vink deelnemers aan die aanwezig zijn.\n
+                  * Je kunt zo nodig deelnemers toevoegen.\n
+                  * Je mag afwezige deelnemers verwijderen, maar dat is niet nodig."
+                nl: "### Bijeenkomst: deelnemers\n
+                  * Vink deelnemers aan die aanwezig zijn.\n
+                  * Je kunt zo nodig deelnemers toevoegen.\n
+                  * Je mag afwezige deelnemers verwijderen, maar dat is niet nodig."
+                en: "### Meeting: participants\n
+                  * Check the participants who are present.\n
+                  * You can add participants if necessary.\n
+                  * You may remove absent participants, but it is not necessary."
+            2:
+              translations:
+                orig: "### Eenmalige deelnemers uit deze kamer\n
+                  Je kunt uit de lijst deelnemers van de Kamer iemand toevoegen die een keer mee wil doen.\n
+                  Gebeurt dat vaker, voeg hem of haar dan toe aan de deelnemers van deze activiteit."
+                nl: "### Eenmalige deelnemers uit deze kamer\n
+                  Je kunt uit de lijst deelnemers van de Kamer iemand toevoegen die een keer mee wil doen.\n
+                  Gebeurt dat vaker, voeg hem of haar dan toe aan de deelnemers van deze activiteit."
+                en: "### One-time participants from this room\n
+                  You can add someone from the list of participants of the Room who wants to join once.\n
+                  If it happens more often, add him or her to the participants of this activity."
+            3:
+              translations:
+                orig: "### Bezoekers uit andere kamers\n
+                  Hier kies uit de hele lijst bekende deelnemers van alle kamers.\n
+                  LET OP: deze functionaliteit is nog niet gemaakt!"
+                nl: "### Bezoekers uit andere kamers\n
+                  Hier kies uit de hele lijst bekende deelnemers van alle kamers.\n
+                  LET OP: deze functionaliteit is nog niet gemaakt!"
+                en: "### Visitors from other rooms\n
+                  Here you choose from the entire list of known participants from all rooms.\n
+                  NOTE: this functionality has not been implemented yet!"
+            4:
+              translations:
+                orig: "### Passanten\n
+                  Een passant is iemand die niet bij Stadskamer bekend is. Vul Voor- en Achternaam in."
+                nl: "### Passanten\n
+                  Een passant is iemand die niet bij Stadskamer bekend is. Vul Voor- en Achternaam in."
+                en: "### Passersby\n
+                  A passerby is someone who is not known at Stadskamer. Fill in First and Last Name."
+    Route:
+      translations:
+        nl: "Route"
+        en: "Route"
+      external:
+        properties:
+          KiesUitAdresboek:
+            translations:
+              nl: "Kies uit adresboek"
+              en: "Choose from address book"
+          Name:
+            translations:
+              nl: "Naam"
+              en: "Name"
+      users:
+        Doorverwijzer:
+          translations:
+            nl: "Doorverwijzer"
+            en: "Referrer"
+          properties:
+            Organisatie:
+              translations:
+                nl: "Organisatie"
+                en: "Organization"
+        Ambassadeur:
+          translations:
+            nl: "Ambassadeur"
+            en: "Ambassador"
+          markdowns:
+            0:
+              translations:
+                orig: "### Route van deelnemer\n
+                  * Vul deelnemer gegevens in."
+                nl: "### Route van deelnemer\n
+                  * Vul deelnemer gegevens in."
+                en: "### Route of participant\n
+                  * Fill in participant information."
+            1:
+              translations:
+                orig: "* Wil je iemand uit je adresboek kiezen, klik dan het vinkje aan.\n
+                  LET OP: heb je al een voor- en achternaam ingevuld, dan verdwijnen die!"
+                nl: "* Wil je iemand uit je adresboek kiezen, klik dan het vinkje aan.\n
+                  LET OP: heb je al een voor- en achternaam ingevuld, dan verdwijnen die!"
+                en: "* If you want to choose someone from your address book, click the check mark.\n
+                  NOTE: if you have already filled in a first and last name, they will disappear!"
+            2:
+              translations:
+                orig: "### Route: WLZ-indicatie\n
+                  Deze deelnemer heeft een WLZ-indicatie.\n
+                  Voer de onderstaande risico-inventarisatie zo volledig mogelijk in."
+                nl: "### Route: WLZ-indicatie\n
+                  Deze deelnemer heeft een WLZ-indicatie.\n
+                  Voer de onderstaande risico-inventarisatie zo volledig mogelijk in."
+                en: "### Route: WLZ indication\n
+                  This participant has a WLZ indication.\n
+                  Complete the risk assessment below as thoroughly as possible."
+          titles:
+            0:
+              translations:
+                orig: "Basisgegevens"
+                nl: "Basisgegevens"
+                en: "Basic information"
+            1:
+              translations:
+                orig: "Route"
+                nl: "Route"
+                en: "Route"
+            2:
+              translations:
+                orig: "Financiering"
+                nl: "Financiering"
+                en: "Financing"
+            3:
+              translations:
+                orig: "Persoonsbeeld"
+                nl: "Persoonsbeeld"
+                en: "Personal image"
+        Begeleider:
+          translations:
+            nl: "Route ondersteuner"
+            en: "Supervisor"
+          markdowns:
+            0:
+              translations:
+                orig: "### Een deelnemer die je begeleidt\n
+                  Hier zie je de vraag die de deelnemer heeft gesteld bij het intakegesprek."
+                nl: "### Een deelnemer die je begeleidt\n
+                  Hier zie je de vraag die de deelnemer heeft gesteld bij het intakegesprek."
+                en: "### A participant you supervise\n
+                  Here you can see the question the participant asked during the intake interview."
+            1:
+              translations:
+                orig: "### Voortgang\n
+                  Hier kun je de voortgang van de deelnemer bijhouden. Kies een fase uit de Participatieladder en voeg eventueel een opmerking toe."
+                nl: "### Voortgang\n
+                  Hier kun je de voortgang van de deelnemer bijhouden. Kies een fase uit de Participatieladder en voeg eventueel een opmerking toe."
+                en: "### Progress\n
+                  Here you can track the progress of the participant. Choose a phase from the Participation ladder and add a comment if desired."
+            2:
+              translations:
+                orig: "### Meldingen\n
+                  Hier kun je meldingen maken voor collega's."
+                nl: "Hier kun je meldingen maken voor collega's."
+                en: "Here you can create notifications for colleagues."
+          titles:
+            0:
+              translations:
+                orig: "Basisgegevens"
+                nl: "Basisgegevens"
+                en: "Basic information"
+            1:
+              translations:
+                orig: "Route"
+                nl: "Route"
+                en: "Route"
+            2:
+              translations:
+                orig: "Risico-inventarisatie"
+                nl: "Risico-inventarisatie"
+                en: "Risk assessment"
+            3:
+              translations:
+                orig: "Persoonsbeeld"
+                nl: "Persoonsbeeld"
+                en: "Personal image"
+            4:
+              translations:
+                orig: "Meldingen"
+                nl: "Meldingen"
+                en: "Notifications"
+        Deelnemer:
+          translations:
+            nl: "Deelnemer"
+            en: "Participant"
+          properties:
+            OntzeggingTot:
+              translations:
+                nl: "Ontzegging tot"
+                en: "Prohibition until"
+            DatumWelkomstGesprek:
+              translations:
+                nl: "Datum welkomstgesprek"
+                en: "Date of welcome conversation"
+            Dakloos:
+              translations:
+                nl: "Dakloos"
+                en: "Homeless"
+            NietGestartReden:
+              translations:
+                nl: "Reden niet gestart"
+                en: "Reason not started"
+            Bijzonderheden:
+              translations:
+                nl: "Bijzonderheden"
+                en: "Particularities"
+            RelatieNoodTelefoon:
+              translations:
+                nl: "Relatie"
+                en: "Relation"
+            NoodTelefoon:
+              translations:
+                nl: "Noodtelefoon"
+                en: "Emergency phone"
+            Geboortedatum:
+              translations:
+                nl: "Geboortedatum"
+                en: "Date of birth"
+            Verheldering:
+              translations:
+                nl: "Verheldering"
+                en: "Clarification"
+            Vraag:
+              translations:
+                nl: "Startvraag"
+                en: "Initial question"
+            WelkomstGesprek:
+              translations:
+                nl: "Welkomstgesprek"
+                en: "Welcome conversation"
+          markdowns:
+            0:
+              translations:
+                orig: "### Dit is je route\n
+                  Hier zie je de vraag die je hebt gesteld bij het intakegesprek."
+                nl: "### Dit is je route\n
+                  Hier zie je de vraag die je hebt gesteld bij het intakegesprek."
+                en: "### This is your route\n
+                  Here you can see the question you asked during the intake interview."
+          titles:
+            0:
+              translations:
+                orig: "Route"
+                nl: "Route"
+                en: "Route"
+            1:
+              translations:
+                orig: "Risico-inventarisatie"
+                nl: "Risico-inventarisatie"
+                en: "Risk assessment"
+        CreatedUser:
+          translations:
+            nl: "Aangemaakte gebruiker"
+            en: "Created user"
+      things:
+        Persoonsbeeld:
+          translations:
+            nl: "Persoonsbeeld"
+            en: "Personal image"
+          properties:
+            Overige:
+              translations:
+                nl: "Overige"
+                en: "Other"
+            Omgevingsvoorwaarden:
+              translations:
+                nl: "Omgevingsvoorwaarden"
+                en: "Environmental conditions"
+            Houdingswaarden:
+              translations:
+                nl: "Houdingswaarden"
+                en: "Attitudinal values"
+            SociaalEmotioneel:
+              translations:
+                nl: "Sociaal-emotioneel"
+                en: "Social-emotional"
+            Cognitief:
+              translations:
+                nl: "Cognitief"
+                en: "Cognitive"
+            Lichamelijk:
+              translations:
+                nl: "Lichamelijk"
+                en: "Physical"
+            Levensgeschiedenis:
+              translations:
+                nl: "Levensgeschiedenis"
+                en: "Life history"
+            Diagnose:
+              translations:
+                nl: "Diagnose"
+                en: "Diagnosis"
+            Name:
+              translations:
+                nl: "Naam"
+                en: "Name"
+        RisicoInventarisatie:
+          translations:
+            nl: "Risico-inventarisatie"
+            en: "Risk inventory"
+          properties:
+            Gehoor:
+              translations:
+                nl: "Gehoor"
+                en: "Hearing"
+            Zicht:
+              translations:
+                nl: "Zicht"
+                en: "Sight"
+            Epilepsie:
+              translations:
+                nl: "Epilepsie"
+                en: "Epilepsy"
+            Diabetes:
+              translations:
+                nl: "Diabetes"
+                en: "Diabetes"
+            Vallen:
+              translations:
+                nl: "Vallen"
+                en: "Falling"
+            Agressie:
+              translations:
+                nl: "Agressie"
+                en: "Aggression"
+            SignaleringsPlan:
+              translations:
+                nl: "Signaleringsplan"
+                en: "Signaling plan"
+            Medicatie:
+              translations:
+                nl: "Medicatie"
+                en: "Medication"
+            Name:
+              translations:
+                nl: "Naam"
+                en: "Name"
+        Financiering:
+          translations:
+            nl: "Financiering"
+            en: "Financing"
+          properties:
+            Overig:
+              translations:
+                nl: "Overig"
+                en: "Other"
+            WLZ:
+              translations:
+                nl: "WLZ"
+                en: "Long-term care"
+            PGB:
+              translations:
+                nl: "PGB"
+                en: "Personal budget"
+            WMOOverigeGemeenten:
+              translations:
+                nl: "WMO overige Gemeenten"
+                en: "WMO other municipalities"
+            Gemeente:
+              translations:
+                nl: "Gemeente"
+                en: "Municipality"
+            BSN:
+              translations:
+                nl: "Burger Service Nummer"
+                en: "Social Security Number"
+            Naam:
+              translations:
+                nl: "Naam"
+                en: "Name"
+      contextroles:
+        Stadskamer:
+          translations:
+            nl: "Stadskamer"
+            en: "Stadskamer"
+        Meldingen:
+          translations:
+            nl: "Meldingen"
+            en: "Notifications"
+        Voortgang:
+          translations:
+            nl: "Voortgang"
+            en: "Progress"
+        LocationsOfThisRoute:
+          translations:
+            nl: "Gaat naar kamer(s)"
+            en: "Visits room(s)"
+        MyActivities:
+          translations:
+            nl: "Mijn activiteiten"
+            en: "My activities"
+    VoortgangsRapportage:
+      translations:
+        nl: "Voortgangsrapportage"
+        en: "Progress report"
+      external:
+        properties:
+          Fase:
+            translations:
+              nl: "Fase"
+              en: "Phase"
+          Verslag:
+            translations:
+              nl: "Verslag"
+              en: "Report"
+          Datum:
+            translations:
+              nl: "Datum"
+              en: "Date"
+      users:
+        Lezer:
+          translations:
+            nl: "Lezer"
+            en: "Reader"
+        Auteur:
+          translations:
+            nl: "Auteur"
+            en: "Author"
+          markdowns:
+            0:
+              translations:
+                orig: "### Voortgang\n
+                  Hier kun je de voortgang van de deelnemer bijhouden. Kies een fase uit de Participatieladder en voeg eventueel een opmerking toe."
+                nl: "### Voortgang\n
+                  Hier kun je de voortgang van de deelnemer bijhouden. Kies een fase uit de Participatieladder en voeg eventueel een opmerking toe."
+                en: "### Progress\n
+                  Here you can track the progress of the participant. Choose a phase from the Participation ladder and add a comment if desired."
+        Initializer:
+          translations:
+            nl: "Initiatiefnemer"
+            en: "Initiator"
+      contextroles:
+        Stadskamer:
+          translations:
+            nl: "Stadskamer"
+            en: "Stadskamer"
+    Melding:
+      translations:
+        nl: "Melding"
+        en: "Notification"
+      external:
+        properties:
+          TotDatum:
+            translations:
+              nl: "Tot datum"
+              en: "Until date"
+          Dakloosheid:
+            translations:
+              nl: "Dakloosheid"
+              en: "Homelessness"
+          MeldCode:
+            translations:
+              nl: "Meldcode"
+              en: "Reporting code"
+          SoortRapportage:
+            translations:
+              nl: "Soort rapportage"
+              en: "Type of report"
+          Inhoud:
+            translations:
+              nl: "Inhoud"
+              en: "Content"
+          Datum:
+            translations:
+              nl: "Datum"
+              en: "Date"
+      users:
+        Auteur:
+          translations:
+            nl: "Auteur"
+            en: "Author"
+          markdowns:
+            0:
+              translations:
+                orig: "### Melding\n
+                  Hier kun je een melding registreren. Vul de benodigde gegevens in."
+                nl: "### Melding\n
+                  Hier kun je een melding registreren. Vul de benodigde gegevens in."
+                en: "### Notification\n
+                  Here you can register a notification. Fill in the required information."
+        Initializer:
+          translations:
+            nl: "Initiatiefnemer"
+            en: "Initiator"
+      contextroles:
+        Stadskamer:
+          translations:
+            nl: "Stadskamer"
+            en: "Stadskamer"
