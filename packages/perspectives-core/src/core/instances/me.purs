@@ -60,17 +60,15 @@ isPublicIdentifierMe rid@(RoleInstance s) = do
 notIsMe :: RoleInstance -> MP Boolean
 notIsMe = isMe >=> pure <<< not
 
--- | Preferrably returns the value of the type of 'me' of the context instance:
--- | this will be the enumerated role instance that is filled (ultimately) with sys:Me.
--- | Otherwise returns all Calculated roles that are functional and ultimately filled with sys:Me.
--- | The Guest and Visitor conventions tap in here.
+-- | Prefer an explicit user-role choice, then the model default, then the type of 'me'.
+-- | Otherwise search for user roles filled by the local user.
 getMyType :: ContextInstance ~~> RoleType
 getMyType ctxt = getPreferredUserRoleType ctxt
   <|>
-    (getMe >=> map ENR <<< roleType) ctxt
-  <|>
     -- If the model declares a default user role for this context type, use it.
     getDefaultUserRoleFromModel ctxt
+  <|>
+    (getMe >=> map ENR <<< roleType) ctxt
   <|>
     -- NOTE: this is a safety measure that catches cases where the 'me' administration has gone wrong.
     findMeInEnumeratedRoles ctxt

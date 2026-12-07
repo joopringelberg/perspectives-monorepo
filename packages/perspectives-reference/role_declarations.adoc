@@ -63,7 +63,7 @@ Explanation:
 
 1. Either `relational` or `functional` can be used to indicate the cardinality of the role. If neither is specified, the role is functional (has but a single value).
 2. The `unlinked` keyword indicates that the role is not registered within the context itself.
-3. The `default` keyword indicates that the specific calculated role is the role that the end user assumes when the context is entered, and no other role has been explicitly chosen before.
+3. The `default` keyword indicates that the specific calculated role is the role that the end user assumes when the context is entered, and no other role has been explicitly chosen before. It takes precedence over an available enumerated user role, including the role recorded as the context's `me`. An explicitly chosen user role takes precedence over the model default.
 4. To specify that a role must be filled by either this, or that role, use the comma operator to separate the types.
 5. To specify that a role must be filled by instances that have two or more types, use the plus operator to combine the types.
 6. For a filler role type, we can use 'in' and specify a context type, which indicates that the role must filled by a role from that context. If no context type is specified, the role can be filled by any role of that type.
@@ -117,7 +117,7 @@ When a user role takes another user role as an aspect, it also inherits that asp
 |`unlinked`
 |An unlinked role is not registered within the context itself. There is no semantic difference with an ordinary role; but the representation of its context doesn't refer to it.
 |`default`
-|A calculated role with the `default` attribute is the role that the end user assumes when the context is entered, and no other role has been explicitly chosen before.
+|A calculated role with the `default` attribute is the role that the end user assumes when the context is entered, even if an enumerated user role is available. An explicitly chosen user role takes precedence over this default.
 |===
 
 === Examples

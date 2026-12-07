@@ -56,7 +56,7 @@ import Perspectives.Query.QueryTypes (Calculation(..), Domain(..), QueryFunction
 import Perspectives.Query.QueryTypes (RoleInContext(..)) as QT
 import Perspectives.Representation.ADT (ADT(..))
 import Perspectives.Representation.Class.Cacheable (cacheEntity)
-import Perspectives.Representation.Class.PersistentType (cacheInDomeinFile, getEnumeratedRole)
+import Perspectives.Representation.Class.PersistentType (cacheInDomeinFile, getContext, getEnumeratedRole)
 import Perspectives.Representation.CalculatedRole (CalculatedRole(..), defaultCalculatedRole)
 import Perspectives.Representation.Context (Context(..), ContextKind(..), defaultContext)
 import Perspectives.Representation.EnumeratedProperty (defaultEnumeratedProperty)
@@ -378,6 +378,20 @@ theSuite = suite "User-role filler replacement" do
       lift $ filledNoLongerPointsTo userId oldRemotePeer
       void $ setBindingWithMode FillWithProvidedType userId newRemotePeer (Just firstBindingDelta)
       checkRecursiveInitialization [ downstream ]
+
+  for_ [ Nothing, Just $ ENR userType ] \preference ->
+    test ("selects the model default before cached me unless explicitly overridden: " <> show preference) $
+      withFixture localPeer [] [] do
+        lift do
+          Context modelContext <- getContext contextType
+          cacheInDomeinFile contextType $ Context modelContext
+            { defaultUserRole = Just $ CR calculatedUserType }
+        void $ setPreferredUserRoleType contextId (maybe [] singleton preference)
+        myType <- lift (contextId ##> getMyType)
+        me <- lift (contextId ##> getMe)
+        liftAff do
+          equal (Just $ maybe (CR calculatedUserType) identity preference) myType
+          equal (Just userId) me
 
   test "retains another genuinely local instance of the same role type" $
     withFixture localPeer [ remoteAlternativeId, localAlternativeId ] [] do
