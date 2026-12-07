@@ -7,13 +7,13 @@ import Control.Monad.State (modify)
 import Control.Monad.Trans.Class (lift)
 import Data.Array (elemIndex, filter, fromFoldable, head, length, uncons)
 import Data.Either (Either(..))
-import Data.Foldable (for_)
+import Data.Foldable (foldMap, for_)
 import Data.List (List(..))
 import Data.Maybe (Maybe(..))
 import Data.String (Pattern(..), contains)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
-import Effect.Aff (Aff)
+import Effect.Aff (Aff, error, throwError)
 import Effect.Aff.Class (liftAff)
 import Effect.Class.Console (logShow)
 import Foreign (MultipleErrors)
@@ -47,6 +47,7 @@ import Perspectives.Representation.CNF (toConjunctiveNormalForm)
 import Perspectives.Representation.CalculatedRole (CalculatedRole(..))
 import Perspectives.Representation.EnumeratedRole (EnumeratedRole(..), defaultEnumeratedRole)
 import Perspectives.Representation.EnumeratedProperty (EnumeratedProperty(..))
+import Perspectives.Representation.Context (ContextKind(..), defaultContext)
 import Perspectives.Representation.ExplicitSet (ExplicitSet(..))
 import Perspectives.Representation.Perspective (Perspective(..), PropertyVerbs(..), StateSpec(..), perspectiveSupportsProperty)
 import Perspectives.Representation.QueryFunction (FunctionName(..), QueryFunction(..))
@@ -266,6 +267,274 @@ main = runTest do
   inheritedScreenPropertiesSuite
   columnWeightsSuite
   inheritedProvenanceSuite
+  provenanceEvidenceSuite
+
+provenanceEvidenceSuite :: Free TestF Unit
+provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
+  test "Checks reverse links used by a calculated property writer" do
+    warnings <- sourceProvenanceWarnings $ provenanceSource
+      [ "  user Identity"
+      , "  case Parent"
+      , "    context Children filledBy Child"
+      , "    user Admin filledBy Identity"
+      , "  case Child"
+      , "    external"
+      , "      property Name (String)"
+      , "    user Initializer = extern >> binder Children >> context >> Admin"
+      , "      perspective on extern"
+      , "        props (Name) verbs (SetPropertyValue)"
+      , "    user Reader filledBy Identity"
+      , "      perspective on extern"
+      , "        props (Name) verbs (Consult)"
+      ]
+    assert ("Missing reverse-link diagnostic: " <> show warnings) $ anyWarning warnings case _ of
+      PropertyProvenanceBindingUnverifiable author _ role receivers ->
+        author == calculated "Child$Initializer" && role == roleType "Parent$Children"
+          && elemIndex (enumerated "Child$Reader") receivers /= Nothing
+      _ -> false
+
+  for_ [ "none", "instance", "binding" ] \visibility ->
+    test ("Distinguishes instance visibility from binding visibility: " <> visibility) do
+      warnings <- sourceProvenanceWarnings $ provenanceSource $
+        [ "  case Container"
+        , "    external"
+        , "    thing Data"
+        , "      property Name (String)"
+        , "    context Reference filledBy Container"
+        , "      property Note (String)"
+        , "    user Writer"
+        , "      perspective on Reference >> binding >> context >> Data"
+        , "        props (Name) verbs (SetPropertyValue)"
+        , "    user Reader"
+        , "      perspective on Data"
+        , "        props (Name) verbs (Consult)"
+        ] <> case visibility of
+          "instance" -> [ "      perspective on Reference", "        props (Note) verbs (Consult)" ]
+          "binding" -> [ "      perspective on Reference >> binding", "        all roleverbs" ]
+          _ -> []
+      let
+        bindingWarnings = filter
+          ( case _ of
+              PropertyProvenanceBindingUnverifiable author _ role _ ->
+                author == enumerated "Container$Writer" && role == roleType "Container$Reference"
+              _ -> false
+          )
+          warnings
+      assert ("Unexpected binding diagnostics: " <> show warnings) $
+        length bindingWarnings == if visibility == "binding" then 0 else 1
+
+  test "Does not exempt a predicate binding merely because its role is the bundled object" do
+    warnings <- sourceProvenanceWarnings $ provenanceSource
+      [ "  thing Filler"
+      , "  case Report"
+      , "    thing Items filledBy Filler"
+      , "      property Name (String)"
+      , "    user Writer"
+      , "      perspective on filter Items with exists binding"
+      , "        props (Name) verbs (SetPropertyValue)"
+      , "    user Reader"
+      , "      perspective on Items"
+      , "        props (Name) verbs (Consult)"
+      ]
+    assert ("Predicate dependency was discarded: " <> show warnings) $ anyWarning warnings case _ of
+      PropertyProvenanceBindingUnverifiable author _ role _ ->
+        author == enumerated "Report$Writer" && role == roleType "Report$Items"
+      _ -> false
+
+  test "Checks calculated bootstrap authority even when it cannot write properties" do
+    warnings <- sourceProvenanceWarnings $ provenanceSource
+      [ "  user Identity"
+      , "  case Parent"
+      , "    context Children filledBy Child"
+      , "    user Admin filledBy Identity"
+      , "  case Child"
+      , "    user Initializer = filter (extern >> binder Children >> context >> Admin) with filledBy me"
+      , "      perspective on Organizer"
+      , "        only (Create, Fill)"
+      , "    user Organizer filledBy Identity"
+      , "      property Name (String)"
+      , "    user Reader filledBy Identity"
+      , "      perspective on Organizer"
+      , "        props (Name) verbs (Consult)"
+      ]
+    assert ("Missing bootstrap authority diagnostic: " <> show warnings) $ anyWarning warnings case _ of
+      CalculatedRoleAuthorityUnverifiable author _ _ _ receivers ->
+        author == calculated "Child$Initializer" && elemIndex (enumerated "Child$Reader") receivers /= Nothing
+      _ -> false
+    assert "Bootstrap diagnostics must not claim property-provenance rejection" $ not $ anyWarning warnings case _ of
+      PropertyProvenanceUnverifiable _ _ _ _ -> true
+      PropertyProvenanceBindingUnverifiable _ _ _ _ -> true
+      _ -> false
+
+  for_ [ "me", "filter Authors with filledBy me" ] \subject ->
+    test ("Accepts author-relative authority with bundled evidence: " <> subject) do
+      warnings <- sourceProvenanceWarnings $ provenanceSource
+        [ "  case Report"
+        , "    external"
+        , "      property Datum (String)"
+        , "    user Authors filledBy model://perspectives.domains#System$SocialEnvironment$Persons"
+        , "    user Initializer = " <> subject
+        , "      perspective on Authors"
+        , "        only (Create, Fill)"
+        , "      perspective on extern"
+        , "        props (Datum) verbs (SetPropertyValue)"
+        , "    user Reader"
+        , "      perspective on extern"
+        , "        props (Datum) verbs (Consult)"
+        ]
+      assert ("Valid property authority was diagnosed: " <> show warnings) $ not $ anyWarning warnings case _ of
+        PropertyProvenanceUnverifiable _ _ _ _ -> true
+        PropertyProvenanceBindingUnverifiable _ _ _ _ -> true
+        PropertyProvenanceInstallationContext _ _ _ _ -> true
+        _ -> false
+      when (subject == "me")
+        $ assert ("Bare me must not introduce bootstrap dependencies: " <> show warnings)
+        $ not
+        $ anyWarning warnings case _ of
+            CalculatedRoleAuthorityUnverifiable _ _ _ _ _ -> true
+            _ -> false
+
+  test "Warns about installation-relative indexed lookups even when the target is visible" do
+    warnings <- sourceProvenanceWarnings $ provenanceSource
+      [ "  case App"
+      , "    indexed t:MyApp"
+      , "    thing Items"
+      , "      property Name (String)"
+      , "    user Reader"
+      , "      perspective on Items"
+      , "        props (Name) verbs (Consult)"
+      , "      perspective on extern"
+      , "        all roleverbs"
+      , "  case Tools"
+      , "    user Writer"
+      , "      perspective on t:MyApp >> Items"
+      , "        props (Name) verbs (SetPropertyValue)"
+      ]
+    assert ("Missing indexed-lookup diagnostic: " <> show warnings) $ anyWarning warnings case _ of
+      PropertyProvenanceIndexedContext author _ context receivers ->
+        author == enumerated "Tools$Writer" && context == ContextType (provenanceModel <> "$App")
+          && elemIndex (enumerated "App$Reader") receivers /= Nothing
+      _ -> false
+
+  test "Checks foreign bootstrap object paths even when the calculated subject is me" do
+    warnings <- sourceProvenanceWarnings $ provenanceSource
+      [ "  user Identity"
+      , "  case App"
+      , "    indexed t:MyApp"
+      , "    user Members filledBy Identity"
+      , "      property Name (String)"
+      , "    user Reader"
+      , "      perspective on Members"
+      , "        props (Name) verbs (Consult)"
+      , "  case Tools"
+      , "    user Initializer = me"
+      , "      perspective on t:MyApp >> Members"
+      , "        only (Create, Fill)"
+      ]
+    assert ("Missing bootstrap object-path diagnostic: " <> show warnings) $ anyWarning warnings case _ of
+      CalculatedRoleAuthorityUnverifiable author _ dependency _ receivers ->
+        author == calculated "Tools$Initializer" && dependency == "installation-relative indexed context lookup"
+          && elemIndex (enumerated "App$Reader") receivers /= Nothing
+      _ -> false
+
+  for_
+    [ { indexed: true, writable: true, disclosed: false, expected: 1 }
+    , { indexed: false, writable: true, disclosed: false, expected: 0 }
+    , { indexed: true, writable: false, disclosed: false, expected: 0 }
+    , { indexed: true, writable: true, disclosed: true, expected: 0 }
+    ]
+    \{ indexed, writable, disclosed, expected } ->
+      test ("Checks installation-context export: " <> show { indexed, writable, disclosed }) do
+        warnings <- sourceProvenanceWarnings $ provenanceSource $
+          [ "  case App" ]
+            <> (if indexed then [ "    indexed t:MyApp" ] else [])
+            <>
+              [ "    external"
+              , "    context Targets filledBy Target"
+              , "    user Manager = me"
+              , "      perspective on Targets"
+              , "        props (Name) verbs (" <> (if writable then "SetPropertyValue" else "Consult") <> ")"
+              , "  case Target"
+              , "    external"
+              , "      property Name (String)"
+              , "    user Reader"
+              , "      perspective on extern"
+              , "        props (Name) verbs (Consult)"
+              ]
+            <> (if disclosed then [ "      perspective on extern >> binder Targets >> context >> extern", "        all roleverbs" ] else [])
+        let
+          relevant = filter
+            ( case _ of
+                PropertyProvenanceInstallationContext author _ context receivers ->
+                  author == calculated "App$Manager" && context == ContextType (provenanceModel <> "$App")
+                    && elemIndex (enumerated "Target$Reader") receivers /= Nothing
+                _ -> false
+            )
+            warnings
+        assert ("Unexpected installation-context diagnostics: " <> show warnings) $ length relevant == expected
+  where
+  roleType name = EnumeratedRoleType $ provenanceModel <> "$" <> name
+  enumerated = ENR <<< roleType
+  calculated name = CR $ CalculatedRoleType $ provenanceModel <> "$" <> name
+  anyWarning warnings predicate = not $ length (filter predicate warnings) == 0
+
+provenanceModel :: String
+provenanceModel = "model://example.org#ProvenanceEvidence"
+
+provenanceSource :: Array String -> String
+provenanceSource lines = "domain " <> provenanceModel <> "\n  use t for " <> provenanceModel <> "\n"
+  <> foldMap (_ <> "\n") lines
+
+sourceProvenanceWarnings :: String -> Aff (Array PerspectivesWarning)
+sourceProvenanceWarnings source = do
+  parsed <- runIndentParser source ARC.domain
+  case parsed of
+    Left err -> throwError $ error $ show err
+    Right root -> do
+      Tuple result state <- runPhaseTwo' (traverseDomain root)
+      case result of
+        Left err -> throwError $ error $ show err
+        Right (DomeinFile df) -> runP do
+          let
+            system = "model://perspectives.domains#System"
+            social = system <> "$SocialEnvironment"
+            world = system <> "$TheWorld"
+            person = social <> "$Persons"
+            identity = world <> "$PerspectivesUsers"
+          void $ storeDomeinFileInCache (ModelUri system) $ DomeinFile
+            ( defaultDomeinFileRecord
+                { id = ModelUri system
+                , namespace = ModelUri system
+                , contexts = insert social (defaultContext social "SocialEnvironment" Case Nothing arcParserStartPosition Nothing)
+                    $ insert world (defaultContext world "TheWorld" Case Nothing arcParserStartPosition Nothing) empty
+                , enumeratedRoles =
+                    insert person
+                      (defaultEnumeratedRole person "Persons" UserRole social arcParserStartPosition)
+                      $ insert identity (defaultEnumeratedRole identity "PerspectivesUsers" UserRole world arcParserStartPosition) empty
+                }
+            )
+          compiled <- phaseThree df state.postponedStateQualifiedParts Nil
+          case compiled of
+            Left err -> throwError $ error $ show err
+            Right (Tuple corrected queries) -> do
+              Tuple checked _ <- withDomeinFile provenanceModel (DomeinFile corrected) $
+                runPhaseTwo_'
+                  ( do
+                      void $ lift $ modify \s -> s { invertedQueries = queries }
+                      propertyProvenanceWarnings
+                  )
+                  corrected
+                  empty
+                  empty
+                  Nil
+              case checked of
+                Left err -> throwError $ error $ show err
+                Right warnings -> do
+                  emitted <- getWarnings
+                  liftAff $ for_ warnings \warning ->
+                    assert ("Compilation did not surface diagnostic: " <> show warning) $
+                      elemIndex (show warning) (_.message <$> emitted) /= Nothing
+                  pure warnings
 
 inheritedProvenanceSuite :: Free TestF Unit
 inheritedProvenanceSuite = suite "Inherited property provenance paths" do
@@ -414,6 +683,7 @@ theSuite = suite "Perspectives.Parsing.Arc.PhaseThree" do
   inheritedScreenPropertiesSuite
   columnWeightsSuite
   inheritedProvenanceSuite
+  provenanceEvidenceSuite
 
   test "Testing qualifyActionRoles." do
     (r :: Either ParseError ContextE) <- {-pure $ unwrap $-}  runIndentParser "domain model://example.org#MyTestDomain\n  thing Role (mandatory) filledBy YetAnotherRole\n  thing AnotherRole = Role >> binding\n  thing YetAnotherRole (mandatory)\n  user SomeUser\n    perspective on AnotherRole\n      all roleverbs" ARC.domain

@@ -715,19 +715,51 @@ inherited through the author's transitive role aspects (also from imported model
 Shared aspect roles and identical perspectives are deduplicated before checking;
 warnings identify the concrete author role being compiled, not just its aspect.
 The checker retains contextualised perspectives as well as the original inherited
-queries used by runtime authority lookup. It collects the enumerated role
-types that the author's calculation and the perspective's object query visit,
-expanding calculated roles and excluding the result type. For each of these role types, it
-then emits a `PropertyProvenanceUnverifiable` warning for every receiver of the
-modified properties (from the current compilation's inverted-query property
-metadata and any existing `onPropertyDelta` inverted queries) that receives no
-instance deltas of that role type. Such receivers would leave the delta pending.
-To fix the model, give those receivers a perspective on the role.
+queries used by runtime authority lookup. It expands calculated roles and tracks
+role-instance and binding dependencies at their positions in the query, including
+reverse `binder` steps and binding predicates. A bundled endpoint does not exempt
+other instances of its type visited by a predicate. The subject's full filler chain
+is covered; for an object, the chain stops at property storage, so its own binding
+is not assumed to be available merely because the object is bundled. `me` is
+author-relative during verification and is not, by itself, a missing dependency.
 
-Indexed-name lookups introduce an additional installation-relative limitation:
-the receiver's indexed resource need not be the sender's. The proposed
+Receivers come from the current compilation's inverted-query property metadata
+and any existing `onPropertyDelta` queries. The diagnostics distinguish:
+
+- `PropertyProvenanceUnverifiable`: a required role instance has no supplying
+  instance-delta path to a receiver.
+- `PropertyProvenanceBindingUnverifiable`: a required binding has no supplying
+  filler/filled inverted-query path. Seeing a role is not the same as seeing its binding.
+- `PropertyProvenanceIndexedContext`: an authority query resolves an indexed
+  context through the receiver's own index, which need not select the sender's instance.
+- `PropertyProvenanceInstallationContext`: a write uses a top-level indexed
+  evaluation context and has receivers without a perspective on its External role.
+  The authority bundle can export that context anyway; this warning concerns
+  possible disclosure of installation bookkeeping, not a missing witness.
+- `CalculatedRoleAuthorityUnverifiable`: a calculated user has Create, Fill or
+  CreateAndFill authority whose subject or object path depends on evidence not
+  supplied to receivers of the affected roles. This check also runs when the
+  perspective cannot modify properties. Role mutations currently use type-level
+  authorization, not signed property provenance; the warning does not predict
+  property-delta rejection or recursively invalidate later writes by the created role.
+
+These are conservative type-level diagnostics, not proofs of runtime failure or
+success. In particular, type visibility cannot guarantee that a particular
+instance or predicate property value is present. Object filler evidence is treated
+conservatively because its stopping point depends on the concrete property storage.
+Top-level indexed contexts are a heuristic for installation bookkeeping; intentional
+sharing may also trigger a disclosure warning. Read-only perspectives do not
+produce property-writing diagnostics.
+Provenance diagnostics are accumulated in the compiler warning list as well as
+logged under MODEL/Warn, so callers receive them even when the logging threshold
+suppresses that topic.
+
+Prefer authority in the shared target context when local installation bookkeeping
+would otherwise enter a proof. Where intermediate shared references are intentional,
+give receivers a perspective supplying the required instances and bindings.
+Indexed-name diagnostics do not implement sender-relative resolution. The proposed
 [proof-carrying authorization environments](proof-carrying-authorization-environments.md)
-design addresses that limitation; it is not implemented by the current checks.
+design addresses that limitation; it remains unimplemented.
 
 The receiver (`authorizePropertyDelta`) then decides:
 

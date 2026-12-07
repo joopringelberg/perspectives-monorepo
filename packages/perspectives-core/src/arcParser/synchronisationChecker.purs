@@ -32,16 +32,17 @@ import Data.Tuple (Tuple(..))
 import Foreign.Object (lookup)
 import Partial.Unsafe (unsafePartial)
 import Perspectives.Data.EncodableMap (EncodableMap(..))
-import Perspectives.Error.Pretty (warnModellerPretty)
+import Perspectives.Error.Pretty (humanizePerspectivesWarning, warnModellerPretty)
+import Perspectives.ErrorLogging (warnModeller)
 import Perspectives.InvertedQuery (InvertedQuery(..))
 import Perspectives.InvertedQueryKey (RunTimeInvertedQueryKey(..), deserializeInvertedQueryKey)
 import Perspectives.Parsing.Arc.PhaseTwoDefs (PhaseThree, withDomeinFile)
 import Perspectives.DomeinFile (DomeinFile(..))
 import Perspectives.Representation.ADT (ADT(..))
 import Perspectives.Representation.Class.Context (contextADT, externalRole)
-import Perspectives.Representation.Class.PersistentType (getEnumeratedProperty, getEnumeratedRole)
+import Perspectives.Representation.Class.PersistentType (getContext, getEnumeratedProperty, getEnumeratedRole)
 import Perspectives.Representation.Class.Role (Role(..), allLocallyRepresentedProperties, allRoles, kindOfRole, perspectivesOfRoleType)
-import Perspectives.Representation.Context (Context(..))
+import Perspectives.Representation.Context (Context(..), ContextKind(..))
 import Perspectives.Representation.EnumeratedProperty (EnumeratedProperty(..))
 import Perspectives.Representation.EnumeratedRole (EnumeratedRole(..))
 import Perspectives.Representation.TypeIdentifiers (ContextType, EnumeratedPropertyType, EnumeratedRoleType, PropertyType(..), RoleKind(..), RoleType(..), roletype2string)
@@ -49,21 +50,23 @@ import Perspectives.Representation.UserGraph (UserGraph(..), getUserEdges, isInG
 import Perspectives.Warning (PerspectivesWarning(..))
 import Control.Monad.Error.Class (try)
 import Data.Array (concat, elem, fromFoldable, nub, nubEq) as A
-import Data.Either (Either(..), either)
+import Data.Either (either)
 import Data.Foldable (any)
 import Foreign.Object (values)
-import Perspectives.Query.QueryTypes (Calculation(..), QueryFunctionDescription(..), roleInContext2Role, roleRange)
+import Perspectives.Query.QueryTypes (Calculation(..), Domain(..), QueryFunctionDescription(..), range, roleInContext2Context, roleInContext2Role)
 import Perspectives.Representation.ADT (allLeavesInADT)
 import Perspectives.Representation.CalculatedRole (CalculatedRole(..))
 import Perspectives.Representation.Class.PersistentType (getCalculatedRole)
 import Perspectives.Representation.ExplicitSet (ExplicitSet(..))
-import Perspectives.Representation.Perspective (Perspective(..), PropertyVerbs(..))
+import Perspectives.Representation.Perspective (Perspective(..), PropertyVerbs(..), perspectiveSupportsOneOfRoleVerbs)
 import Perspectives.Types.ObjectGetters (propertyVerbs2PropertyArray, roleTypeAspectsClosure)
 import Perspectives.CoreTypes (MP, (###=))
 import Perspectives.Representation.TypeIdentifiers (CalculatedRoleType)
 import Perspectives.Representation.Verbs (PropertyVerb(..))
+import Perspectives.Representation.Verbs as Verbs
 import Perspectives.Representation.QueryFunction (QueryFunction(..)) as QF
-import Prelude (Unit, bind, discard, identity, not, pure, unit, void, ($), (&&), (<$>), (<<<), (<>), (==), (>>=), (<*>), (=<<))
+import Perspectives.Representation.QueryFunction (FunctionName(..))
+import Prelude (class Eq, Unit, bind, discard, identity, map, not, pure, unit, void, ($), (&&), (||), (<$>), (<#>), (<<<), (<>), (==), (/=), (>>=), (<*>), (=<<))
 
 -----------------------------------------------------------
 -- PROJECT THE USER ROLE GRAPH
@@ -338,53 +341,205 @@ checkSynchronization' = do
 -- | by evaluating, on its own data, the author's subject role and the object query of the author's perspective,
 -- | starting from the evaluation context. The sender only ships the construction (and binding) history of the
 -- | subject instance's filler chain, of the object instance's filler chain and of the evaluation context.
--- | Every other role instance visited by these queries must already be present at the receiver, which requires
--- | that the receiver has a perspective on its role type.
--- | For each perspective that allows modifying properties, warn the modeller about each receiver of those
--- | modifications that does not receive instances of a role type that lies on such a path.
+-- | Check both instance and binding dependencies, retaining the position of each query step:
+-- | transporting a result does not transport other instances of the same type visited by a predicate.
 checkPropertyProvenancePaths :: PhaseThree Unit
 checkPropertyProvenancePaths = do
   warnings <- propertyProvenanceWarnings
-  lift $ lift $ for_ warnings warnModellerPretty
+  lift $ lift $ for_ warnings \warning -> humanizePerspectivesWarning warning >>= warnModeller
 
 propertyProvenanceWarnings :: PhaseThree (Array PerspectivesWarning)
 propertyProvenanceWarnings = do
   { enumeratedRoles, calculatedRoles } <- lift $ gets _.dfr
-  enumeratedWarnings <- A.concat <$> for (values enumeratedRoles) \(EnumeratedRole { id, kindOfRole: k }) ->
-    if k == UserRole then checkAuthor (ENR id) [] else pure []
-  calculatedWarnings <- A.concat <$> for (values calculatedRoles) \(CalculatedRole { id, kindOfRole: k, calculation }) ->
+  enumeratedWarnings <- A.concat <$> for (values enumeratedRoles) \(EnumeratedRole { id, context, kindOfRole: k }) ->
+    if k == UserRole then checkAuthor (ENR id) context [] [] else pure []
+  calculatedWarnings <- A.concat <$> for (values calculatedRoles) \(CalculatedRole { id, context, kindOfRole: k, calculation }) ->
     if k == UserRole then do
-      subjectPath <- case calculation of
-        Q qfd -> lift $ lift $ intermediateRoles qfd
+      case calculation of
+        Q qfd -> do
+          subjectPath <- lift $ lift $ provenanceRequirements [] InstanceEvidence FillerEvidence qfd
+          bootstrapPath <- lift $ lift $ provenanceRequirements [] InstanceEvidence NoEvidence qfd
+          checkAuthor (CR id) context subjectPath bootstrapPath
         _ -> pure []
-      checkAuthor (CR id) subjectPath
     else pure []
   pure $ enumeratedWarnings <> calculatedWarnings
   where
-  checkAuthor :: RoleType -> Array EnumeratedRoleType -> PhaseThree (Array PerspectivesWarning)
-  checkAuthor author subjectPath = do
+  checkAuthor :: RoleType -> ContextType -> Array ProvenanceRequirement -> Array ProvenanceRequirement -> PhaseThree (Array PerspectivesWarning)
+  checkAuthor author context subjectPath bootstrapPath = do
     subjects <- lift $ lift $ A.nub <$> (author ###= roleTypeAspectsClosure)
     perspectives <- A.nubEq <<< A.concat <$> for subjects (lift <<< lift <<< perspectivesOfRoleType)
     A.concat <$> for perspectives \p@(Perspective { object, displayName }) -> do
       writableProps <- lift $ lift $ writableProperties p
-      if null writableProps then pure []
-      else do
-        receivers <- A.nub <<< A.concat <$> for writableProps propertyDeltaReceivers
-        objectPath <- lift $ lift $ intermediateRoles object
-        A.concat <$> for (A.nub (subjectPath <> objectPath)) \role -> do
-          seeing <- unsafePartial usersWithAPerspective =<< roleInstanceQueries role
-          let missing = filter (\r -> not (r == author) && not (A.elem r seeing)) receivers
-          pure $ if null missing then [] else [ PropertyProvenanceUnverifiable author displayName role missing ]
+      objectPath <- lift $ lift $ provenanceRequirements [] InstanceEvidence InstanceEvidence object
+      propertyWarnings <-
+        if null writableProps then pure []
+        else do
+          receivers <- filter (_ /= author) <<< A.nub <<< A.concat <$> for writableProps propertyDeltaReceivers
+          paths <- A.concat <$> for (A.nub (subjectPath <> objectPath)) \requirement -> do
+            missing <- missingReceivers receivers requirement
+            pure $
+              if null missing then []
+              else if requirement.indexed then [ PropertyProvenanceIndexedContext author displayName requirement.context missing ]
+              else if requirement.binding then [ PropertyProvenanceBindingUnverifiable author displayName requirement.role missing ]
+              else [ PropertyProvenanceUnverifiable author displayName requirement.role missing ]
+          disclosure <- installationContextWarning author context displayName receivers
+          pure $ paths <> disclosure
+      roleWarnings <-
+        if
+          not
+            ( case author of
+                CR _ -> true
+                _ -> false
+            )
+            || null (bootstrapPath <> objectPath)
+            || not (perspectiveSupportsOneOfRoleVerbs p [ Verbs.Create, Verbs.Fill, Verbs.CreateAndFill ]) then pure []
+        else do
+          receivers <- filter (_ /= author) <<< A.nub <$>
+            ( unsafePartial usersWithAPerspective =<<
+                ( A.concat <$> for (rolesInDomain $ range object) \role ->
+                    (<>) <$> roleInstanceQueries role.role <*> bindingQueries role
+                )
+            )
+          A.concat <$> for (A.nub (bootstrapPath <> objectPath)) \requirement -> do
+            missing <- missingReceivers receivers requirement
+            pure $
+              if null missing then []
+              else
+                [ CalculatedRoleAuthorityUnverifiable author displayName
+                    (if requirement.indexed then "installation-relative indexed context lookup" else if requirement.binding then "binding" else "role instance")
+                    requirement.role
+                    missing
+                ]
+      pure $ propertyWarnings <> roleWarnings
 
-  roleInstanceQueries :: EnumeratedRoleType -> PhaseThree (Array InvertedQuery)
-  roleInstanceQueries role = do
-    contextQueries <- storedQueriesMatching "RTContextKey" case _ of
-      RTContextKey { role_origin } -> role_origin == role
-      _ -> false
-    roleQueries <- storedQueriesMatching "RTRoleKey" case _ of
-      RTRoleKey { role_destination } -> role_destination == role
-      _ -> false
-    pure $ contextQueries <> roleQueries
+type ProvenanceRequirement =
+  { role :: EnumeratedRoleType
+  , context :: ContextType
+  , binding :: Boolean
+  , indexed :: Boolean
+  }
+
+data ProvenanceEvidence = NoEvidence | InstanceEvidence | FillerEvidence
+
+derive instance eqProvenanceEvidence :: Eq ProvenanceEvidence
+
+rolesInDomain :: Domain -> Array ProvenanceRequirement
+rolesInDomain (RDOM roles) = allLeavesInADT roles <#>
+  \role -> { role: roleInContext2Role role, context: roleInContext2Context role, binding: false, indexed: false }
+rolesInDomain _ = []
+
+roleInstanceQueries :: EnumeratedRoleType -> PhaseThree (Array InvertedQuery)
+roleInstanceQueries role = do
+  contextQueries <- storedQueriesMatching "RTContextKey" case _ of
+    RTContextKey { role_origin } -> role_origin == role
+    _ -> false
+  roleQueries <- storedQueriesMatching "RTRoleKey" case _ of
+    RTRoleKey { role_destination } -> role_destination == role
+    _ -> false
+  pure $ contextQueries <> roleQueries
+
+bindingQueries :: ProvenanceRequirement -> PhaseThree (Array InvertedQuery)
+bindingQueries { role, context } = do
+  forward <- storedQueriesMatching "RTFillerKey" case _ of
+    RTFillerKey { filledRole_origin, filledContext_origin } -> filledRole_origin == role && filledContext_origin == context
+    _ -> false
+  reverse <- storedQueriesMatching "RTFilledKey" case _ of
+    RTFilledKey { filledRole_destination, filledContext_destination } -> filledRole_destination == role && filledContext_destination == context
+    _ -> false
+  pure $ forward <> reverse
+
+missingReceivers :: Array RoleType -> ProvenanceRequirement -> PhaseThree (Array RoleType)
+missingReceivers receivers requirement = do
+  if requirement.indexed then pure receivers
+  else do
+    queries <- if requirement.binding then bindingQueries requirement else roleInstanceQueries requirement.role
+    seeing <- unsafePartial usersWithAPerspective queries
+    pure $ filter (\receiver -> not $ A.elem receiver seeing) receivers
+
+installationContextWarning :: RoleType -> ContextType -> String -> Array RoleType -> PhaseThree (Array PerspectivesWarning)
+installationContextWarning author context perspective receivers = do
+  representation@(Context { indexedContext, context: parent }) <- lift $ lift $ getContext context
+  topLevel <- case parent of
+    Nothing -> pure true
+    Just parentType -> do
+      Context { kindOfContext } <- lift $ lift $ getContext parentType
+      pure $ kindOfContext == Domain
+  if null receivers || not (isJust indexedContext && topLevel) then pure []
+  else do
+    missing <- missingReceivers receivers { role: externalRole representation, context, binding: false, indexed: false }
+    pure $ if null missing then [] else [ PropertyProvenanceInstallationContext author perspective context missing ]
+
+-- | Subject filler chains are bundled completely; object chains stop at storage.
+-- | An object's own binding is therefore not guaranteed just because the object is bundled.
+provenanceRequirements :: Array CalculatedRoleType -> ProvenanceEvidence -> ProvenanceEvidence -> QueryFunctionDescription -> MP (Array ProvenanceRequirement)
+provenanceRequirements visited inputCovered resultCovered qfd = case qfd of
+  SQD _ (QF.RolGetter (CR role)) _ _ _ ->
+    if A.elem role visited then pure []
+    else do
+      CalculatedRole { calculation } <- getCalculatedRole role
+      case calculation of
+        Q query -> provenanceRequirements (cons role visited) inputCovered resultCovered query
+        _ -> pure []
+  SQD _ (QF.RolGetter (ENR _)) result _ _ -> pure $ if resultCovered /= NoEvidence then [] else rolesInDomain result
+  SQD _ (QF.ContextIndividual _) (CDOM contexts) _ _ ->
+    A.concat <$> for (allLeavesInADT contexts) \context -> do
+      representation@(Context { indexedContext }) <- getContext context
+      pure $
+        if isJust indexedContext then
+          [ { role: externalRole representation, context, binding: false, indexed: true } ]
+        else []
+  SQD _ (QF.DataTypeGetterWithParameter GetRoleInstancesForContextFromDatabaseF _) result _ _ ->
+    pure $ if resultCovered /= NoEvidence then [] else rolesInDomain result
+  SQD _ (QF.FilledF _ _) result _ _ ->
+    pure $ if resultCovered == FillerEvidence then [] else map (\r -> r { binding = true }) (rolesInDomain result)
+  SQD dom (QF.DataTypeGetter function) _ _ _ | A.elem function [ FillerF, DirectFillerF ] ->
+    pure $ if inputCovered == FillerEvidence then [] else map (\r -> r { binding = true }) (rolesInDomain dom)
+  SQD dom (QF.DataTypeGetterWithParameter FillerF _) _ _ _ ->
+    pure $ if inputCovered == FillerEvidence then [] else map (\r -> r { binding = true }) (rolesInDomain dom)
+  SQD _ _ _ _ _ -> pure []
+  UQD dom (QF.UnaryCombinator FilledByF) query _ _ _ -> do
+    nested <- provenanceRequirements visited NoEvidence NoEvidence query
+    pure $ nested <> if inputCovered == FillerEvidence then [] else map (\r -> r { binding = true }) (rolesInDomain dom)
+  UQD _ (QF.UnaryCombinator FillsF) query _ _ _ -> do
+    nested <- provenanceRequirements visited NoEvidence NoEvidence query
+    pure $ nested <> map (\r -> r { binding = true }) (rolesInDomain $ range query)
+  UQD _ QF.FilterF query _ _ _ -> provenanceRequirements visited inputCovered NoEvidence query
+  UQD _ QF.WithFrame query _ _ _ -> provenanceRequirements visited inputCovered resultCovered query
+  UQD _ _ query result _ _ -> provenanceRequirements visited inputCovered
+    ( case result of
+        RDOM _ -> resultCovered
+        _ -> NoEvidence
+    )
+    query
+  BQD _ (QF.BinaryCombinator ComposeF) source predicate@(UQD _ QF.FilterF _ _ _ _) _ _ _ ->
+    (<>) <$> provenanceRequirements visited inputCovered resultCovered source
+      <*> provenanceRequirements visited resultCovered NoEvidence predicate
+  BQD _ (QF.BinaryCombinator ComposeF) source target _ _ _ -> do
+    let covered = inputInResultBundle resultCovered target
+    (<>) <$> provenanceRequirements visited inputCovered covered source
+      <*> provenanceRequirements visited covered resultCovered target
+  BQD _ (QF.BinaryCombinator function) left right _ _ _ | A.elem function [ UnionF, IntersectionF, OrElseF ] ->
+    (<>) <$> provenanceRequirements visited inputCovered resultCovered left
+      <*> provenanceRequirements visited inputCovered resultCovered right
+  BQD _ (QF.BinaryCombinator function) left right _ _ _ | A.elem function [ FilledByF, FillsF ] -> do
+    nested <- (<>) <$> provenanceRequirements visited inputCovered NoEvidence left
+      <*> provenanceRequirements visited inputCovered NoEvidence right
+    pure $ nested <> map (\r -> r { binding = true })
+      (rolesInDomain $ range $ if function == FilledByF then left else right)
+  BQD _ _ left right _ _ _ ->
+    (<>) <$> provenanceRequirements visited inputCovered NoEvidence left
+      <*> provenanceRequirements visited inputCovered NoEvidence right
+  MQD _ _ queries _ _ _ -> A.concat <$> for queries (provenanceRequirements visited inputCovered NoEvidence)
+
+inputInResultBundle :: ProvenanceEvidence -> QueryFunctionDescription -> ProvenanceEvidence
+inputInResultBundle evidence = case _ of
+  SQD _ (QF.FilledF _ _) _ _ _ -> if evidence == FillerEvidence then FillerEvidence else NoEvidence
+  SQD _ (QF.DataTypeGetter IdentityF) _ _ _ -> evidence
+  SQD _ (QF.DataTypeGetter ExternalRoleF) _ _ _ -> if evidence == NoEvidence then NoEvidence else InstanceEvidence
+  UQD _ QF.FilterF _ _ _ _ -> evidence
+  UQD _ QF.WithFrame query _ _ _ -> inputInResultBundle evidence query
+  BQD _ (QF.BinaryCombinator ComposeF) left right _ _ _ -> inputInResultBundle (inputInResultBundle evidence right) left
+  _ -> NoEvidence
 
 -- | The properties that the perspective allows to modify (in some state).
 writableProperties :: Perspective -> MP (Array EnumeratedPropertyType)
@@ -413,24 +568,3 @@ propertyDeltaReceivers prop = do
   previousQueries <- lift $ lift $ try (getEnumeratedProperty prop) >>= either (\_ -> pure [])
     \(EnumeratedProperty { onPropertyDelta }) -> pure $ A.concat (values onPropertyDelta)
   pure $ A.nub $ A.concat $ (\(InvertedQuery { users }) -> users) <$> (currentQueries <> previousQueries)
-
--- | The enumerated role types visited by the query (expanding calculated roles), except those in its result type.
--- | Instances of the result type are shipped with the provenance.
-intermediateRoles :: QueryFunctionDescription -> MP (Array EnumeratedRoleType)
-intermediateRoles qfd = do
-  visited <- rolesInQuery [] qfd
-  let results = roleInContext2Role <$> allLeavesInADT (unsafePartial roleRange qfd)
-  pure $ filter (\r -> not (A.elem r results)) (A.nub visited)
-
-rolesInQuery :: Array CalculatedRoleType -> QueryFunctionDescription -> MP (Array EnumeratedRoleType)
-rolesInQuery visited qfd = case qfd of
-  SQD _ (QF.RolGetter (ENR r)) _ _ _ -> pure [ r ]
-  SQD _ (QF.RolGetter (CR c)) _ _ _ ->
-    if A.elem c visited then pure []
-    else try (getCalculatedRole c) >>= case _ of
-      Right (CalculatedRole { calculation: Q q }) -> rolesInQuery (cons c visited) q
-      _ -> pure []
-  SQD _ _ _ _ _ -> pure []
-  UQD _ _ q _ _ _ -> rolesInQuery visited q
-  BQD _ _ q1 q2 _ _ _ -> (<>) <$> rolesInQuery visited q1 <*> rolesInQuery visited q2
-  MQD _ _ qs _ _ _ -> A.concat <$> for qs (rolesInQuery visited)
