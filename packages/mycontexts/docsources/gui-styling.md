@@ -97,13 +97,18 @@ The following Bootstrap components are imported and used:
 | `Tab` / `Tabs` | Mobile tabs for Who / What / Where sections |
 | `Accordion` / `Accordion.Item` | Notifications, clipboard, chat channels |
 | `Offcanvas` | Slide-in panels (left: Me, Apps, Settings; bottom: notifications) |
-| `Modal` | Inspector dialog, transaction import dialog |
+| `Modal` | Inspector, transaction import, and pending synchronization dialogs |
 | `Button` | Various action buttons |
 | `Form` / `Form.Group` / `Form.Control` | Confirmation code for transaction import |
 
 In the hamburger menu's Apps panel, a single click or tap on an app opens its
 context. This uses `PerspectiveTable`'s opt-in `openContextOnClick` prop; ordinary
 tables retain single-click selection and double-click navigation.
+
+Pending synchronizations are opened from their own hamburger-menu item, not
+from Settings. Their scrollable modal occupies 80% of the window width on desktop
+and nearly the full width on small screens. Closing it unmounts the transaction
+list and stops its refresh timer.
 
 **`packages/perspectives-react`** (components for PDR screens):
 

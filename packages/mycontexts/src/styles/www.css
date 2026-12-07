@@ -15,6 +15,19 @@
   height: calc((100dvh - var(--bottom-navbar-height) - var(--top-navbar-height) - var(--who-header-height)) / 2);
 }
 
+.modal-dialog.pending-transactions-dialog {
+  width: 80vw;
+  max-width: none;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+@media (max-width: 575.98px) {
+  .modal-dialog.pending-transactions-dialog {
+    width: calc(100vw - 1rem);
+  }
+}
+
 /* Define the slide-in-from-right animation */
 @keyframes slide-in-from-right {
   from {

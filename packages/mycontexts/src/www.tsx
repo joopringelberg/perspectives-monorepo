@@ -23,6 +23,7 @@ import { Clipboard } from './clipboard';
 import { Where } from './where';
 import { NotificationsDisplayer } from './notifications';
 import Settings from './settingsPanel';
+import PendingTransactions from './pendingTransactions';
 import { subscribeToAllNotifications } from './systemNotifications';
 import { MyRoleTypes } from './myRoleTypes';
 import ConnectedToAMQP from './connectedToAMQP';
@@ -50,6 +51,7 @@ interface WWWComponentState {
   colWidths: [number, number, number];
   showNotifications: boolean;
   showFindContext: boolean;
+  showPendingTransactions: boolean;
   leftPanelContent: 'about' | 'me' | 'settings' | 'apps' | 'myroles' | false;
   activeSection: Section;
   systemIdentifier: ContextInstanceT;
@@ -110,6 +112,7 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
       , colWidths: [25, 50, 25]
       , showNotifications: false
       , showFindContext: false
+      , showPendingTransactions: false
       , leftPanelContent: false
       , activeSection: 'what' 
       , systemIdentifier: '' as ContextInstanceT
@@ -930,6 +933,7 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
         <NavDropdown.Item onClick={() => component.setState({leftPanelContent: 'apps'})}>Apps</NavDropdown.Item>
         <NavDropdown.Item onClick={() => component.setState({showFindContext: true})}>{i18next.t("findContext_menu", {ns: 'mycontexts'})}</NavDropdown.Item>
         <NavDropdown.Item onClick={() => component.setState({leftPanelContent: 'settings'})}>Settings</NavDropdown.Item>
+        <NavDropdown.Item onClick={() => component.setState({showPendingTransactions: true, leftPanelContent: false})}>{i18next.t("pendingTransactions_title", {ns: 'mycontexts'})}</NavDropdown.Item>
         { component.state.openContext ? <NavDropdown.Item onClick={ () => component.setState( {leftPanelContent: 'myroles'} ) }>{ i18next.t("www_myroles", {ns: 'mycontexts'}) }</NavDropdown.Item> : null }
       </NavDropdown>
         <NavDropdown
@@ -1541,6 +1545,23 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
               { this.state.openContext ? this.state.isSmallScreen ? this.renderMobile() : this.renderDesktop() : null }
               {this.notificationsAndClipboard()}
               {this.leftPanel()}
+              {this.state.showPendingTransactions ? (
+                <Modal
+                  show
+                  onHide={() => this.setState({showPendingTransactions: false})}
+                  dialogClassName="pending-transactions-dialog"
+                  aria-labelledby="pending-transactions-title"
+                  centered
+                  scrollable
+                >
+                  <Modal.Header closeButton closeLabel={i18next.t("genericClose", {ns: 'mycontexts'})}>
+                    <Modal.Title id="pending-transactions-title">{i18next.t("pendingTransactions_title", {ns: 'mycontexts'})}</Modal.Title>
+                  </Modal.Header>
+                  <Modal.Body>
+                    <PendingTransactions />
+                  </Modal.Body>
+                </Modal>
+              ) : null}
               {this.state.showFindContext ? <FindContext
                 onClose={() => this.setState({showFindContext: false})}
                 onOpen={context => this.tryToOpenContext(externalRole(context))}

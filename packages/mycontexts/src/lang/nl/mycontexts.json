@@ -9,6 +9,7 @@
   , "app_startPDR_title": "Start Applicatie"
   , "app_startPDR_message": "Kon de applicatie niet starten."
   , "notifications_title": "Notificatie context"
+  , "pendingTransactions_title": "Wachtende synchronisaties"
   , "notifications_message": "Kan niet naar de context van deze notificatie navigeren."
   , "unbindtool_title": "Verwijder vuller"
   , "unbindtool_message": "Je hebt geen toestemming om de vuller van deze rol te verwijderen."

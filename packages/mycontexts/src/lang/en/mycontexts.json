@@ -9,6 +9,7 @@
   , "app_startPDR_title": "Start Application"
   , "app_startPDR_message": "Could not start the application."
   , "notifications_title": "Notification context"
+  , "pendingTransactions_title": "Pending synchronizations"
   , "notifications_message": "Could not navigate to the context for this notification."
   , "unbindtool_title": "Remove filler"
   , "unbindtool_message": "You are not allowed to remove the filler of this role."
