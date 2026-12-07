@@ -63,6 +63,10 @@ The mitigations:
   - The diagnostic `code` is the `PerspectivesError` data constructor name.
   - The range comes from the constructor's `ArcPosition` arguments, not from the printed message.
   - Compiler warnings appear at line 1 with severity Warning.
+  - The feedback pane also lists live errors and warnings for the currently displayed source,
+    with counts, in an initially expanded **Live diagnostics** section. This list updates
+    on analysis and when navigating between sources, and disappears when there are no
+    diagnostics. It is separate from ArcFeedback, which describes the last saved compilation.
 - `textDocument/definition`: for contexts, roles, properties and views, and for the names of indexed contexts and roles (`indexed sys:MySystem`; it jumps to the `indexed` declaration). It works both in the edited model and in installed dependencies.
 - `textDocument/references`: all places where the type under the cursor is declared or referred to, in every document open on the server (the edited model plus the installed models visited so far).
 - `textDocument/completion`: inside the property list of `props (...)` (also `with props (...)`, `without props (...)`), all properties of the object: in a perspective, the object of the perspective (`perspective on X`, or the enclosing role for `perspective of U`); in a screen, the role of the `table`, the `form` or the master/detail section; including those from aspects and the filler restriction. Because a request makes the PDR recompile pending edits, suggestions are not shown while typing: invoke them with Ctrl+Space, or type `(` or `,` in the list.

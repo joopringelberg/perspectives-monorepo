@@ -28,6 +28,10 @@ body { display: flex; flex-direction: column; }
 #panes.resizing #workspace { pointer-events: none; }
 #feedbackPanel { flex: 0 0 22%; min-height: 0; overflow: auto; box-sizing: border-box; padding: 0 .8em; }
 #feedbackPanel h2 { font-size: 14px; margin: .4em 0; }
+#diagnosticsPanel { margin: .4em 0; }
+#diagnosticsPanel summary { font-weight: 600; cursor: pointer; }
+#diagnosticsList { padding-left: 1.5em; margin: .4em 0; font-size: 12px; }
+#diagnosticsList li { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: .6em; }
 #feedback { margin: 0; white-space: pre-wrap; font-size: 12px; }
 #feedback button { display: block; width: 100%; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: #0645ad; background: none; border: 0; padding: 0; cursor: pointer; }
 #feedback button:hover { text-decoration: underline; }

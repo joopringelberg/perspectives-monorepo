@@ -27,6 +27,10 @@
       </div>
       <div id="feedbackSplitter" role="separator" tabindex="0" aria-label="Resize feedback pane" aria-orientation="horizontal" aria-controls="feedbackPanel" title="Drag to resize feedback; use Up/Down, Home/End when focused"></div>
       <section id="feedbackPanel" aria-label="ArcFeedback">
+        <details id="diagnosticsPanel" hidden open>
+          <summary>Live diagnostics <span id="diagnosticsCount" class="badge"></span></summary>
+          <ul id="diagnosticsList"></ul>
+        </details>
         <h2>ArcFeedback <span id="feedbackKind" class="badge"></span></h2>
         <pre id="feedback">No feedback yet.</pre>
       </section>

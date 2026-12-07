@@ -93,7 +93,14 @@ function refreshControls() {
 }
 
 editor.onDidChangeModelContent(refreshControls);
-editor.onDidChangeModel(refreshControls);
+editor.onDidChangeModel(() => {
+  refreshControls();
+  refreshDiagnostics();
+});
+monaco.editor.onDidChangeMarkers(resources => {
+  const uri = editor.getModel()?.uri.toString();
+  if (resources.some(resource => resource.toString() === uri)) refreshDiagnostics();
+});
 
 // ---------- Language Server (runs inside the PDR, see README) ----------
 let lsp: LspClient | undefined;
@@ -114,6 +121,22 @@ function onLspNotification(method: string, params: any) {
   if (!model || model.isDisposed()) return;
   monaco.editor.setModelMarkers(model, "pdr",
     (params.diagnostics as LspDiagnostic[]).map(d => diagnosticToMarker(d, n => model.getLineContent(n), model.getLineCount())));
+}
+
+function refreshDiagnostics() {
+  const model = editor.getModel();
+  const markers = model ? monaco.editor.getModelMarkers({ resource: model.uri, owner: "pdr" }) : [];
+  $("diagnosticsPanel").hidden = markers.length === 0;
+  const errors = markers.filter(marker => marker.severity === monaco.MarkerSeverity.Error).length;
+  const warnings = markers.filter(marker => marker.severity === monaco.MarkerSeverity.Warning).length;
+  $("diagnosticsCount").textContent = `Errors: ${errors}, warnings: ${warnings}`;
+  $("diagnosticsList").replaceChildren(...markers.map(marker => {
+    const item = document.createElement("li");
+    const severity = marker.severity === monaco.MarkerSeverity.Error ? "Error"
+      : marker.severity === monaco.MarkerSeverity.Warning ? "Warning" : "Info";
+    item.textContent = `${severity}: ${marker.message}`;
+    return item;
+  }));
 }
 
 /** The Monaco model for an LSP uri; read-only sources of installed models are fetched from the PDR on first use. */
