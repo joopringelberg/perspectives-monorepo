@@ -24,7 +24,7 @@ module Perspectives.Parsing.Arc.CheckSynchronization where
 
 import Control.Monad.State (State, evalState, execState, get, gets, lift, modify)
 import Data.Array (cons, delete, difference, elemIndex, filter, foldM, head, null, union)
-import Data.Map (filterKeys)
+import Data.Map (filterKeys, member)
 import Data.Maybe (Maybe(..), isJust, maybe)
 import Data.Newtype (unwrap)
 import Data.Traversable (for, for_)
@@ -35,11 +35,12 @@ import Perspectives.Data.EncodableMap (EncodableMap(..))
 import Perspectives.Error.Pretty (warnModellerPretty)
 import Perspectives.InvertedQuery (InvertedQuery(..))
 import Perspectives.InvertedQueryKey (RunTimeInvertedQueryKey(..), deserializeInvertedQueryKey)
-import Perspectives.Parsing.Arc.PhaseTwoDefs (PhaseThree)
+import Perspectives.Parsing.Arc.PhaseTwoDefs (PhaseThree, withDomeinFile)
+import Perspectives.DomeinFile (DomeinFile(..))
 import Perspectives.Representation.ADT (ADT(..))
 import Perspectives.Representation.Class.Context (contextADT, externalRole)
 import Perspectives.Representation.Class.PersistentType (getEnumeratedProperty, getEnumeratedRole)
-import Perspectives.Representation.Class.Role (Role(..), allLocallyRepresentedProperties, allRoles, kindOfRole)
+import Perspectives.Representation.Class.Role (Role(..), allLocallyRepresentedProperties, allRoles, kindOfRole, perspectivesOfRoleType)
 import Perspectives.Representation.Context (Context(..))
 import Perspectives.Representation.EnumeratedProperty (EnumeratedProperty(..))
 import Perspectives.Representation.EnumeratedRole (EnumeratedRole(..))
@@ -47,7 +48,7 @@ import Perspectives.Representation.TypeIdentifiers (ContextType, EnumeratedPrope
 import Perspectives.Representation.UserGraph (UserGraph(..), getUserEdges, isInGraph, usersInGraph)
 import Perspectives.Warning (PerspectivesWarning(..))
 import Control.Monad.Error.Class (try)
-import Data.Array (concat, elem, fromFoldable, nub) as A
+import Data.Array (concat, elem, fromFoldable, nub, nubEq) as A
 import Data.Either (Either(..), either)
 import Data.Foldable (any)
 import Foreign.Object (values)
@@ -57,8 +58,8 @@ import Perspectives.Representation.CalculatedRole (CalculatedRole(..))
 import Perspectives.Representation.Class.PersistentType (getCalculatedRole)
 import Perspectives.Representation.ExplicitSet (ExplicitSet(..))
 import Perspectives.Representation.Perspective (Perspective(..), PropertyVerbs(..))
-import Perspectives.Types.ObjectGetters (propertyVerbs2PropertyArray)
-import Perspectives.CoreTypes (MP)
+import Perspectives.Types.ObjectGetters (propertyVerbs2PropertyArray, roleTypeAspectsClosure)
+import Perspectives.CoreTypes (MP, (###=))
 import Perspectives.Representation.TypeIdentifiers (CalculatedRoleType)
 import Perspectives.Representation.Verbs (PropertyVerb(..))
 import Perspectives.Representation.QueryFunction (QueryFunction(..)) as QF
@@ -294,6 +295,11 @@ checkAllStartpoints (UserGraphProjection { startpoints, graph, modifiedUserRole 
 -----------------------------------------------------------
 checkSynchronization :: PhaseThree Unit
 checkSynchronization = do
+  df@{ id } <- lift $ gets _.dfr
+  withDomeinFile id (DomeinFile df) checkSynchronization'
+
+checkSynchronization' :: PhaseThree Unit
+checkSynchronization' = do
   checkPropertyProvenancePaths
   -- For all EnumeratedProperties, project the UserGraph and construct its subGraphs.
   -- Warn the modeller if there are more than one.
@@ -338,29 +344,37 @@ checkSynchronization = do
 -- | modifications that does not receive instances of a role type that lies on such a path.
 checkPropertyProvenancePaths :: PhaseThree Unit
 checkPropertyProvenancePaths = do
+  warnings <- propertyProvenanceWarnings
+  lift $ lift $ for_ warnings warnModellerPretty
+
+propertyProvenanceWarnings :: PhaseThree (Array PerspectivesWarning)
+propertyProvenanceWarnings = do
   { enumeratedRoles, calculatedRoles } <- lift $ gets _.dfr
-  for_ enumeratedRoles \(EnumeratedRole { id, kindOfRole: k, perspectives }) ->
-    if k == UserRole then checkAuthor (ENR id) [] perspectives else pure unit
-  for_ calculatedRoles \(CalculatedRole { id, kindOfRole: k, perspectives, calculation }) ->
+  enumeratedWarnings <- A.concat <$> for (values enumeratedRoles) \(EnumeratedRole { id, kindOfRole: k }) ->
+    if k == UserRole then checkAuthor (ENR id) [] else pure []
+  calculatedWarnings <- A.concat <$> for (values calculatedRoles) \(CalculatedRole { id, kindOfRole: k, calculation }) ->
     if k == UserRole then do
       subjectPath <- case calculation of
         Q qfd -> lift $ lift $ intermediateRoles qfd
         _ -> pure []
-      checkAuthor (CR id) subjectPath perspectives
-    else pure unit
+      checkAuthor (CR id) subjectPath
+    else pure []
+  pure $ enumeratedWarnings <> calculatedWarnings
   where
-  checkAuthor :: RoleType -> Array EnumeratedRoleType -> Array Perspective -> PhaseThree Unit
-  checkAuthor author subjectPath perspectives = for_ perspectives \p@(Perspective { object, displayName }) -> do
-    writableProps <- lift $ lift $ writableProperties p
-    if null writableProps then pure unit
-    else do
-      receivers <- A.nub <<< A.concat <$> for writableProps (lift <<< lift <<< propertyDeltaReceivers)
-      objectPath <- lift $ lift $ intermediateRoles object
-      for_ (A.nub (subjectPath <> objectPath)) \role -> do
-        seeing <- unsafePartial usersWithAPerspective =<< roleInstanceQueries role
-        let missing = filter (\r -> not (r == author) && not (A.elem r seeing)) receivers
-        if null missing then pure unit
-        else lift $ lift $ warnModellerPretty (PropertyProvenanceUnverifiable author displayName role missing)
+  checkAuthor :: RoleType -> Array EnumeratedRoleType -> PhaseThree (Array PerspectivesWarning)
+  checkAuthor author subjectPath = do
+    subjects <- lift $ lift $ A.nub <$> (author ###= roleTypeAspectsClosure)
+    perspectives <- A.nubEq <<< A.concat <$> for subjects (lift <<< lift <<< perspectivesOfRoleType)
+    A.concat <$> for perspectives \p@(Perspective { object, displayName }) -> do
+      writableProps <- lift $ lift $ writableProperties p
+      if null writableProps then pure []
+      else do
+        receivers <- A.nub <<< A.concat <$> for writableProps propertyDeltaReceivers
+        objectPath <- lift $ lift $ intermediateRoles object
+        A.concat <$> for (A.nub (subjectPath <> objectPath)) \role -> do
+          seeing <- unsafePartial usersWithAPerspective =<< roleInstanceQueries role
+          let missing = filter (\r -> not (r == author) && not (A.elem r seeing)) receivers
+          pure $ if null missing then [] else [ PropertyProvenanceUnverifiable author displayName role missing ]
 
   roleInstanceQueries :: EnumeratedRoleType -> PhaseThree (Array InvertedQuery)
   roleInstanceQueries role = do
@@ -389,10 +403,16 @@ writableProperties (Perspective { object, propertyVerbs: EncodableMap pvs }) = d
     PSet vs -> any (\v -> A.elem v [ RemovePropertyValue, DeleteProperty, AddPropertyValue, SetPropertyValue ]) vs
 
 -- | The user role types that receive modifications of the property.
-propertyDeltaReceivers :: EnumeratedPropertyType -> MP (Array RoleType)
-propertyDeltaReceivers prop = try (getEnumeratedProperty prop) >>= either (\_ -> pure [])
-  \(EnumeratedProperty { onPropertyDelta }) -> pure $ A.nub $ A.concat $
-    (\(InvertedQuery { users }) -> users) <$> A.concat (values onPropertyDelta)
+propertyDeltaReceivers :: EnumeratedPropertyType -> PhaseThree (Array RoleType)
+propertyDeltaReceivers prop = do
+  storedQueries <- lift $ gets _.invertedQueries
+  let
+    currentQueries = _.query <$> filter
+      (\{ query: InvertedQuery { statesPerProperty: EncodableMap properties } } -> member (ENP prop) properties)
+      storedQueries
+  previousQueries <- lift $ lift $ try (getEnumeratedProperty prop) >>= either (\_ -> pure [])
+    \(EnumeratedProperty { onPropertyDelta }) -> pure $ A.concat (values onPropertyDelta)
+  pure $ A.nub $ A.concat $ (\(InvertedQuery { users }) -> users) <$> (currentQueries <> previousQueries)
 
 -- | The enumerated role types visited by the query (expanding calculated roles), except those in its result type.
 -- | Instances of the result type are shipped with the provenance.

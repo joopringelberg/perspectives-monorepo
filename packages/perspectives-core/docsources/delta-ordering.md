@@ -703,11 +703,17 @@ evaluation context. The authority bundle only supplies the subject and object
 filler chains and the evaluation context. Every other role instance those queries
 visit must already be present at the receiver. During phase three of model
 compilation, `checkPropertyProvenancePaths` (`Perspectives.Parsing.Arc.CheckSynchronization`)
-checks each perspective that grants a property-modifying verb. It collects the enumerated role
+checks each perspective that grants a property-modifying verb, including those
+inherited through the author's transitive role aspects (also from imported models).
+Shared aspect roles and identical perspectives are deduplicated before checking;
+warnings identify the concrete author role being compiled, not just its aspect.
+The checker retains contextualised perspectives as well as the original inherited
+queries used by runtime authority lookup. It collects the enumerated role
 types that the author's calculation and the perspective's object query visit,
 expanding calculated roles and excluding the result type. For each of these role types, it
 then emits a `PropertyProvenanceUnverifiable` warning for every receiver of the
-modified properties (from their `onPropertyDelta` inverted queries) that receives no
+modified properties (from the current compilation's inverted-query property
+metadata and any existing `onPropertyDelta` inverted queries) that receives no
 instance deltas of that role type. Such receivers would leave the delta pending.
 To fix the model, give those receivers a perspective on the role.
 

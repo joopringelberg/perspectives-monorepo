@@ -28,6 +28,8 @@ For remote objects, include the navigation from the evaluation context in the pe
 
 A user role also has the perspectives of its <<keyword-aspect,role aspects>>, contextualised to the roles in its own context. If a locally declared perspective has an object role that equals or specialises the object role of an aspect's perspective, the aspect's role verbs, property permissions and actions are added to the local perspective rather than replacing it. For example, if the local perspective grants `Consult` and `SetPropertyValue` on property `P`, and the aspect's perspective grants `Consult` on property `Q`, the resulting perspective grants access to both `P` and `Q`, with those respective verbs. Permissions retain their original state conditions, so a state-dependent permission on `Q` is available only when its condition applies. Omitting a property or verb from the local declaration does not revoke a permission inherited from an aspect.
 
+The compile-time property-provenance check also examines writing perspectives inherited through transitive role aspects, including imported aspects and perspectives on remote objects that are not copied onto the specialised role. A `PropertyProvenanceUnverifiable` warning identifies the specialised writer when a receiver lacks visibility of an intermediate role in the authority path. This is a type-level visibility check, not a guarantee that every required instance will be available at runtime.
+
 [[perspectives-declaration]]
 === Declaration syntax
 

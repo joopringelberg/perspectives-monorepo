@@ -3,6 +3,8 @@ module Test.Parsing.Arc.PhaseThree where
 import Prelude
 
 import Control.Monad.Free (Free)
+import Control.Monad.State (modify)
+import Control.Monad.Trans.Class (lift)
 import Data.Array (elemIndex, filter, fromFoldable, head, length, uncons)
 import Data.Either (Either(..))
 import Data.Foldable (for_)
@@ -34,6 +36,7 @@ import Perspectives.Parsing.Arc.PhaseThree (phaseThree)
 import Perspectives.Parsing.Arc.PhaseTwo (traverseDomain)
 import Perspectives.Parsing.Arc.PhaseTwoDefs (runPhaseTwo', runPhaseTwo_', toStableDomeinFile)
 import Perspectives.Parsing.Arc.PhaseThree.Screens (handleScreens)
+import Perspectives.Parsing.Arc.CheckSynchronization (propertyProvenanceWarnings)
 import Perspectives.Parsing.Arc.Position (arcParserStartPosition)
 import Perspectives.PerspectivesState (getWarnings)
 import Perspectives.Parsing.Messages (PerspectivesError(..))
@@ -59,6 +62,7 @@ import Perspectives.Representation.TypeIdentifiers (CalculatedPropertyType(..), 
 import Perspectives.Representation.Verbs (PropertyVerb(..))
 import Perspectives.Representation.View (View(..))
 import Perspectives.SideCar.PhantomTypedNewtypes (ModelUri(..), Readable)
+import Perspectives.Warning (PerspectivesWarning(..))
 import Test.Parsing.DomeinFileSelectors (ensureCRole, ensureDescription, ensureERole, ensureEnumeratedProperty, ensurePerspectiveOn, ensurePropertyVerbsInState, ensureState, enumeratedPropertyIsFunctional, exists, failure, haveVerbs, isCalculationOf, objectOfPerspective, stateQuery, ensureOnEntry)
 import Test.Perspectives.Utils (runP)
 import Test.Unit (Test, TestF, TestSuite, suite, test, testOnly)
@@ -261,6 +265,95 @@ main :: Effect Unit
 main = runTest do
   inheritedScreenPropertiesSuite
   columnWeightsSuite
+  inheritedProvenanceSuite
+
+inheritedProvenanceSuite :: Free TestF Unit
+inheritedProvenanceSuite = suite "Inherited property provenance paths" do
+  for_
+    [ { writable: true, visible: false, expected: 1 }
+    , { writable: true, visible: true, expected: 0 }
+    , { writable: false, visible: false, expected: 0 }
+    ]
+    \{ writable, visible, expected } ->
+      test ("Checks diamond-inherited authority (writable: " <> show writable <> ", visible path: " <> show visible <> ")") do
+        let
+          model = "model://example.org#InheritedProvenance"
+          source = "domain " <> model <> "\n"
+            <> "  case Target\n"
+            <> "    thing Items\n"
+            <> "      property Name (String)\n"
+            <> "    user Receiver\n"
+            <> "      perspective on Items\n"
+            <> "        props (Name) verbs (Consult)\n"
+            <> (if visible then "      perspective on extern >> binder " <> model <> "$Base$Reference >> context >> Reference\n        all roleverbs\n" else "")
+            <> "  case Base\n"
+            <> "    context Reference filledBy Target\n"
+            <> "    user Writer\n"
+            <> "      perspective on Reference >> binding >> context >> Items\n"
+            <> "        props (Name) verbs ("
+            <> (if writable then "SetPropertyValue" else "Consult")
+            <> ")\n"
+            <> "  case Left\n"
+            <> "    user Writer\n"
+            <> "      aspect "
+            <> model
+            <> "$Base$Writer\n"
+            <> "  case Right\n"
+            <> "    user Writer\n"
+            <> "      aspect "
+            <> model
+            <> "$Base$Writer\n"
+            <> "  case Derived\n"
+            <> "    aspect context "
+            <> model
+            <> "$Base$Reference\n"
+            <> "    user Tester\n"
+            <> "      aspect "
+            <> model
+            <> "$Left$Writer\n"
+            <> "      aspect "
+            <> model
+            <> "$Right$Writer\n"
+        parsed <- runIndentParser source ARC.domain
+        case parsed of
+          Left err -> assert (show err) false
+          Right root -> do
+            Tuple result state <- runPhaseTwo' (traverseDomain root)
+            case result of
+              Left err -> assert (show err) false
+              Right (DomeinFile df) -> do
+                compiled <- runP $ phaseThree df state.postponedStateQualifiedParts Nil
+                case compiled of
+                  Left err -> assert (show err) false
+                  Right (Tuple corrected queries) -> do
+                    EnumeratedRole tester <- ensureERole (model <> "$Derived$Tester") corrected
+                    assert "The remote-object perspective is not materialised on Tester" (length tester.perspectives == 0)
+                    Tuple checked _ <- runP $ withDomeinFile model (DomeinFile corrected) $
+                      runPhaseTwo_'
+                        ( do
+                            void $ lift $ modify \s -> s { invertedQueries = queries }
+                            propertyProvenanceWarnings
+                        )
+                        corrected
+                        empty
+                        empty
+                        Nil
+                    case checked of
+                      Left err -> assert (show err) false
+                      Right warnings -> do
+                        let
+                          relevant = filter
+                            ( case _ of
+                                PropertyProvenanceUnverifiable author _ _ _ -> author == ENR (EnumeratedRoleType (model <> "$Derived$Tester"))
+                                _ -> false
+                            )
+                            warnings
+                        assert ("Expected " <> show expected <> " inherited provenance warnings, got " <> show relevant) (length relevant == expected)
+                        for_ relevant case _ of
+                          PropertyProvenanceUnverifiable _ _ role receivers -> do
+                            assert "Warning identifies the private reference" (role == EnumeratedRoleType (model <> "$Base$Reference"))
+                            assert "Warning identifies the native receiver" (elemIndex (ENR (EnumeratedRoleType (model <> "$Target$Receiver"))) receivers /= Nothing)
+                          _ -> assert "Expected a provenance warning" false
 
 columnWeightsSuite :: Free TestF Unit
 columnWeightsSuite = suite "Table column weights" do
@@ -320,6 +413,7 @@ theSuite = suite "Perspectives.Parsing.Arc.PhaseThree" do
   recursiveFillerComparisonSuite
   inheritedScreenPropertiesSuite
   columnWeightsSuite
+  inheritedProvenanceSuite
 
   test "Testing qualifyActionRoles." do
     (r :: Either ParseError ContextE) <- {-pure $ unwrap $-}  runIndentParser "domain model://example.org#MyTestDomain\n  thing Role (mandatory) filledBy YetAnotherRole\n  thing AnotherRole = Role >> binding\n  thing YetAnotherRole (mandatory)\n  user SomeUser\n    perspective on AnotherRole\n      all roleverbs" ARC.domain
