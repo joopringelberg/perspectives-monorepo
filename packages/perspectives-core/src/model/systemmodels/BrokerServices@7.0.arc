@@ -102,7 +102,7 @@ domain model://perspectives.domains#BrokerServices@7.0
 
     user ManagerIdentity filledBy sys:TheWorld$PerspectivesUsers
 
-    user Manager = ManagerIdentity
+    user Manager (default) = ManagerIdentity
       perspective on ManagerIdentity
         props (FirstName, LastName) verbs (Consult)
       perspective on ManagedBrokers
