@@ -996,6 +996,10 @@ domain model://perspectives.domains#CouchdbManagement@12.4
     -- The external role of the Repository.
     context Repository (functional) = extern >> binder Manifests >> context >> extern
 
+    -- NOTICE: this role is obsolete and may be removed after the next Universe reboot.
+    context Installations (relational) filledBy sys:PerspectivesSystem
+
+
     -- Inherits credentials for the ServerUrl and RepositoryUrl, and write access to the ModelsDatabase and the InstancesDatabase of the Repository.
     user Author (relational) filledBy (Repository$Authors, Repository$Admin)
       perspective on extern

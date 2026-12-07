@@ -18,6 +18,16 @@ There are two scenarios:
 1. **First installation** – the user sets up Perspectives for the first time.
 2. **Subsequent installation** – the user adds Perspectives on a second device, using an identity document exported from the first installation.
 
+### CouchdbManagement compatibility upgrade
+
+The PDR 3.3.11 data upgrade fetches the current Repository revision of
+`CouchdbManagement@12.4` and updates the locally installed model, without sharing
+the upgrade transaction with peers. This revision retains the obsolete
+`ModelManifest$Installations` role definition so existing instances remain valid.
+The upgrade uses `updateModelForUpgrade` in `Perspectives.DataUpgrade`; it does not
+recompile local source or install the model when it is absent. It becomes active
+when the PDR package version reaches 3.3.11.
+
 ---
 
 ## Division of Labour

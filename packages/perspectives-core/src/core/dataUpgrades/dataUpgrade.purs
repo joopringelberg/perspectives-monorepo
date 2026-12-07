@@ -457,6 +457,14 @@ runDataUpgrades = do
           )
     )
 
+  runUpgrade installedVersion "3.3.11"
+    ( \_ ->
+        runMonadPerspectivesTransaction'
+          false
+          (ENR $ EnumeratedRoleType sysUser)
+          (updateModelForUpgrade $ ModelUri "model://perspectives.domains#CouchdbManagement@12.4")
+    )
+
   log ("Data upgrades complete. Current version: " <> pdrVersion)
   -- Add new upgrades above this line and provide the pdr version number in which they were introduced.
 
