@@ -457,7 +457,7 @@ runDataUpgrades = do
           )
     )
 
-  runUpgrade installedVersion "3.3.11"
+  runUpgrade installedVersion "3.3.12"
     ( \_ ->
         runMonadPerspectivesTransaction'
           false
