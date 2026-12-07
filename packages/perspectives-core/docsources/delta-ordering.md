@@ -664,6 +664,13 @@ initial instances. Their provenance checks can therefore resolve readable
 subject types against that model without requesting a nested just-in-time load
 under its readable name.
 
+On a first installation, bootstrap creates the author's `PerspectivesUsers`
+instance without properties, then creates and binds its `SocialEnvironment$Persons`
+instance before setting `PublicKey` and `TransportPublicKey`. The subject
+`TheWorld$Initializer = me` resolves through that Persons instance, so both key
+deltas have a concrete witness before they are signed. Previously signed key
+deltas are not rewritten.
+
 Bootstrap also creates an author-linked `PerspectivesSystem$Installer` in
 `MySystem` before creating the System User. Each model keeps its model-root
 Installer for entry actions; the System Installer supplies the concrete witness

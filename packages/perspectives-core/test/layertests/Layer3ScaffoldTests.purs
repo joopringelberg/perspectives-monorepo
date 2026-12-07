@@ -56,7 +56,7 @@ import Perspectives.Persistent (getPerspectContext, tryGetPerspectRol)
 import Perspectives.PerspectivesState (defaultRuntimeOptions, getPerspectivesUser, setTopicLogLevel)
 import Perspectives.Query.UnsafeCompiler (getRoleInstances)
 import Perspectives.Representation.InstanceIdentifiers (ContextInstance(..), RoleInstance(..), perspectivesUser2RoleInstance)
-import Perspectives.Representation.TypeIdentifiers (EnumeratedPropertyType(..), EnumeratedRoleType(..), RoleType(..))
+import Perspectives.Representation.TypeIdentifiers (CalculatedRoleType(..), EnumeratedPropertyType(..), EnumeratedRoleType(..), RoleType(..))
 import Perspectives.Representation.Verbs (PropertyVerb(..))
 import Perspectives.ResourceIdentifiers (createDefaultIdentifier, stripNonPublicIdentifiers)
 import Perspectives.Sync.VersionedDelta (DeltaEnvelope(..), parseIncomingDelta)
@@ -163,6 +163,36 @@ scaffoldTests = suite "PDRInstance scaffold" do
 
 installerBootstrapTests :: TestSuite
 installerBootstrapTests = suite "Installer bootstrap authority" do
+  test "signs initial identity keys with the author's Persons witness" do
+    name <- liftEffect $ cuid2 "key-bootstrap"
+    withPDR (testPouchdbUser name) defaultRuntimeOptions Nothing noBus \pdr -> do
+      author <- runInPDR pdr getPerspectivesUser
+      let
+        storage = perspectivesUser2RoleInstance author
+        world = ContextInstance $ createDefaultIdentifier "TheWorld"
+        subject = CR $ CalculatedRoleType DEP.theWorldInitializer
+      actors <- runInPDR pdr (world ##= getRoleInstances subject)
+      case actors of
+        [ actor ] -> do
+          filler <- runInPDR pdr $ binding_ actor
+          equal (Just storage) filler
+          for_ [ DEP.perspectivesUsersPublicKey, DEP.perspectivesUsersTransportPublicKey ] \property -> do
+            records <- runInPDR pdr $ getDeltasForResource (unwrap storage <> "#" <> property)
+            equal 1 (length records)
+            for_ records \(DeltaStoreRecord record) ->
+              case parseIncomingDelta (unwrap record.signedDelta).encryptedDelta of
+                Left failure -> assert failure false
+                Right (RolePropertyEnvelope (RolePropertyDelta delta)) -> do
+                  equal subject delta.subject
+                  case delta.provenance of
+                    Nothing -> assert ("The initial key write must contain signed provenance: " <> property) false
+                    Just provenance -> do
+                      equal (stripNonPublicIdentifiers $ unwrap actor) (unwrap provenance.subjectInstance)
+                      equal (stripNonPublicIdentifiers $ unwrap world) (unwrap provenance.evaluationContext)
+                      equal (stripNonPublicIdentifiers $ unwrap storage) (unwrap provenance.objectInstance)
+                Right _ -> assert "The initial key history must contain a property delta" false
+        _ -> assert "Initializer must resolve to the author's Persons instance" false
+
   test "keeps model-root Installers and witnesses installation writes with the System Installer" do
     name <- liftEffect $ cuid2 "installer-bootstrap"
     withPDR (testPouchdbUser name) defaultRuntimeOptions Nothing noBus \pdr -> do

@@ -873,7 +873,7 @@ initSystem = do
         puser <- createAndAddRoleInstance_ (EnumeratedRoleType DEP.perspectivesUsers) worldId
           ( RolSerialization
               { id: Just perspectivesUser
-              , properties: PropertySerialization (fromFoldable [ Tuple DEP.perspectivesUsersPublicKey [ publicKey ], Tuple DEP.perspectivesUsersTransportPublicKey [ transportPublicKey ] ])
+              , properties: PropertySerialization empty
               , binding: Nothing
               }
           )
@@ -888,6 +888,9 @@ initSystem = do
                 }
             )
             true
+        -- Initializer = me needs the author's Persons instance to witness these writes.
+        setProperty [ puser ] (EnumeratedPropertyType DEP.perspectivesUsersPublicKey) Nothing [ Value publicKey ]
+        setProperty [ puser ] (EnumeratedPropertyType DEP.perspectivesUsersTransportPublicKey) Nothing [ Value transportPublicKey ]
         void $ createAndAddRoleInstance_ (EnumeratedRoleType DEP.perspectivesUsers) worldId
           ( RolSerialization
               { id: Just "def:#serializationuser"
