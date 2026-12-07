@@ -341,8 +341,6 @@ domain model://perspectives.domains#CouchdbManagement@12.4
               -- NOTICE: we do not check whether UserName is already a registered user of the Couchdb installation at serverurl.
               callEffect cdb:CreateUser( serverurl, UserName, Password )
               callEffect cdb:MakeWritingMemberOf( serverurl, "cw_servers_and_repositories", UserName ) -- UserName is the ID of the PerspectivesSystem$User.
-          do for Accounts
-              callEffect cdb:AddCredentials( AuthorizedDomain, UserName, Password)
         state ThisIsMe = origin filledBy me
           -- Accounts needs this perspective to be able to add the CouchdbServer to his cm:MyCouchdbApp!
           perspective on extern >> binder CouchdbServers
@@ -355,6 +353,11 @@ domain model://perspectives.domains#CouchdbManagement@12.4
               bind context >> extern to CouchdbServers in cm:MyCouchdbApp
             notify Accounts
               "You now have an account with CouchdbServer {context >> extern >> Name}"
+
+      state CredentialsAvailable = (origin filledBy me) and (exists AuthorizedDomain) and (exists UserName) and (exists Password)
+        on entry
+          do for Accounts
+            callEffect cdb:AddCredentials( AuthorizedDomain, UserName, Password )
 
       on exit
         do for Admin

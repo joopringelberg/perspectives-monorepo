@@ -514,7 +514,11 @@ callExternal cdb:PendingInvitations() returns RoleInstance
 
 `AddCredentials( <url>, <userName>, <password> )`
 
-Adds CouchDB credentials for a server URL to the current session and to the user's local persistent storage. These credentials will be retrieved automatically on each subsequent session. The username may include a storage scheme prefix, which is discarded.
+Adds CouchDB credentials for a server URL to the current session. The username may include a storage scheme prefix, which is discarded.
+
+The effect does not itself persist credentials. Credentials stored on a `System$WithCredentials` role are loaded at startup.
+To activate newly received credentials without restarting, call this effect from an automatic action when the local user's role has a username, password and authorized domain.
+In `CouchdbManagement`, the `CouchdbServer$Accounts$CredentialsAvailable` state performs this registration independently of account creation, including when a shared bespoke database brings an existing account to its owner.
 
 NOTE: This function causes a change in `PerspectivesState` but does not affect the Perspectives Universe.
 

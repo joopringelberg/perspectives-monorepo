@@ -5,12 +5,14 @@ module Test.StateEvaluation where
 
 import Prelude
 
+import Control.Monad.AvarMonadAsk (gets)
 import Control.Monad.Error.Class (catchError, throwError)
 import Control.Monad.Trans.Class (lift)
 import Data.Foldable (for_)
 import Data.Map as Map
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), isNothing)
 import Data.Newtype (unwrap)
+import Data.Tuple (Tuple(..))
 import Effect (Effect)
 import Effect.Aff.Class (liftAff)
 import Effect.Class (liftEffect)
@@ -18,18 +20,24 @@ import Effect.Ref as Ref
 import Foreign.Object as Object
 import Perspectives.Assignment.StateCache (cacheCompiledContextState)
 import Perspectives.ContextStateCompiler as ContextState
+import Perspectives.CoreTypes ((###=), (##>>))
 import Perspectives.InstanceRepresentation (PerspectContext(..), PerspectRol(..))
+import Perspectives.Instances.ObjectGetters (getFilledRoles)
+import Perspectives.ModelDependencies (socialEnvironment, socialEnvironmentPersons)
+import Perspectives.Persistence.Authentication (getCredentials)
+import Perspectives.Persistence.Types (Credential(..))
 import Perspectives.PerspectivesState (clearQueryCache, defaultRuntimeOptions)
 import Perspectives.Persistent (getPerspectContext, getPerspectRol)
 import Perspectives.Representation.Class.Cacheable (cacheEntity)
 import Perspectives.Representation.Class.PersistentType (cacheInDomeinFile, getState)
-import Perspectives.Representation.InstanceIdentifiers (Value(..))
+import Perspectives.Representation.InstanceIdentifiers (Value(..), perspectivesUser2RoleInstance)
 import Perspectives.Representation.State (State(..))
-import Perspectives.Representation.TypeIdentifiers (EnumeratedPropertyType(..), EnumeratedRoleType(..), RoleType(..), StateIdentifier(..))
+import Perspectives.Representation.TypeIdentifiers (ContextType(..), EnumeratedPropertyType(..), EnumeratedRoleType(..), RoleType(..), StateIdentifier(..))
 import Perspectives.RoleStateCompiler as RoleState
 import Perspectives.RunMonadPerspectivesTransaction (evaluateStates, runSterileTransaction)
 import Perspectives.ScheduledAssignment (StateEvaluation(..))
 import Perspectives.Sidecar.ToStable (toStable)
+import Perspectives.Types.ObjectGetters (roleAspectsClosure)
 import Test.PDRInstance (noBus, testPouchdbUser, withPDRCached)
 import Test.PDRInstance.Types (runInPDR)
 import Test.RebootPropertyProvenance (compileModel, linkRole, newContext, newRole, snapshotDirectory, stateCondition)
@@ -42,6 +50,76 @@ main = runTest stateEvaluationSuite
 
 stateEvaluationSuite :: TestSuite
 stateEvaluationSuite = suite "State reevaluation within a transaction" do
+  test "registers received CouchDB account credentials as soon as they are complete" $
+    withPDRCached (testPouchdbUser "alice") defaultRuntimeOptions Nothing noBus snapshotDirectory \pdr ->
+      runInPDR pdr do
+        let
+          model = "model://perspectives.domains#CouchdbManagement"
+          accountType = model <> "$CouchdbServer$Accounts"
+          system = "model://perspectives.domains#System$WithCredentials"
+        compileModel model "model://perspectives.domains#xyfxpg3lzq" "12.4" "src/model/systemmodels/couchdbManagement@12.4.arc"
+        password <- toStable $ EnumeratedPropertyType $ system <> "$Password"
+        domain <- toStable $ EnumeratedPropertyType $ system <> "$AuthorizedDomain"
+        username <- toStable $ EnumeratedPropertyType $ system <> "$SpecificUserName"
+        root <- toStable $ StateIdentifier accountType
+        identity <- perspectivesUser2RoleInstance <$> gets _.perspectivesUser
+        person <- identity ##>> getFilledRoles (ContextType socialEnvironment) (EnumeratedRoleType socialEnvironmentPersons)
+        otherWorld <- newContext "model://perspectives.domains#System$TheWorld"
+        otherIdentity <- newRole otherWorld.context "model://perspectives.domains#System$TheWorld$PerspectivesUsers"
+        otherSocial <- newContext "model://perspectives.domains#System$SocialEnvironment"
+        otherPerson <- newRole otherSocial.context "model://perspectives.domains#System$SocialEnvironment$Persons"
+        linkRole otherPerson otherIdentity
+        for_ [ false, true ] \completeOnReceipt -> do
+          server <- newContext $ model <> "$CouchdbServer"
+          account <- newRole server.context accountType
+          linkRole account person
+          PerspectRol role <- getPerspectRol account
+          allTypes <- role.pspType ###= roleAspectsClosure
+          let
+            authority = if completeOnReceipt then "https://received.example/" else "https://delayed.example/"
+            properties = Object.fromFoldable
+              [ Tuple (unwrap password) [ Value "received-password" ]
+              , Tuple (unwrap username) [ Value "received-user" ]
+              ]
+            evaluate = runSterileTransaction $ evaluateStates [ RoleStateEvaluation root account ]
+          void $ cacheEntity account $ PerspectRol role
+            { isMe = true
+            , allTypes = allTypes
+            , states = StateIdentifier <<< unwrap <$> allTypes
+            , properties =
+                if completeOnReceipt then Object.insert (unwrap domain) [ Value authority ] properties
+                else properties
+            }
+          clearQueryCache
+          before <- getCredentials authority
+          liftAff $ assert "Credentials must not be registered before state evaluation" $ isNothing before
+          evaluate
+          unless completeOnReceipt do
+            incomplete <- getCredentials authority
+            liftAff $ assert "Incomplete credentials must not be registered" $ isNothing incomplete
+            PerspectRol waiting <- getPerspectRol account
+            void $ cacheEntity account $ PerspectRol waiting
+              { properties = Object.insert (unwrap domain) [ Value authority ] waiting.properties }
+            clearQueryCache
+            evaluate
+          actual <- getCredentials authority
+          liftAff $ equal (Just $ Tuple "received-user" "received-password") $
+            actual <#> \(Credential user secret) -> Tuple user secret
+          otherAccount <- newRole server.context accountType
+          linkRole otherAccount otherPerson
+          PerspectRol other <- getPerspectRol otherAccount
+          void $ cacheEntity otherAccount $ PerspectRol other
+            { allTypes = allTypes
+            , states = StateIdentifier <<< unwrap <$> allTypes
+            , properties = Object.insert (unwrap domain) [ Value authority ] $
+                Object.insert (unwrap username) [ Value "other-user" ] properties
+            }
+          clearQueryCache
+          runSterileTransaction $ evaluateStates [ RoleStateEvaluation root otherAccount ]
+          retained <- getCredentials authority
+          liftAff $ equal (Just $ Tuple "received-user" "received-password") $
+            retained <#> \(Credential user secret) -> Tuple user secret
+
   test "revisits substates without repeating entry or exit transitions" $
     withPDRCached (testPouchdbUser "alice") defaultRuntimeOptions Nothing noBus snapshotDirectory \pdr ->
       runInPDR pdr do
