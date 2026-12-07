@@ -130,13 +130,17 @@ actual delivery, automatic actions and publication.
 The system-model write-capable paths found by the subsequent audit also use
 installation-independent authority:
 
-- CouchdbManagement's ModelManifest records relational `Installations`.
-  Author and the author-relative Visitor (`me`) update ModelsInUse through
-  `AuthorInstallations`, which selects only installations whose User is filled
-  by the acting author. UpdateModel discovers and registers the local
-  installation before its settled update stage, reusing an existing reference.
-  ReferenceReaders exposes registrations to manifest authors and the linked
-  installation users without mutation permissions.
+- CouchdbManagement's ModelManifest Author and Visitor delegate UpdateModel to
+  the model-scope `cm:UpdateInstalledModel` action, declared for
+  `sys:PerspectivesSystem$User` in `sys:PerspectivesSystem`. The manifest action
+  discovers the local installation and passes the model name, selected version
+  URI and public version reference explicitly. The target action finds
+  ModelsInUse within that installation and performs the update and bookkeeping
+  under its User's existing permissions. Signed property authority follows the
+  concrete installation's `User -> ModelsInUse` perspective, not an indexed
+  lookup or a manifest-to-installation reference. Manifests no longer register
+  installations or disclose them through ReferenceReaders. Existing signed
+  transactions using the removed registration paths are not rewritten.
 - BrokerContract's AccountHolder writes ConnectedToAMQPBroker through the
   stored Queues binding after settlement, not through `sys:MySystem`.
 - BrokerServices and Addressbook retain calculated Manager roles backed by

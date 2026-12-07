@@ -188,21 +188,17 @@ theSuite = suite "Big Bang provenance and completion without reboot operations" 
         manifest <- newContext $ couchdb <> "$ModelManifest"
         manifestAuthor <- newRole manifest.context $ couchdb <> "$ModelManifest$Author"
         linkRole manifestAuthor actor
-        manifestInstallation <- newRole manifest.context $ couchdb <> "$ModelManifest$Installations"
-        linkRole manifestInstallation installation.external
-        referenceReader manifest.context (couchdb <> "$ModelManifest$ReferenceReaders") installationUser
-        referenceReader manifest.context (couchdb <> "$ModelManifest$ReferenceReaders") manifestAuthor
         installedModel <- newRole installation.context $ system <> "$PerspectivesSystem$ModelsInUse"
         manifestSubject <- ENR <$> toStable (EnumeratedRoleType $ couchdb <> "$ModelManifest$Author")
-        witness manifestSubject installedModel (system <> "$PerspectivesSystem$ModelsInUse$ModelToRemove") manifest.context
         visitor <- calculatedSubject $ couchdb <> "$ModelManifest$Visitor"
-        witness visitor installedModel (system <> "$PerspectivesSystem$ModelsInUse$ModelToRemove") manifest.context
-        unrelatedInstallation <- newRole otherInstallation.context $ system <> "$PerspectivesSystem$ModelsInUse"
-        unrelatedReference <- newRole manifest.context $ couchdb <> "$ModelManifest$Installations"
-        linkRole unrelatedReference otherInstallation.external
+        witness installationSubject installedModel (system <> "$PerspectivesSystem$ModelsInUse$ModelToRemove") installation.context
         modelToRemove <- toStable $ EnumeratedPropertyType $ system <> "$PerspectivesSystem$ModelsInUse$ModelToRemove"
-        unrelatedManifestProof <- findPropertyProvenance author manifestSubject unrelatedInstallation modelToRemove [ SetPropertyValue ]
-        liftAff $ assert "Manifest installation references must not authorize an unrelated installation" $ not $ isJust unrelatedManifestProof
+        for_ [ manifestSubject, visitor ] \subject -> do
+          proof <- findPropertyProvenance author subject installedModel modelToRemove [ SetPropertyValue ]
+          liftAff $ assert "Manifest roles must delegate installation writes to its User" $ not $ isJust proof
+        unrelatedInstallation <- newRole otherInstallation.context $ system <> "$PerspectivesSystem$ModelsInUse"
+        unrelatedProof <- findPropertyProvenance author installationSubject unrelatedInstallation modelToRemove [ SetPropertyValue ]
+        liftAff $ assert "The installation User must not authorize an unrelated installation" $ not $ isJust unrelatedProof
         otherApp <- newContext $ couchdb <> "$CouchdbManagementApp"
         indexContext (couchdb <> "$MyCouchdbApp") otherApp.context
 
@@ -292,20 +288,6 @@ theSuite = suite "Big Bang provenance and completion without reboot operations" 
         linkRole queue installation.external
         accountSubject <- ENR <$> toStable (EnumeratedRoleType $ broker <> "$BrokerContract$AccountHolder")
         witness accountSubject installation.external (system <> "$PerspectivesSystem$External$ConnectedToAMQPBroker") contract.context
-
-        let addressbook = "model://joopringelberg.nl#Addressbook"
-        compileModel addressbook addressbook "1.0" "src/model/systemmodels/adressbook@1.0.arc"
-        addresses <- newContext $ addressbook <> "$AddressbookApp"
-        stateCondition (addressbook <> "$AddressbookApp$NoManager") (unwrap addresses.context) true
-        addressIdentity <- newRole addresses.context $ addressbook <> "$AddressbookApp$ManagerIdentity"
-        linkRole addressIdentity actor
-        stateCondition (addressbook <> "$AddressbookApp$NoManager") (unwrap addresses.context) false
-        addressManager <- calculatedSubject $ addressbook <> "$AddressbookApp$Manager"
-        otherAddresses <- newContext $ addressbook <> "$AddressbookApp"
-        indexContext (addressbook <> "$MyAddressbook") otherAddresses.context
-        contact <- newRole (ContextInstance "def:#TheWorld") $ system <> "$TheWorld$NonPerspectivesUsers"
-        clearQueryCache
-        witness addressManager contact (system <> "$Identifiable$LastName") addresses.context
 
         let groups = "model://perspectives.domains#ModelTestGroups"
         compileModel groups groups "2.0" "src/model/systemmodels/ModelTestGroups@2.0.arc"

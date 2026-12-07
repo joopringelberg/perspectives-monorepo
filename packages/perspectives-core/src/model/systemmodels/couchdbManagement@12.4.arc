@@ -43,6 +43,17 @@ domain model://perspectives.domains#CouchdbManagement@12.4
         remove role startcontext
 
   aspect user sys:PerspectivesSystem$Installer
+
+  action UpdateInstalledModel(dfilename: String, versionuri: String, version: role cm:VersionedModelManifest$External)
+    for sys:PerspectivesSystem$User
+    in sys:PerspectivesSystem
+    letA
+      basicmodel <- (filter ModelsInUse with sys:VersionedModelManifest$External$DomeinFileName == dfilename) >>= first
+    in
+      callEffect cdb:UpdateModel(versionuri, false)
+      ModelToRemove = versionuri for basicmodel
+      bind_ version to basicmodel
+
   -------------------------------------------------------------------------------
   ---- INDEXED CONTEXT
   -------------------------------------------------------------------------------
@@ -985,23 +996,10 @@ domain model://perspectives.domains#CouchdbManagement@12.4
     -- The external role of the Repository.
     context Repository (functional) = extern >> binder Manifests >> context >> extern
 
-    context Installations (relational) filledBy sys:PerspectivesSystem
-
-    context AuthorInstallations = (filter Installations with binding >> context >> User filledBy me) >> binding
-
-    user ReferenceReaders = Author union (Installations >> binding >> context >> User)
-      perspective on Installations
-        only ()
-
     -- Inherits credentials for the ServerUrl and RepositoryUrl, and write access to the ModelsDatabase and the InstancesDatabase of the Repository.
     user Author (relational) filledBy (Repository$Authors, Repository$Admin)
       perspective on extern
         props (Description, IsLibrary, VersionToInstall, RecomputeVersionToInstall, ModelManifest$External$IsSystemModel) verbs (Consult, SetPropertyValue)
-      perspective on Installations
-        only (Create, Fill)
-      perspective on AuthorInstallations >> context >> ModelsInUse
-        only (Fill, Remove)
-        props (ModelToRemove) verbs (SetPropertyValue)
       perspective on Versions
         only (Create, Fill, RemoveContext, CreateAndFill, Delete, DeleteContext)
         props (Versions$Version, Description, Patch, Build) verbs (Consult, SetPropertyValue)
@@ -1011,20 +1009,12 @@ domain model://perspectives.domains#CouchdbManagement@12.4
             dfilename <- context >> extern >> DomeinFileName
             -- Notice that because Versions is a published role, there are no backlinks to roles it fills.
             installation <- sys:MySystem
-            registeredInstallation <- filter context >> Installations with filledBy (installation >> extern)
-            unregisteredInstallation <- filter installation >> extern with not exists registeredInstallation
-            basicmodel <- (filter installation >> ModelsInUse with VersionedModelManifest$External$DomeinFileName == dfilename) >>= first
             versionid <- origin >> binding >> callExternal util:RoleIdentifier() returns String
             versionguid <- versionid >> callExternal util:ReplaceR( "^.*#", "" ) returns String
             publicid <- "pub:" + (context >> extern >> PublicUrl) + "#" + versionguid
             publicversion <- roleinstance (cm:VersionedModelManifest$External) publicid            
           in 
-            bind unregisteredInstallation to Installations
-
-            once settled
-              callEffect cdb:UpdateModel( VersionedModelURI, false )
-              ModelToRemove = VersionedModelURI for basicmodel
-              bind_ publicversion to basicmodel
+            runContextAction cm:UpdateInstalledModel(dfilename, VersionedModelURI, publicversion) for sys:PerspectivesSystem$User in installation
       perspective on Versions >> binding >> context >> Author
         only (Fill, Create)
         props (FirstName, LastName) verbs (Consult)
@@ -1063,11 +1053,6 @@ domain model://perspectives.domains#CouchdbManagement@12.4
     public Visitor at extern >> PublicUrl = me
       perspective on extern
         props (DomeinFileName, Description, IsLibrary, ModelManifest$External$IsSystemModel, VersionToInstall) verbs (Consult)
-      perspective on Installations
-        only (Create, Fill)
-      perspective on AuthorInstallations >> context >> ModelsInUse
-        only (Fill, Remove)
-        props (ModelToRemove) verbs (SetPropertyValue)
       perspective on Versions
         props (Versions$Version, Description, VersionedModelURI, VersionedModelManifest$External$DomeinFileName, Patch, Build) verbs (Consult)
         action StartUsing
@@ -1081,20 +1066,12 @@ domain model://perspectives.domains#CouchdbManagement@12.4
             dfilename <- context >> extern >> DomeinFileName
             -- Notice that because Versions is a published role, there are no backlinks to roles it fills.
             installation <- sys:MySystem
-            registeredInstallation <- filter context >> Installations with filledBy (installation >> extern)
-            unregisteredInstallation <- filter installation >> extern with not exists registeredInstallation
-            basicmodel <- (filter installation >> ModelsInUse with VersionedModelManifest$External$DomeinFileName == dfilename) >>= first
             versionid <- origin >> binding >> callExternal util:RoleIdentifier() returns String
             versionguid <- versionid >> callExternal util:ReplaceR( "^.*#", "" ) returns String
             publicid <- "pub:" + (context >> extern >> PublicUrl) + "#" + versionguid
             publicversion <- roleinstance (cm:VersionedModelManifest$External) publicid
           in 
-            bind unregisteredInstallation to Installations
-
-            once settled
-              callEffect cdb:UpdateModel( VersionedModelURI, false )
-              ModelToRemove = VersionedModelURI for basicmodel
-              bind_ publicversion to basicmodel
+            runContextAction cm:UpdateInstalledModel(dfilename, VersionedModelURI, publicversion) for sys:PerspectivesSystem$User in installation
           -- notify Visitor
           --   "You updated to version {VersionedModelURI}."
         -- Update imported models first.
