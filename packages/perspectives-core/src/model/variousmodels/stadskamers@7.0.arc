@@ -57,7 +57,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
     user Manager (default) = me
       perspective on Stadskamers
         only (CreateAndFill, RemoveContext, DeleteContext)
-        props (Name) verbs (Consult, SetPropertyValue)
+        props (Name) verbs (Consult)
       
       screen
         who
@@ -153,6 +153,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
     
     -- This role creates locations and employees. It should also be a Bespoke database owner.
     user Administrators (relational) filledBy (sys:SocialEnvironment$Persons + sys:TheWorld$PerspectivesUsers)
+      perspective on External
+        props (Name) verbs (Consult, SetPropertyValue)
       perspective on Administrators
         only (Create, Fill, Remove)
         props (FirstName, LastName) verbs (Consult)
