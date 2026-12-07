@@ -103,19 +103,33 @@ its namespace, model version and test name; AddModel_System also supplies its
 dependency-version overrides explicitly. The commented-out
 AddModel_TestModelDependencies case remains disabled.
 
-For the remaining RebootUniverse Tester-authored target writes, RunTest waits for settlement
-before performing reference-dependent writes. Perspectives and subsequent
-navigation use the stored reference, not the receiver's indexed resource.
-Read-only ReferenceReaders perspectives disclose these links and necessary
-intermediate registrations to the existing server administrators/accounts,
-broker administrators and page authors/managers. They grant no property access
-or mutation verbs; private credentials are not part of these perspectives.
-Public replay retains its existing separate authorization behavior.
+RebootUniverse's remaining setup operations also use owning-role actions:
 
-The ReferenceReaders in ManageBrokerService, Add_public_pages and
-CreateRepositoryRegistryPublicPage are still required: their Tester actions
-continue to write through the stored Brokers, HypertextApp and Overview paths.
-Delegating repository initialization elsewhere did not replace these writes.
+- ManageBrokerService delegates registration, GivenIdentifier and StorageLocation
+  to BrokerServices$Manager. After the native creation cascade has supplied the
+  BrokerService and its Administrator, a nested action configures its endpoints,
+  exchange and name as that Administrator. The caller passes the selected
+  storage URL and optional app-specific broker URL explicitly.
+- Add_public_pages delegates collection creation to HyperTexts$Manager, Author
+  binding to PublicPageCollection$Creator, and collection naming/page creation to
+  PublicPageCollection$Author. After PageAvailable has bound the page Authors,
+  each Page$Author writes its own title, blocks and conditions. The instructions
+  text is an explicit MarkDown argument. The fixed StartPage and Instructions
+  identifiers, page content and conditions are preserved. Tester marks success
+  only after the nested action chain has settled; the old Boolean staging flags
+  are no longer needed.
+- CreateRepositoryRegistryPublicPage delegates creation to
+  RepositoryOverview$Manager, naming and Manager binding to
+  PublicRepositoryOverview$Initializer, and repository bindings to its Manager.
+  Tester retains success and owning-app BigBangFinished bookkeeping.
+
+These signatures reuse existing native permissions without adding grants.
+Tester keeps local setup references and observations, but no foreign mutation
+authority. None of these tests now has ReferenceReaders. Signed property proofs
+therefore identify the owning context, rather than a RebootUniverse test context
+and its private reference path. Public replay and authority-bundle publication
+are unchanged; this model separation does not claim to fix the independent
+publication-boundary risk or rewrite previously signed transactions.
 
 RebootUniverse's TestApp Manager now selects a stored, author-bound
 ManagerIdentity rather than `sys:Me`, preserving its calculated-role interface
@@ -171,13 +185,18 @@ query still uses the shared `sys:TheWorld` root (`def:#TheWorld`), rather than a
 installation-specific root. Read-only indexed queries and role-operation-only
 paths are outside this mitigation.
 
-The regression fixture compiles all five changed system models and checks
-their property witnesses, read-only reference recipients, absent/filled
+The regression fixture compiles the relevant model sources and checks
+their native property witnesses, absent Tester mutation authority, absent/filled
 bootstrap guards, and incoming/owned-group registration guards. It also
-rejects a manifest write through an installation reference with no author-linked
-User. The ARC compilation corpus independently compiles these model sources.
-These checks do not publish models or run a universe reboot; delivery and
-publication still require the fresh-universe integration check described above.
+executes all three setup action chains with public storage routed to an isolated
+in-memory database, checks their stored property authority and generated
+resources, and requires that no RebootUniverse setup resources are published.
+It rejects a manifest write through an installation reference with no
+author-linked User.
+The ARC compilation corpus independently compiles these model sources.
+These checks do not publish models or run a universe reboot; real peer delivery
+and deployed publication still require the fresh-universe integration check
+described above.
 
 ## 2. Terminology and invariants
 

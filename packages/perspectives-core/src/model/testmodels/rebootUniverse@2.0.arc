@@ -562,16 +562,31 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
   ---- "https://perspectives.domains/cw_bigbangsdatabase/#BigBangsBrokerService"
 
   ------------------------------------------------------------------------------
+  action CreateBigBangsBrokerService(storagelocation: String, serviceurl: String)
+    for bs:BrokerServices$Manager
+    in bs:BrokerServices
+    letA
+      brokerservice <- create role ManagedBrokers
+    in
+      GivenIdentifier = "BigBangsBrokerService" for brokerservice
+      StorageLocation = storagelocation for brokerservice
+
+      once settled
+        runContextAction ru:ConfigureBigBangsBrokerService(serviceurl) for bs:BrokerService$Administrator in brokerservice >> binding >> context
+
+  action ConfigureBigBangsBrokerService(serviceurl: String)
+    for bs:BrokerService$Administrator
+    in bs:BrokerService
+    Url = serviceurl for extern
+    Exchange = "mycontexts" for extern
+    ManagementEndpoint = "https://mycontexts.com/rbmq/" for extern
+    SelfRegisterEndpoint = "https://mycontexts.com/rbsr/" for extern
+    Name = "Big Bangs BrokerService" for extern
+
   case ManageBrokerService
     aspect mm:Test
 
     context Brokers filledBy bs:BrokerServices
-
-    user ReferenceReaders = Brokers >> binding >> context >> ManagedBrokers >> binding >> context >> bs:BrokerService$Administrator
-      perspective on Brokers
-        only ()
-      perspective on Brokers >> binding >> context >> ManagedBrokers
-        only ()
 
     external
       state Success = exists context >> Brokers >> binding >> context >> ManagedBrokers >> binding >> Name
@@ -590,31 +605,17 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
         props (BespokeDatabaseUrl) verbs (Consult)
 
       perspective on Brokers >> binding >> context >> ManagedBrokers >> binding
-        props (Url, Exchange, ManagementEndpoint, SelfRegisterEndpoint, Name) verbs (SetPropertyValue, Consult)
-
-      perspective on Brokers >> binding >> context >> ManagedBrokers
-        only (Create)
-        props (StorageLocation, GivenIdentifier) verbs (SetPropertyValue, Consult)
+        props (Name) verbs (Consult)
 
       action RunTest
         letA
           brokers <- bs:MyBrokers
-          brokerservice <- create role bs:BrokerServices$ManagedBrokers in brokers
         in
           bind brokers >> extern to Brokers
           bind mm:RepositoryToolsApp >> mm:TestApp$BespokeDatabaseOwner >> binding to Owner
           once settled
             TestName = "Managing BrokerServices." for extern
-            GivenIdentifier = "BigBangsBrokerService" for brokerservice
-            StorageLocation = Owner >> cm:BespokeDatabase$Owner$BespokeDatabaseUrl for brokerservice
-            -- This triggers State BrokerServices$ManagedBrokers$HasStorageLocation, which creates the BrokerService context.
-
-          once settled
-            Url = extern >> binder ru:TestApp$Tests >> context >> extern >> BrokerServiceUrl orElse "wss://mycontexts.com:15673/ws" for brokerservice
-            Exchange = "mycontexts" for brokerservice
-            ManagementEndpoint = "https://mycontexts.com/rbmq/" for brokerservice
-            SelfRegisterEndpoint = "https://mycontexts.com/rbsr/" for brokerservice
-            Name = "Big Bangs BrokerService" for brokerservice
+            runContextAction ru:CreateBigBangsBrokerService(Owner >> cm:BespokeDatabase$Owner$BespokeDatabaseUrl, (extern >> binder ru:TestApp$Tests >> context >> extern >> BrokerServiceUrl >>= first) orElse "wss://mycontexts.com:15673/ws") for bs:BrokerServices$Manager in brokers
       
     user Owner filledBy cm:BespokeDatabase$Owner
 
@@ -630,60 +631,86 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
   ----    * StartPagina:  pub:https://perspectives.domains/cw_bigbangsdatabase/#StartPage
   ----    * Instructions: pub:https://perspectives.domains/cw_bigbangsdatabase/#Instructions
   ------------------------------------------------------------------------------
+  action CreateSystemPageCollection(owner: role cm:BespokeDatabase$Owner, instructions: MarkDown)
+    for hyp:HyperTexts$Manager
+    in hyp:HyperTexts
+    letA
+      collection <- create context hyp:PublicPageCollection bound to PublicPageCollections
+    in
+      runContextAction ru:InitialiseSystemPageCollection(owner, instructions) for hyp:PublicPageCollection$Creator in collection >> binding >> context
+
+  action InitialiseSystemPageCollection(owner: role cm:BespokeDatabase$Owner, instructions: MarkDown)
+    for hyp:PublicPageCollection$Creator
+    in hyp:PublicPageCollection
+    bind owner to Author
+
+    once settled
+      runContextAction ru:CreateSystemPages(instructions) for hyp:PublicPageCollection$Author in currentcontext
+
+  action CreateSystemPages(instructions: MarkDown)
+    for hyp:PublicPageCollection$Author
+    in hyp:PublicPageCollection
+    letA
+      startpage <- create context hyp:PublicPage named "StartPage" bound to PublicPages
+      helppage <- create context hyp:PublicPage named "Instructions" bound to PublicPages
+    in
+      Name = "System Pages" for extern
+
+      once settled
+        runContextAction ru:WriteSystemStartPage for hyp:Page$Author in startpage >> binding >> context
+        runContextAction ru:WriteSystemInstructions(instructions) for hyp:Page$Author in helppage >> binding >> context
+
+  action WriteSystemStartPage
+    for hyp:Page$Author
+    in hyp:PublicPage
+    letA
+      block1 <- create role hyp:Page$TextBlocks
+      block2 <- create role hyp:Page$TextBlocks
+      block3 <- create role hyp:Page$TextBlocks
+    in
+      Title = "StartPagina" for extern
+      MD = <### Sign up to connect to peers
+                    A Broker Service (that would allow you to connect to peers) is present in your installation, but have not yet signed up to it. Move to [[link:model://perspectives.domains#BrokerServices$MyBrokers|Broker Services Management]] page to read how to sign up.>
+        for block1
+      Condition = "(exists bs:MyBrokers >> PublicBrokers) and not exists bs:MyBrokers >> Contracts" for block1
+      MD = <### Get connected
+                    MyContexts is most useful when you connect to other people. This installation does not yet have a means to connect to others. Move to the [[link:pub:https://perspectives.domains/cw_bigbangsdatabase/#BigBangsBrokerService$External|Perspectives Broker Service]] page to get online. You will read further instructions there.>
+        for block2
+      Condition = "not (exists bs:MyBrokers >> PublicBrokers)" for block2
+      MD = <## Welcome to MyContexts!
+                    Read our [[link:pub:https://perspectives.domains/cw_bigbangsdatabase/#Instructions$External|instructions]] for use if you need introductory guidance.>
+        for block3
+      Condition = "true" for block3
+
+  action WriteSystemInstructions(instructions: MarkDown)
+    for hyp:Page$Author
+    in hyp:PublicPage
+    letA
+      block <- create role hyp:Page$TextBlocks
+    in
+      Title = "Instructions" for extern
+      MD = instructions for block
+      Condition = "true" for block
+
   case Add_public_pages
     aspect mm:Test
 
     context HypertextApp filledBy hyp:HyperTexts
 
-    user ReferenceReaders = HypertextApp >> binding >> context >> PublicPageCollections >> binding >> context >> (hyp:PublicPageCollection$Author union (PublicPages >> binding >> context >> hyp:Page$Author))
+    user Tester filledBy (sys:TheWorld$PerspectivesUsers)
+      aspect mm:Test$Tester
+
       perspective on HypertextApp
-        only ()
-      perspective on HypertextApp >> binding >> context >> PublicPageCollections
-        only ()
-      perspective on HypertextApp >> binding >> context >> PublicPageCollections >> binding >> context >> PublicPages
-        only ()
+        only (CreateAndFill)
 
-    external
-      property CreateStartPage (Boolean)
-      property CreateHelpPage (Boolean)
+      perspective on Owner
+        only (CreateAndFill)
+        props (BespokeDatabaseUrl) verbs (Consult)
 
-      state CreateStartPage = CreateStartPage
-        on entry 
-          do for Tester
-            letA 
-              pagecollection <- context >> HypertextApp >> binding >> context >> hyp:HyperTexts$PublicPageCollections >> binding >> context
-              page <- create context hyp:PublicPage named "StartPage" bound to hyp:PublicPageCollection$PublicPages in pagecollection
-              -- Now state PublicPages$PageAvailable is triggered, creating the Page$Author in the public page.
-              block1 <- create role hyp:Page$TextBlocks in page >> binding >> context
-              block2 <- create role hyp:Page$TextBlocks in page >> binding >> context
-              block3 <- create role hyp:Page$TextBlocks in page >> binding >> context
-            in
-              Title = "StartPagina" for page
-              MD = <### Sign up to connect to peers
-                    A Broker Service (that would allow you to connect to peers) is present in your installation, but have not yet signed up to it. Move to [[link:model://perspectives.domains#BrokerServices$MyBrokers|Broker Services Management]] page to read how to sign up.> 
-                for block1
-              Condition = "(exists bs:MyBrokers >> PublicBrokers) and not exists bs:MyBrokers >> Contracts" for block1
-              MD = <### Get connected
-                    MyContexts is most useful when you connect to other people. This installation does not yet have a means to connect to others. Move to the [[link:pub:https://perspectives.domains/cw_bigbangsdatabase/#BigBangsBrokerService$External|Perspectives Broker Service]] page to get online. You will read further instructions there.> 
-                for block2
-              Condition = "not (exists bs:MyBrokers >> PublicBrokers)" for block2
-              MD = <## Welcome to MyContexts!
-                    Read our [[link:pub:https://perspectives.domains/cw_bigbangsdatabase/#Instructions$External|instructions]] for use if you need introductory guidance.> 
-                for block3
-              Condition = "true" for block3
-
-              CreateHelpPage = true
-      
-      state CreateHelpPage = CreateHelpPage
-        on entry 
-          do for Tester
-            letA 
-              pagecollection <- context >> HypertextApp >> binding >> context >> hyp:HyperTexts$PublicPageCollections >> binding >> context
-              page <- create context hyp:PublicPage named "Instructions" bound to hyp:PublicPageCollection$PublicPages in pagecollection
-              block1 <- create role hyp:Page$TextBlocks in page >> binding >> context
-            in
-              Title = "Instructions" for page
-              MD = <## User Guide
+      action RunTest
+        letA
+          hypertexts <- hyp:HyperTextApp
+          instructions <- <## User Guide
                     This document describes how to access the functionality in the MyContexts program.
 
                     ### Perspectives on contexts
@@ -840,54 +867,15 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
                     When you try to navigate away from MyContexts (e.g. by closing the tab) while a context is open, a warning is issued. Best practice is to first close the context and then navigate away (if you don't, others will think you still have that context open (in some situations, they can see that status)).
 
                     Finally, when you have navigated back to the point that the next time you go back would make you leave MyContexts, you'll get a warning if you try. It will say something to the effect of \"Leave site?\" (the exact wording is determined by the browser's makers). If you really want to exit, press `Leave`. You'll have to log in again if you want to resume MyContexts. Otherwise, press `Cancel`.> 
-                for block1
-              Condition = "true" for block1
-
-              once settled
-                TestSucceeded = true
-
-    user Tester filledBy (sys:TheWorld$PerspectivesUsers)
-      aspect mm:Test$Tester
-
-      perspective on extern
-        props (CreateStartPage, CreateHelpPage) verbs (SetPropertyValue, Consult)
-
-      perspective on HypertextApp
-        only (CreateAndFill)
-
-      perspective on Owner
-        only (CreateAndFill)
-        props (BespokeDatabaseUrl) verbs (Consult)
-
-      perspective on HypertextApp >> binding >> context >> PublicPageCollections
-        only (CreateAndFill)
-        props (Name) verbs (SetPropertyValue, Consult)
-
-      perspective on HypertextApp >> binding >> context >> PublicPageCollections >> binding >> context >> Author
-        only (Create, Fill)
-      
-      perspective on HypertextApp >> binding >> context >> PublicPageCollections >> binding >> context >> PublicPages
-        only (CreateAndFill)
-        props (Title) verbs (SetPropertyValue, Consult)
-      
-      perspective on HypertextApp >> binding >> context >> PublicPageCollections >> binding >> context >> PublicPages >> binding >> context >> TextBlocks
-        only (Create)
-        props (Title, MD, Condition) verbs (SetPropertyValue, Consult)
-
-      action RunTest
-        letA
-          hypertexts <- hyp:HyperTextApp
-          pagecollection <- create context hyp:PublicPageCollection bound to hyp:HyperTexts$PublicPageCollections in hypertexts
         in
           bind hypertexts >> extern to HypertextApp
           bind mm:RepositoryToolsApp >> mm:TestApp$BespokeDatabaseOwner >> binding to Owner
           once settled
             TestName = "Creating public pages." for extern
-            Name = "System Pages" for pagecollection
-            bind Owner >> binding to hyp:PublicPageCollection$Author in pagecollection >> binding >> context
-            -- Now PublicPageCollection$Author is bound, we can create the PublicPages (Author provides the BespokeDatabase to publish to).
-            CreateStartPage = true for extern
+            runContextAction ru:CreateSystemPageCollection(Owner >> binding, instructions) for hyp:HyperTexts$Manager in hypertexts
 
+          once settled
+            TestSucceeded = true for extern
 
     user Owner filledBy cm:BespokeDatabase$Owner
 
@@ -897,14 +885,33 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
   ---- Create a PublicRepositoryOverview named "RepositoryRegistry". Then create an instance of the Manager role and fill it with Owner.
   ---- Finally, add the Perspectives.Domains Repository to the public page. Its identifier is pub:https://perspectives.domains/cw_servers_and_repositories/#perspectives_domains
   ------------------------------------------------------------------------------
+  action CreateRepositoryRegistry(owner: role cm:BespokeDatabase$Owner)
+    for rr:RepositoryOverview$Manager
+    in rr:RepositoryOverview
+    letA
+      registry <- create context rr:PublicRepositoryOverview named "RepositoryRegistry" bound to TheRegistry
+    in
+      runContextAction ru:InitialiseRepositoryRegistry(owner) for rr:PublicRepositoryOverview$Initializer in registry >> binding >> context
+
+  action InitialiseRepositoryRegistry(owner: role cm:BespokeDatabase$Owner)
+    for rr:PublicRepositoryOverview$Initializer
+    in rr:PublicRepositoryOverview
+    Name = "Repository Registry" for extern
+    bind owner to Manager
+
+    once settled
+      runContextAction ru:PopulateRepositoryRegistry for rr:PublicRepositoryOverview$Manager in currentcontext
+
+  action PopulateRepositoryRegistry
+    for rr:PublicRepositoryOverview$Manager
+    in rr:PublicRepositoryOverview
+    bind publicrole pub:https://perspectives.domains/cw_servers_and_repositories/#perspectives_domains$External (cm:Repository) to Repositories
+    bind publicrole pub:https://perspectives.domains/cw_servers_and_repositories/#joopringelberg_nl$External (cm:Repository) to Repositories
+
   case CreateRepositoryRegistryPublicPage
     aspect mm:Test
 
     context Overview filledBy rr:RepositoryOverview
-
-    user ReferenceReaders = Overview >> binding >> context >> TheRegistry >> binding >> context >> rr:PublicRepositoryOverview$Manager
-      perspective on Overview
-        only ()
 
     user Tester filledBy (sys:TheWorld$PerspectivesUsers)
       aspect mm:Test$Tester
@@ -916,32 +923,18 @@ domain model://joopringelberg.nl#RebootUniverse@2.0
         only (CreateAndFill)
         props (BespokeDatabaseUrl) verbs (Consult)
 
-      perspective on Overview >> binding >> context >> TheRegistry
-        only (CreateAndFill)
-        props (Name) verbs (Consult, SetPropertyValue)
-      
-      perspective on Overview >> binding >> context >> TheRegistry >> binding >> context >> Manager
-        only (Create, Fill)
-      
-      perspective on Overview >> binding >> context >> TheRegistry >> binding >> context >> Repositories
-        only (Create, Fill)
-      
       perspective on extern >> binder ru:TestApp$Tests >> context >> extern
         props (BigBangFinished) verbs (SetPropertyValue)
 
       action RunTest
         letA
           overview <- rr:MyRepositoryOverview
-          publicrepositoryoverview <- create context rr:PublicRepositoryOverview named "RepositoryRegistry" bound to rr:RepositoryOverview$TheRegistry in overview
         in
           bind overview >> extern to Overview
           bind mm:RepositoryToolsApp >> mm:TestApp$BespokeDatabaseOwner >> binding to Owner
           once settled
             TestName = "Create Repository Registry Public Page" for extern
-            Name = "Repository Registry" for publicrepositoryoverview
-            bind Owner >> binding to rr:PublicRepositoryOverview$Manager in publicrepositoryoverview >> binding >> context
-            bind publicrole pub:https://perspectives.domains/cw_servers_and_repositories/#perspectives_domains$External (cm:Repository) to Repositories in publicrepositoryoverview >> binding >> context
-            bind publicrole pub:https://perspectives.domains/cw_servers_and_repositories/#joopringelberg_nl$External (cm:Repository) to Repositories in publicrepositoryoverview >> binding >> context
+            runContextAction ru:CreateRepositoryRegistry(Owner >> binding) for rr:RepositoryOverview$Manager in overview
 
           once settled
             TestSucceeded = true for extern
