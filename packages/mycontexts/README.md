@@ -2,6 +2,14 @@
 
 Some short hints for developing this project.
 
+### Model provenance warnings
+MyContexts groups provenance diagnostics into one notice per warning batch.
+The ARC editor retains the detailed diagnostics overview. Other warnings and
+restoration notices are displayed individually.
+
+Run the notification tests with Node.js 22.6 or newer:
+`node --experimental-strip-types --test test/warningNotifications.test.mjs`.
+
 ### The public directory
 The AppImages are only in the public directory.
 * *package.json* contains the script **manifest**. It runs generateManifest.js and this computes the manifest. The manifest is written immediately to the *public* directory. The script also refreshes an untracked build id in *.build-meta.json*.

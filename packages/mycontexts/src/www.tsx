@@ -35,6 +35,7 @@ import ConversationViewer, { positionNearTarget, type HelpViewerContent } from '
 import ConversationEditor from './conversationEditor';
 import { HelpModeContext, type HelpActivation, type HelpTarget } from './helpTypes';
 import FindContext from './findContext';
+import { summarizeProvenanceWarnings } from './warningNotifications';
 
 const mycontextStartPage = __STARTPAGE__ as RoleInstanceT; 
 
@@ -152,7 +153,7 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
         });
         // Add a way for the proxy to inform the user of warnings that consist of caught errors that did not lead to a crash.
     PDRproxy.then( pproxy => pproxy.setUserMessageChannel( (warnings: Warning[]) => UserMessagingPromise.then( um => 
-      warnings.forEach( warning => {
+      summarizeProvenanceWarnings(warnings, i18next.t("provenanceWarnings_message", { ns: 'mycontexts' })).forEach( warning => {
         if (warning.externalRoleId) {
           // Restoration notification: the PDR automatically restored a missing resource.
           // Show a message with a navigation hyperlink to the restored context.
