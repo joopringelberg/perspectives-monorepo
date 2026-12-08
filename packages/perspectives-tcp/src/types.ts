@@ -19,6 +19,10 @@
 // ---------------------------------------------------------------------------
 
 export interface TransactionForPeer {
+  /** Perspectives Universe epoch; current peers require an exact match. */
+  universeEpoch: string;
+  /** Causal ordering epoch for this transaction. */
+  causalEpoch: string;
   /** The PerspectivesUser who authored this transaction */
   author: string;
   /** The PerspectivesSystem context instance of the author */

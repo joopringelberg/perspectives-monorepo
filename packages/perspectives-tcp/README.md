@@ -4,17 +4,16 @@
 
 The TCP is a Node.js server application that receives Perspectives transactions over RabbitMQ (AMQP) and stores the data in a relational database. The resulting database can be queried with any standard reporting tool (Power BI, Metabase, Grafana, etc.).
 
-> **Compatibility:** The current TCP predates the PDR's encrypted transport and
-> modern delta protocol. It is not currently a reliable consumer of current PDR
-> messages; the migration plan below must be completed before using it for
-> reporting. The implementation and usage sections describe the existing TCP,
-> not a claim of compatibility with the current PDR.
+> **Compatibility:** The TCP can now decrypt current encrypted transaction
+> envelopes and check their configured epochs. Modern delta-family and
+> projection semantics are not yet fully validated or implemented, so this is
+> not yet a complete compatibility claim.
 
 ## Modern transaction migration
 
 ### History
 
-The latest change to this package in the monorepo's history was
+Before this migration work, the latest change to this package in the monorepo's history was
 [`ec78d505`](https://github.com/joopringelberg/perspectives-monorepo/commit/ec78d50551669f7819ca8a0afbfc118350ffb5dd)
 on 2026-09-04 (UTC); it added `transportKey` to the TCP's public-key type,
 but did not implement decryption. The latest processor change was
@@ -41,32 +40,43 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
   recipient using RSA-OAEP. A recipient without a transport public key is
   omitted from delivery ([sender](../perspectives-core/src/core/sync/deltas.purs),
   [crypto](../perspectives-core/src/core/authentication/authenticate.js)).
-  TCP provisioning must therefore establish how its recipient identity and
-  transport key become visible to every sender; a queue CUID alone is not
-  sufficient. Confirm how Onlookers resolve to recipients and test this end to
-  end before choosing the provisioning mechanism.
+  Each TCP has a distinct Onlooker/User transport identity. Configure its
+  unschemed identifier as `transport.recipientId`; the responsible operator
+  must make the matching transport public key visible to senders through the
+  applicable model perspectives. A queue CUID alone is not sufficient.
+* The TCP reads the corresponding private RSA JWK from `transport.privateKeyFiles`.
+  Keep the file owner-readable only and out of version control. The operator
+  provisions the matching public JWK on the Onlooker identity. During rotation,
+  add the new private-key file while retaining old keys until messages encrypted
+  to the old public key are no longer in flight. Configure the active
+  `universeEpoch` and `causalEpoch`; messages from other epochs are rejected.
 * The decrypted envelope includes `universeEpoch` and `causalEpoch`. Ordinary
   deltas use format 5 with an explicit `deltaFamily`, signed universe and reader
   markers, resource versions, and role causal metadata. Format-3 property
   checkpoints are a special supported case; a newer format requiring a newer
-  reader must not be silently applied. The existing structural parser ignores
-  these markers and the processor ignores ordering and checkpoints. See
+  reader must not be silently applied. The current processor still does not
+  validate delta families/readers or implement PDR ordering and checkpoint
+  replay. See
   [versioned deltas](../perspectives-core/src/core/sync/versionedDelta.purs)
   and [the receiver algorithm](../perspectives-core/docsources/delta-ordering.md#42-processing-sequence).
 * [`processTransaction`](src/transaction/processor.ts) skips invalid or
   unparseable deltas and catches individual SQL errors. It can therefore
   return successfully and cause an AMQP acknowledgement after only part of a
   transaction was projected. Delivery and SQL updates are not atomic.
-* The TCP may ignore **property authorization provenance** only as a
-  reporting-only projection of data from explicitly trusted publishers. That
-  does not establish that the original author was authorized, nor does it
-  make the TCP a PDR peer. In a PDR, the signed witness and associated
+* The TCP is deliberately a **best-effort projection** of received data, not a
+  PDR replica: it does not request history or reconstruct data missed before it
+  started or while it was unavailable. The SQL output represents received
+  claims, not independently authorized or complete Universe state.
+* The TCP accepts the data publishers send; it does not enforce PDR property
+  authorization. It may therefore ignore **property authorization provenance**
+  and authority evidence for reporting. In a PDR, the signed witness and associated
   construction/binding evidence participate in authorization
   ([authorization](../perspectives-core/src/core/typeChecking/authorization.purs),
   [evidence collection](../perspectives-core/src/core/sync/deltas.purs)).
-  Sender-side filtering still determines what the TCP receives. Do not remove
-  or rewrite provenance or authority evidence in sender output: provenance is
-  inside the signed delta, and the same records may be needed by PDR peers.
+  Sender-side filtering still determines what the TCP receives. The TCP must
+  not remove or rewrite provenance or authority evidence in sender output:
+  provenance is inside the signed delta, and the same records may be needed by
+  PDR peers.
 * Ignoring provenance is not a substitute for transport protection,
   authentication, or access control. The current optional signature verifier
   accepts missing signatures, keys and unconvertible keys; even a valid
@@ -76,48 +86,40 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
   channel. Do not present the existing `verifySignatures` option as a security
   boundary. Protect the TCP private key, broker, reporting database and logs.
 
-### Proposed implementation sequence
+### Implementation status and remaining work
 
-1. **Agree on the contract.** Decide whether the TCP must converge with a
-   PDR's visible state or is a best-effort projection, how a new or rebuilt TCP
-   obtains an initial snapshot and missing history, and which publishers and
-   model/schema versions are trusted. A TCP cannot assume that previously
-   exchanged peer data was authorized merely because it was forwarded.
-2. **Provision and decrypt.** Implement the current encrypted envelope and
-   recipient-key lifecycle, including missing/wrong keys, rotation, and
-   authenticated decryption failures. Preserve the plaintext signed delta
-   strings verbatim. Account for encrypted history-request messages separately
-   from transactions; do not treat them as reportable deltas.
-3. **Validate and authenticate.** Validate the envelope, epochs, family,
-   reader version and family-specific payloads before any SQL mutation.
-   Handle format-3 checkpoints explicitly; retain unsupported future messages
-   for upgrade rather than dropping them. If delta signatures are required,
-   verify the PDR's actual signature encoding and algorithms over the exact
-   signed string, fail closed, and bind author keys to configured trust anchors
-   or implement the PDR's key verification policy. Do not infer identity trust
-   from the embedded key alone.
-4. **Build a durable projection.** Persist deduplication identities, per-key
-   versions and the history needed for deterministic conflict resolution.
-   Match PDR replay ordering, gap handling, causal deletion/reconstruction,
-   construction baselines, checkpoint validation and property-history folding
-   where convergence is required. In particular, relative add/remove operations
-   and late conflict winners cannot be implemented as simple last-write-wins
-   SQL updates. Support multivalued properties or explicitly reject models
-   outside a documented scalar-only contract.
-5. **Make delivery recoverable.** Apply projection changes, tracking metadata
-   and durable pending/quarantine records atomically. Acknowledge only after
-   commit or durable deferral; distinguish transient failures, invalid messages
-   and newer formats. Prevent concurrent consumers from reordering updates.
-   Design history request/replay or another supported resynchronization path,
-   including recovery after database loss and publisher key changes.
-6. **Test against the PDR.** Add fixtures generated by the current PDR and
-   integration tests for encrypted delivery, key trust and rotation, all delta
-   families, optional provenance, checkpoints, duplicate and reordered
-   messages, version gaps, concurrent conflicts, deletion/recreation, database
-   rollback, and restart/recovery. Compare the resulting SQL projection with
-   the sender's visible state. The TCP currently has no configured test suite
-   ([`package.json`](package.json)); cross-backend and broker tests will also
-   be needed before deployment.
+1. **Provision and decrypt (implemented).** Configure the Onlooker identifier,
+   expected epochs and one or more RSA private JWK files. The TCP decrypts the
+   AES-GCM/RSA-OAEP envelope, checks matching outer/inner metadata and epochs,
+   and ignores encrypted history requests. Retaining previous private keys
+   supports in-flight messages during operator-managed rotation.
+2. **Validate the delta protocol.** Validate format, family, reader version,
+   causal metadata and family-specific payloads before any SQL mutation.
+   Handle format-3 checkpoints explicitly; retain or dead-letter unsupported
+   future messages rather than silently projecting them.
+3. **Clarify authentication policy.** The current optional signature verifier
+   is permissive and an embedded public key does not establish identity.
+   Because the TCP's contract is to accept publisher claims, document the
+   broker/network trust boundary rather than implying PDR authorization.
+   If message authorship verification is desired, implement fail-closed
+   signature verification and a key trust/rotation policy separately.
+4. **Build the best-effort projection.** Decide and document the projection's
+   supported delta operations and property cardinality. Persist enough
+   deduplication/version state to make redelivery safe; do not claim PDR
+   convergence, full history, or repair of data not delivered. In particular,
+   relative add/remove operations and late conflict winners need more than
+   simple last-write-wins SQL updates.
+5. **Make failures observable.** Apply each transaction atomically where
+   practical and acknowledge after commit. The current processor catches
+   per-delta database errors and may acknowledge partial projections; change
+   this behavior or expose a durable error/dead-letter path before relying on
+   the output operationally.
+6. **Test against the PDR.** Current tests cover crypto-envelope decryption,
+   epoch checks, rotation fallback and history-request handling. Add PDR
+   fixtures for all delta families, checkpoints, duplicate/reordered messages,
+   transaction failure and restart behavior. Compare only the documented
+   best-effort projection, not full replica state. The TCP previously had no
+   test suite; focused Node tests now use the built-in test runner.
 
 ---
 
@@ -126,7 +128,7 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
 ```
 Perspectives peers
       │
-      │  TransactionForPeer (JSON / AMQP)
+      │  EncryptedTransactionForPeer (JSON / AMQP)
       ▼
  RabbitMQ broker  ──────────────────────────────►  Dead Letter Exchange
       │                                             (rejected messages)
@@ -203,6 +205,12 @@ Copy `config.example.json` to `config.json` and edit it:
 ```jsonc
 {
   "cuid": "YOUR_TCP_CUID",           // queue in RabbitMQ that the TCP reads from
+  "transport": {
+    "recipientId": "YOUR_ONLOOKER_USER_GUID",
+    "universeEpoch": "perspectives-universe-2",
+    "causalEpoch": "perspectives-causal-1",
+    "privateKeyFiles": ["./keys/tcp-transport-private.jwk"]
+  },
 
   "rabbitmq": {
     "url": "amqp://user:pass@host:5672/mycontexts",
@@ -228,7 +236,11 @@ Copy `config.example.json` to `config.json` and edit it:
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `cuid` | ✓ | CUID that identifies the secret queue this TCP reads from. It is NOT the identifier that peers use to send messages to; the mapping between the two is set up by BrokerServices. |
+| `cuid` | ✓ | CUID used for the broker queue and routing key. |
+| `transport.recipientId` | ✓ | Unshemed Onlooker/User GUID used to find the wrapped content key. |
+| `transport.universeEpoch` | ✓ | Expected current PDR universe epoch; messages with another epoch are rejected. |
+| `transport.causalEpoch` | ✓ | Expected current PDR causal epoch; messages with another epoch are rejected. |
+| `transport.privateKeyFiles` | ✓ | Owner-only JSON RSA private JWK file paths. Keep previous files during key rotation. |
 | `rabbitmq.url` | ✓ | AMQP connection URL (`amqp[s]://user:pass@host:port/vhost`) |
 | `rabbitmq.exchange` | | Topic exchange name. Default: `amq.topic` |
 | `rabbitmq.queue` | | Queue name. Default: `cuid` |

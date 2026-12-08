@@ -10,7 +10,8 @@ import { DatabaseAdapter } from './database/adapter';
 import { AMQPClient } from './amqp/client';
 import { SchemaGenerator } from './schema/generator';
 import { processTransaction } from './transaction/processor';
-import { TransactionForPeer } from './types';
+import { KeyObject } from 'crypto';
+import { loadTransportPrivateKeys, decryptTransactionMessage } from './transport';
 import { logger } from './logger';
 
 // ---------------------------------------------------------------------------
@@ -32,6 +33,7 @@ export class TCP {
   private db: DatabaseAdapter;
   private amqp: AMQPClient;
   private schemaGenerator: SchemaGenerator;
+  private transportPrivateKeys: KeyObject[] = [];
 
   constructor(config: TCPConfig) {
     this.config = config;
@@ -50,6 +52,9 @@ export class TCP {
   async start(): Promise<void> {
     logger.info(`Starting TCP with CUID "${this.config.cuid}"`);
 
+    this.transportPrivateKeys = loadTransportPrivateKeys(
+      this.config.transport.privateKeyFiles,
+    );
     await this.schemaGenerator.applySchema(this.config.schema.tables);
     await this.schemaGenerator.applyViews(
       this.config.schema.tables,
@@ -90,13 +95,16 @@ export class TCP {
   // -------------------------------------------------------------------------
 
   private async onMessage(rawJson: string): Promise<void> {
-    let transaction: TransactionForPeer;
-
-    try {
-      transaction = JSON.parse(rawJson) as TransactionForPeer;
-    } catch (err) {
-      logger.error('Failed to parse incoming message as JSON:', err);
-      throw err; // propagate so the AMQP client can nack
+    const transaction = decryptTransactionMessage(
+      rawJson,
+      this.config.transport.recipientId,
+      this.config.transport.universeEpoch,
+      this.config.transport.causalEpoch,
+      this.transportPrivateKeys,
+    );
+    if (!transaction) {
+      logger.debug('Ignoring encrypted history request addressed to the TCP');
+      return;
     }
 
     await processTransaction(transaction, this.db, {
