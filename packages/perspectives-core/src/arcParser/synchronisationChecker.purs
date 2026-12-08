@@ -23,7 +23,7 @@
 module Perspectives.Parsing.Arc.CheckSynchronization where
 
 import Control.Monad.State (State, evalState, execState, get, gets, lift, modify)
-import Data.Array (cons, delete, difference, elemIndex, filter, foldM, head, null, union)
+import Data.Array (cons, delete, difference, elemIndex, filter, filterA, foldM, head, null, union)
 import Data.Map (filterKeys, member)
 import Data.Maybe (Maybe(..), isJust, maybe)
 import Data.Newtype (unwrap)
@@ -31,10 +31,12 @@ import Data.Traversable (for, for_)
 import Data.Tuple (Tuple(..))
 import Foreign.Object (lookup)
 import Partial.Unsafe (unsafePartial)
+import Perspective.InvertedQuery.Indices (PropertyBearer(..), getPropertyTypeBearingRoleInstances, runtimeIndexForPropertyQueries)
+import Perspectives.ArrayUnions (ArrayUnions(..))
 import Perspectives.Data.EncodableMap (EncodableMap(..))
 import Perspectives.Error.Pretty (humanizePerspectivesWarning, warnModellerPretty)
 import Perspectives.ErrorLogging (warnModeller)
-import Perspectives.InvertedQuery (InvertedQuery(..))
+import Perspectives.InvertedQuery (InvertedQuery(..), QueryWithAKink(..))
 import Perspectives.InvertedQueryKey (RunTimeInvertedQueryKey(..), deserializeInvertedQueryKey)
 import Perspectives.Parsing.Arc.PhaseTwoDefs (PhaseThree, withDomeinFile)
 import Perspectives.DomeinFile (DomeinFile(..))
@@ -53,7 +55,7 @@ import Data.Array (concat, elem, fromFoldable, nub, nubEq) as A
 import Data.Either (either)
 import Data.Foldable (any)
 import Foreign.Object (values)
-import Perspectives.Query.QueryTypes (Calculation(..), Domain(..), QueryFunctionDescription(..), range, roleInContext2Context, roleInContext2Role)
+import Perspectives.Query.QueryTypes (Calculation(..), Domain(..), QueryFunctionDescription(..), domain, range, roleInContext2Context, roleInContext2Role)
 import Perspectives.Representation.ADT (allLeavesInADT)
 import Perspectives.Representation.CalculatedRole (CalculatedRole(..))
 import Perspectives.Representation.Class.PersistentType (getCalculatedRole)
@@ -66,6 +68,7 @@ import Perspectives.Representation.Verbs (PropertyVerb(..))
 import Perspectives.Representation.Verbs as Verbs
 import Perspectives.Representation.QueryFunction (QueryFunction(..)) as QF
 import Perspectives.Representation.QueryFunction (FunctionName(..))
+import Perspectives.Sidecar.ToReadable (toReadable)
 import Prelude (class Eq, Unit, bind, discard, identity, map, not, pure, unit, void, ($), (&&), (||), (<$>), (<#>), (<<<), (<>), (==), (/=), (>>=), (<*>), (=<<))
 
 -----------------------------------------------------------
@@ -374,7 +377,7 @@ propertyProvenanceWarnings = do
       propertyWarnings <-
         if null writableProps then pure []
         else do
-          receivers <- filter (_ /= author) <<< A.nub <<< A.concat <$> for writableProps propertyDeltaReceivers
+          receivers <- filter (_ /= author) <<< A.nub <<< A.concat <$> for writableProps (propertyDeltaReceivers object)
           paths <- A.concat <$> for (A.nub (subjectPath <> objectPath)) \requirement -> do
             missing <- missingReceivers receivers requirement
             pure $
@@ -557,14 +560,47 @@ writableProperties (Perspective { object, propertyVerbs: EncodableMap pvs }) = d
     Empty -> false
     PSet vs -> any (\v -> A.elem v [ RemovePropertyValue, DeleteProperty, AddPropertyValue, SetPropertyValue ]) vs
 
--- | The user role types that receive modifications of the property.
-propertyDeltaReceivers :: EnumeratedPropertyType -> PhaseThree (Array RoleType)
-propertyDeltaReceivers prop = do
+-- | Select receivers by concrete property storage, not by a shared aspect property alone.
+propertyDeltaReceivers :: QueryFunctionDescription -> EnumeratedPropertyType -> PhaseThree (Array RoleType)
+propertyDeltaReceivers object prop = do
+  keys <- lift $ lift $ propertyStorageKeys prop (range object)
+  propertyQueries <- storedQueriesMatching "RTPropertyKey" (\key -> A.elem key keys)
   storedQueries <- lift $ gets _.invertedQueries
-  let
-    currentQueries = _.query <$> filter
-      (\{ query: InvertedQuery { statesPerProperty: EncodableMap properties } } -> member (ENP prop) properties)
-      storedQueries
-  previousQueries <- lift $ lift $ try (getEnumeratedProperty prop) >>= either (\_ -> pure [])
-    \(EnumeratedProperty { onPropertyDelta }) -> pure $ A.concat (values onPropertyDelta)
-  pure $ A.nub $ A.concat $ (\(InvertedQuery { users }) -> users) <$> (currentQueries <> previousQueries)
+  -- Directly represented properties use the complete structural inversion of the perspective object.
+  objectQueries <- lift $ lift $ filterA
+    ( \(InvertedQuery { description, statesPerProperty: EncodableMap properties }) ->
+        let
+          consultsProperty = member (ENP prop) properties || any
+            ( case _ of
+                RTPropertyKey { property } -> member (ENP property) properties
+                _ -> false
+            )
+            keys
+        in
+          if not consultsProperty then pure false
+          else case description of
+            ZQ (Just backward) Nothing -> do
+              receiverKeys <- propertyStorageKeys prop (domain backward)
+              pure $ any (\key -> A.elem key keys) receiverKeys
+            _ -> pure false
+    )
+    (_.query <$> storedQueries)
+  previousQueries <- A.concat <$> for keys case _ of
+    RTPropertyKey { property: storedProperty, role } ->
+      lift $ lift $ try (getEnumeratedProperty storedProperty) >>= either (\_ -> pure [])
+        \(EnumeratedProperty { onPropertyDelta }) -> pure $ maybe [] identity (lookup (unwrap role) onPropertyDelta)
+    _ -> pure []
+  pure $ A.nub $ A.concat $ (\(InvertedQuery { users }) -> users) <$> (propertyQueries <> objectQueries <> previousQueries)
+
+propertyStorageKeys :: EnumeratedPropertyType -> Domain -> MP (Array RunTimeInvertedQueryKey)
+propertyStorageKeys prop (RDOM roles) = do
+  readableProperty <- toReadable prop
+  ArrayUnions bearers <- getPropertyTypeBearingRoleInstances readableProperty roles
+  pure $ A.nubEq $ A.concat $ bearers <#> \(PropertyBearer property alias storageRole _) ->
+    filter
+      ( case _ of
+          RTPropertyKey { role } -> role == storageRole
+          _ -> false
+      )
+      (runtimeIndexForPropertyQueries storageRole storageRole property (maybe property identity alias))
+propertyStorageKeys _ _ = pure []

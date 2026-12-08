@@ -723,8 +723,14 @@ is covered; for an object, the chain stops at property storage, so its own bindi
 is not assumed to be available merely because the object is bundled. `me` is
 author-relative during verification and is not, by itself, a missing dependency.
 
-Receivers come from the current compilation's inverted-query property metadata
-and any existing `onPropertyDelta` queries. The diagnostics distinguish:
+Receivers are selected for the concrete property-bearing role types reachable
+from the writing perspective's object, including filler chains and property
+replacements. The checker uses matching property-change queries and complete
+object inversions from the current compilation, plus existing `onPropertyDelta`
+queries indexed by those storage roles. Sharing an aspect property such as
+`RoleWithName.Name` does not make readers of unrelated role types receivers of
+the write. Selection remains conservative about individual instances of the
+same storage type. The diagnostics distinguish:
 
 - `PropertyProvenanceUnverifiable`: a required role instance has no supplying
   instance-delta path to a receiver.

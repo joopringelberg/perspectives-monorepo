@@ -271,6 +271,73 @@ main = runTest do
 
 provenanceEvidenceSuite :: Free TestF Unit
 provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
+  for_
+    [ { throughFiller: false, replaced: false }
+    , { throughFiller: true, replaced: false }
+    , { throughFiller: false, replaced: true }
+    ]
+    \{ throughFiller, replaced } ->
+      test ("Scopes shared aspect property receivers to their storage role (through filler: " <> show throughFiller <> ", replaced: " <> show replaced <> ")") do
+        warnings <- sourceProvenanceWarnings $ provenanceSource $
+          [ "  user Identity"
+          , "  thing Named"
+          , "    property Name (String)"
+          , "  case Parent"
+          , "    context Children filledBy Child"
+          , "    user Admin filledBy Identity"
+          , "  case Child"
+          , "    external"
+          ]
+            <>
+              ( if replaced then
+                  [ "      aspect t:Named where"
+                  , "        Name is replaced by LocalName"
+                  , "      property LocalName (String)"
+                  ]
+                else [ "      aspect t:Named" ]
+              )
+            <>
+              [ "    user Writer = extern >> binder Children >> context >> Admin"
+              , "      perspective on extern"
+              , "        props (Name) verbs (SetPropertyValue)"
+              ]
+            <>
+              ( if throughFiller then
+                  [ "  case Directory"
+                  , "    context Entries filledBy (Child, Other)"
+                  , "    user Reader"
+                  , "      perspective on Entries"
+                  , "        props (" <> (if replaced then "LocalName" else "Name") <> ") verbs (Consult)"
+                  ]
+                else
+                  [ "    user Reader"
+                  , "      perspective on extern"
+                  , "        props (" <> (if replaced then "LocalName" else "Name") <> ") verbs (Consult)"
+                  ]
+              )
+            <>
+              [ "  case Other"
+              , "    external"
+              , "      aspect t:Named"
+              , "    user UnrelatedReader"
+              , "      perspective on extern"
+              , "        props (Name) verbs (Consult)"
+              ]
+        let
+          relevant = filter
+            ( case _ of
+                PropertyProvenanceBindingUnverifiable author _ role _ ->
+                  author == calculated "Child$Writer" && role == roleType "Parent$Children"
+                _ -> false
+            )
+            warnings
+          receiver = enumerated $ if throughFiller then "Directory$Reader" else "Child$Reader"
+        assert ("Expected a genuine reverse-link diagnostic: " <> show warnings) $ length relevant == 1
+        for_ relevant case _ of
+          PropertyProvenanceBindingUnverifiable _ _ _ receivers ->
+            assert ("Unrelated aspect-property readers must be excluded: " <> show receivers) $ receivers == [ receiver ]
+          _ -> assert "Expected a binding diagnostic" false
+
   test "Checks reverse links used by a calculated property writer" do
     warnings <- sourceProvenanceWarnings $ provenanceSource
       [ "  user Identity"
