@@ -795,6 +795,15 @@ and binding histories before any key properties. Thus a key write authored by
 `TheWorld$Initializer = me` can be checked against its author's Persons witness
 before the ordinary transaction deltas are processed.
 
+Public publication also merges key-bundle evidence with ordinary content,
+deduplicates the signed deltas, and applies the same construction/resource-history
+ordering before expanding public identifiers. In particular, external roles must
+be constructed before their contexts, even when those constructors come from
+different parts of the transaction. Publication retains the predefined-context
+scaffolding: a public Persons role needs its public TheSocialEnvironment context.
+Replaying a complete publication also reconstructs a missing context when its
+external role already exists.
+
 Verified identity-key bootstrap replay is logged at `Debug`, not `Warn`, when
 provenance is absent. This origin is assigned only while replaying the verified
 `publicKeys` bundle, for `PublicKey` or `TransportPublicKey` writes to the signed
