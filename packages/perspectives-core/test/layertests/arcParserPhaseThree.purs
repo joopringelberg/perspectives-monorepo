@@ -326,19 +326,19 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
         let
           relevant = filter
             ( case _ of
-                PropertyProvenanceBindingUnverifiable author _ role _ ->
+                PropertyProvenanceBindingUnverifiable author _ _ role _ ->
                   author == calculated "Child$Writer" && role == roleType "Parent$Children"
                 _ -> false
             )
             warnings
           receiver = enumerated $ if throughFiller then "Directory$Reader" else "Child$Reader"
         assert ("Expected a genuine reverse-link diagnostic: " <> show warnings) $ length relevant == 1
-        for_ relevant case _ of
-          PropertyProvenanceBindingUnverifiable _ _ _ receivers ->
+        for_ relevant \warning -> case warning of
+          PropertyProvenanceBindingUnverifiable _ _ _ _ receivers ->
             assert ("Unrelated aspect-property readers must be excluded: " <> show receivers) $ receivers == [ receiver ]
           _ -> assert "Expected a binding diagnostic" false
 
-  test "Checks reverse links used by a calculated property writer" do
+  test "Names only affected writable properties in a calculated writer's reverse-link warning" do
     warnings <- sourceProvenanceWarnings $ provenanceSource
       [ "  user Identity"
       , "  case Parent"
@@ -347,18 +347,44 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
       , "  case Child"
       , "    external"
       , "      property Name (String)"
+      , "      property Description (String)"
+      , "      property ReadOnly (String)"
+      , "      property Unread (String)"
+      , "      property Verified (String)"
       , "    user Initializer = extern >> binder Children >> context >> Admin"
       , "      perspective on extern"
-      , "        props (Name) verbs (SetPropertyValue)"
+      , "        props (Name, Description, Unread, Verified) verbs (SetPropertyValue)"
+      , "        props (ReadOnly) verbs (Consult)"
       , "    user Reader filledBy Identity"
       , "      perspective on extern"
-      , "        props (Name) verbs (Consult)"
+      , "        props (Name, Description, ReadOnly) verbs (Consult)"
+      , "    user InformedReader filledBy Identity"
+      , "      perspective on extern"
+      , "        props (Verified) verbs (Consult)"
+      , "      perspective on extern >> binder Children >> binding"
+      , "        all roleverbs"
       ]
-    assert ("Missing reverse-link diagnostic: " <> show warnings) $ anyWarning warnings case _ of
-      PropertyProvenanceBindingUnverifiable author _ role receivers ->
-        author == calculated "Child$Initializer" && role == roleType "Parent$Children"
-          && elemIndex (enumerated "Child$Reader") receivers /= Nothing
-      _ -> false
+    let
+      relevant = filter
+        ( case _ of
+            PropertyProvenanceBindingUnverifiable author _ _ role _ ->
+              author == calculated "Child$Initializer" && role == roleType "Parent$Children"
+            _ -> false
+        )
+        warnings
+      name = provenanceModel <> "$Child$External$Name"
+      description = provenanceModel <> "$Child$External$Description"
+    assert ("Expected one grouped reverse-link diagnostic: " <> show warnings) $ length relevant == 1
+    for_ relevant \warning -> case warning of
+      PropertyProvenanceBindingUnverifiable _ _ properties _ receivers -> do
+        assert ("Unexpected affected properties: " <> show properties) $
+          length properties == 2
+            && elemIndex (EnumeratedPropertyType name) properties /= Nothing
+            && elemIndex (EnumeratedPropertyType description) properties /= Nothing
+        assert "Warning must render both affected property names" $
+          contains (Pattern name) (show warning) && contains (Pattern description) (show warning)
+        assert ("Unexpected affected receivers: " <> show receivers) $ receivers == [ enumerated "Child$Reader" ]
+      _ -> assert "Expected a binding diagnostic" false
 
   for_ [ "none", "instance", "binding" ] \visibility ->
     test ("Distinguishes instance visibility from binding visibility: " <> visibility) do
@@ -382,7 +408,7 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
       let
         bindingWarnings = filter
           ( case _ of
-              PropertyProvenanceBindingUnverifiable author _ role _ ->
+              PropertyProvenanceBindingUnverifiable author _ _ role _ ->
                 author == enumerated "Container$Writer" && role == roleType "Container$Reference"
               _ -> false
           )
@@ -404,7 +430,7 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
       , "        props (Name) verbs (Consult)"
       ]
     assert ("Predicate dependency was discarded: " <> show warnings) $ anyWarning warnings case _ of
-      PropertyProvenanceBindingUnverifiable author _ role _ ->
+      PropertyProvenanceBindingUnverifiable author _ _ role _ ->
         author == enumerated "Report$Writer" && role == roleType "Report$Items"
       _ -> false
 
@@ -429,8 +455,8 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
         author == calculated "Child$Initializer" && elemIndex (enumerated "Child$Reader") receivers /= Nothing
       _ -> false
     assert "Bootstrap diagnostics must not claim property-provenance rejection" $ not $ anyWarning warnings case _ of
-      PropertyProvenanceUnverifiable _ _ _ _ -> true
-      PropertyProvenanceBindingUnverifiable _ _ _ _ -> true
+      PropertyProvenanceUnverifiable _ _ _ _ _ -> true
+      PropertyProvenanceBindingUnverifiable _ _ _ _ _ -> true
       _ -> false
 
   for_ [ "me", "filter Authors with filledBy me" ] \subject ->
@@ -450,9 +476,9 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
         , "        props (Datum) verbs (Consult)"
         ]
       assert ("Valid property authority was diagnosed: " <> show warnings) $ not $ anyWarning warnings case _ of
-        PropertyProvenanceUnverifiable _ _ _ _ -> true
-        PropertyProvenanceBindingUnverifiable _ _ _ _ -> true
-        PropertyProvenanceInstallationContext _ _ _ _ -> true
+        PropertyProvenanceUnverifiable _ _ _ _ _ -> true
+        PropertyProvenanceBindingUnverifiable _ _ _ _ _ -> true
+        PropertyProvenanceInstallationContext _ _ _ _ _ -> true
         _ -> false
       when (subject == "me")
         $ assert ("Bare me must not introduce bootstrap dependencies: " <> show warnings)
@@ -478,8 +504,9 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
       , "        props (Name) verbs (SetPropertyValue)"
       ]
     assert ("Missing indexed-lookup diagnostic: " <> show warnings) $ anyWarning warnings case _ of
-      PropertyProvenanceIndexedContext author _ context receivers ->
+      PropertyProvenanceIndexedContext author _ properties context receivers ->
         author == enumerated "Tools$Writer" && context == ContextType (provenanceModel <> "$App")
+          && properties == [ EnumeratedPropertyType (provenanceModel <> "$App$Items$Name") ]
           && elemIndex (enumerated "App$Reader") receivers /= Nothing
       _ -> false
 
@@ -532,13 +559,19 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
         let
           relevant = filter
             ( case _ of
-                PropertyProvenanceInstallationContext author _ context receivers ->
+                PropertyProvenanceInstallationContext author _ _ context receivers ->
                   author == calculated "App$Manager" && context == ContextType (provenanceModel <> "$App")
                     && elemIndex (enumerated "Target$Reader") receivers /= Nothing
                 _ -> false
             )
             warnings
         assert ("Unexpected installation-context diagnostics: " <> show warnings) $ length relevant == expected
+        for_ relevant \warning -> case warning of
+          PropertyProvenanceInstallationContext _ _ properties _ _ ->
+            assert ("Warning must identify and render the affected property: " <> show warning) $
+              properties == [ EnumeratedPropertyType (provenanceModel <> "$Target$External$Name") ]
+                && contains (Pattern (provenanceModel <> "$Target$External$Name")) (show warning)
+          _ -> assert "Expected an installation-context diagnostic" false
   where
   roleType name = EnumeratedRoleType $ provenanceModel <> "$" <> name
   enumerated = ENR <<< roleType
@@ -680,15 +713,18 @@ inheritedProvenanceSuite = suite "Inherited property provenance paths" do
                         let
                           relevant = filter
                             ( case _ of
-                                PropertyProvenanceUnverifiable author _ _ _ -> author == ENR (EnumeratedRoleType (model <> "$Derived$Tester"))
+                                PropertyProvenanceUnverifiable author _ _ _ _ -> author == ENR (EnumeratedRoleType (model <> "$Derived$Tester"))
                                 _ -> false
                             )
                             warnings
                         assert ("Expected " <> show expected <> " inherited provenance warnings, got " <> show relevant) (length relevant == expected)
-                        for_ relevant case _ of
-                          PropertyProvenanceUnverifiable _ _ role receivers -> do
+                        for_ relevant \warning -> case warning of
+                          PropertyProvenanceUnverifiable _ _ properties role receivers -> do
                             assert "Warning identifies the private reference" (role == EnumeratedRoleType (model <> "$Base$Reference"))
                             assert "Warning identifies the native receiver" (elemIndex (ENR (EnumeratedRoleType (model <> "$Target$Receiver"))) receivers /= Nothing)
+                            assert "Warning identifies and renders the affected property" $
+                              properties == [ EnumeratedPropertyType (model <> "$Target$Items$Name") ]
+                                && contains (Pattern (model <> "$Target$Items$Name")) (show warning)
                           _ -> assert "Expected a provenance warning" false
 
 columnWeightsSuite :: Free TestF Unit
