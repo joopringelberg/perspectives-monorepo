@@ -148,7 +148,7 @@ export interface RabbitMQConfig {
 // ---------------------------------------------------------------------------
 
 export interface TransportConfig {
-  /** Unshemed Onlooker/User identifier used in the wrapped content-key entry. */
+  /** Unschemed Onlooker/User identifier used in the wrapped content-key entry. */
   recipientId: string;
   /** Current PDR universe and causal epochs; update when the PDR cuts over. */
   universeEpoch: string;

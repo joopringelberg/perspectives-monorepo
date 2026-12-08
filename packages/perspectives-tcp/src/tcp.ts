@@ -111,6 +111,8 @@ export class TCP {
       verifySignatures: this.config.verifySignatures ?? false,
       tables: this.config.schema.tables,
       nameMap: this.config.schema.nameMap ?? {},
+      universeEpoch: this.config.transport.universeEpoch,
+      causalEpoch: this.config.transport.causalEpoch,
     });
   }
 }

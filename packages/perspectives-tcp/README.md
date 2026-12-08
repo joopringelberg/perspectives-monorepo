@@ -13,7 +13,8 @@ The TCP is a Node.js server application that receives Perspectives transactions 
 
 ### History
 
-Before this migration work, the latest change to this package in the monorepo's history was
+Before this migration work, the latest package change in the monorepo history
+was
 [`ec78d505`](https://github.com/joopringelberg/perspectives-monorepo/commit/ec78d50551669f7819ca8a0afbfc118350ffb5dd)
 on 2026-09-04 (UTC); it added `transportKey` to the TCP's public-key type,
 but did not implement decryption. The latest processor change was
@@ -45,22 +46,24 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
   must make the matching transport public key visible to senders through the
   applicable model perspectives. A queue CUID alone is not sufficient.
 * The TCP reads the corresponding private RSA JWK from `transport.privateKeyFiles`.
-  Keep the file owner-readable only and out of version control. The operator
-  provisions the matching public JWK on the Onlooker identity. During rotation,
-  add the new private-key file while retaining old keys until messages encrypted
-  to the old public key are no longer in flight. Configure the active
-  `universeEpoch` and `causalEpoch`; messages from other epochs are rejected.
+  Paths are resolved relative to the config file. Keep the file owner-readable
+  only and out of version control. The operator provisions the matching public
+  JWK on the Onlooker identity. During rotation, add the new private-key file
+  while retaining old keys until messages encrypted to the old public key are
+  no longer in flight. Configure the active `universeEpoch` and `causalEpoch`;
+  messages from other epochs are rejected.
 * The decrypted envelope includes `universeEpoch` and `causalEpoch`. Ordinary
   deltas use format 5 with an explicit `deltaFamily`, signed universe and reader
-  markers, resource versions, and role causal metadata. Format-3 property
-  checkpoints are a special supported case; a newer format requiring a newer
-  reader must not be silently applied. The current processor still does not
-  validate delta families/readers or implement PDR ordering and checkpoint
-  replay. See
+  markers, resource versions, and role causal metadata. The TCP checks supported
+  families, reader versions and epoch markers, and removes type-version suffixes
+  before matching configured tables; for ordinary deltas it also checks that
+  the causal actor identifier matches the declared author field. It recognizes
+  format-3 property checkpoints as property updates, but does not verify their
+  certificate/winner or implement PDR ordering and history replay. See
   [versioned deltas](../perspectives-core/src/core/sync/versionedDelta.purs)
   and [the receiver algorithm](../perspectives-core/docsources/delta-ordering.md#42-processing-sequence).
-* [`processTransaction`](src/transaction/processor.ts) skips invalid or
-  unparseable deltas and catches individual SQL errors. It can therefore
+* [`processTransaction`](src/transaction/processor.ts) rejects malformed or
+  unsupported deltas, but catches individual SQL errors. It can therefore
   return successfully and cause an AMQP acknowledgement after only part of a
   transaction was projected. Delivery and SQL updates are not atomic.
 * The TCP is deliberately a **best-effort projection** of received data, not a
@@ -81,10 +84,11 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
   authentication, or access control. The current optional signature verifier
   accepts missing signatures, keys and unconvertible keys; even a valid
   signature against a key supplied in the message does not establish who owns
-  that key. Define a trusted publisher/key provisioning and rotation policy,
-  or explicitly rely on a separately authenticated and isolated ingestion
-  channel. Do not present the existing `verifySignatures` option as a security
-  boundary. Protect the TCP private key, broker, reporting database and logs.
+  that key. Under the agreed gullible-receiver contract, the TCP does not
+  authenticate publisher identities; restrict broker access and treat SQL rows
+  as unverified claims. Do not present the existing `verifySignatures` option
+  as a security boundary. Protect the TCP private key, broker, reporting
+  database and logs.
 
 ### Implementation status and remaining work
 
@@ -93,10 +97,12 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
    AES-GCM/RSA-OAEP envelope, checks matching outer/inner metadata and epochs,
    and ignores encrypted history requests. Retaining previous private keys
    supports in-flight messages during operator-managed rotation.
-2. **Validate the delta protocol.** Validate format, family, reader version,
-   causal metadata and family-specific payloads before any SQL mutation.
-   Handle format-3 checkpoints explicitly; retain or dead-letter unsupported
-   future messages rather than silently projecting them.
+2. **Complete delta validation.** The parser now requires current format/family
+   markers, supported reader versions, matching universe and causal epochs,
+   resource metadata and a structurally valid causal stamp. It recognizes
+   format-3 property checkpoints, but does not verify their certificate/winner
+   or the full family-specific payload constraints. Complete this validation
+   before treating the projection as operationally reliable.
 3. **Clarify authentication policy.** The current optional signature verifier
    is permissive and an embedded public key does not establish identity.
    Because the TCP's contract is to accept publisher claims, document the
@@ -115,11 +121,12 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
    this behavior or expose a durable error/dead-letter path before relying on
    the output operationally.
 6. **Test against the PDR.** Current tests cover crypto-envelope decryption,
-   epoch checks, rotation fallback and history-request handling. Add PDR
-   fixtures for all delta families, checkpoints, duplicate/reordered messages,
-   transaction failure and restart behavior. Compare only the documented
-   best-effort projection, not full replica state. The TCP previously had no
-   test suite; focused Node tests now use the built-in test runner.
+   epoch checks, rotation fallback, history-request handling and basic current
+   delta parsing. Add PDR fixtures for all delta families, validated
+   checkpoints, duplicate/reordered messages, transaction failure and restart
+   behavior. Compare only the documented best-effort projection, not full
+   replica state. The TCP previously had no test suite; focused Node tests now
+   use the built-in test runner.
 
 ---
 

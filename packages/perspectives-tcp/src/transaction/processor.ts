@@ -57,6 +57,10 @@ export interface ProcessorOptions {
   tables: TableConfig[];
   /** Stable-ID → readable-name map; used to derive human-readable type names at runtime */
   nameMap: Record<string, string>;
+  /** Expected current PDR universe epoch; deltas from another epoch are rejected. */
+  universeEpoch: string;
+  /** Expected current PDR causal epoch. */
+  causalEpoch: string;
 }
 
 /**
@@ -88,12 +92,14 @@ export async function processTransaction(
       }
     }
 
-    const tagged = parseDelta(signedDelta.encryptedDelta);
+    const tagged = parseDelta(
+      signedDelta.encryptedDelta,
+      options.universeEpoch,
+      options.causalEpoch,
+      signedDelta.author,
+    );
     if (!tagged) {
-      logger.warn(
-        `Could not parse delta from author "${signedDelta.author}" – skipping`,
-      );
-      continue;
+      throw new Error(`Could not parse current-format delta from author "${signedDelta.author}"`);
     }
 
     logger.debug(`  delta[${i}]: ${tagged.kind} from "${signedDelta.author}"`);
