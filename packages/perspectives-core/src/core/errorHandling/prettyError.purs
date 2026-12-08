@@ -228,26 +228,30 @@ humanizePerspectivesWarning w = case w of
     source' <- toReadable source
     destinations' <- traverse toReadable destinations
     pure (PropertySynchronizationIncomplete prop' source' destinations')
-  PropertyProvenanceUnverifiable author perspective role receivers -> do
+  PropertyProvenanceUnverifiable author perspective properties role receivers -> do
     author' <- toReadable author
+    properties' <- traverse toReadable properties
     role' <- toReadable role
     receivers' <- traverse toReadable receivers
-    pure (PropertyProvenanceUnverifiable author' perspective role' receivers')
-  PropertyProvenanceBindingUnverifiable author perspective role receivers -> do
+    pure (PropertyProvenanceUnverifiable author' perspective properties' role' receivers')
+  PropertyProvenanceBindingUnverifiable author perspective properties role receivers -> do
     author' <- toReadable author
+    properties' <- traverse toReadable properties
     role' <- toReadable role
     receivers' <- traverse toReadable receivers
-    pure (PropertyProvenanceBindingUnverifiable author' perspective role' receivers')
-  PropertyProvenanceInstallationContext author perspective context receivers -> do
+    pure (PropertyProvenanceBindingUnverifiable author' perspective properties' role' receivers')
+  PropertyProvenanceInstallationContext author perspective properties context receivers -> do
     author' <- toReadable author
+    properties' <- traverse toReadable properties
     context' <- toReadable context
     receivers' <- traverse toReadable receivers
-    pure (PropertyProvenanceInstallationContext author' perspective context' receivers')
-  PropertyProvenanceIndexedContext author perspective context receivers -> do
+    pure (PropertyProvenanceInstallationContext author' perspective properties' context' receivers')
+  PropertyProvenanceIndexedContext author perspective properties context receivers -> do
     author' <- toReadable author
+    properties' <- traverse toReadable properties
     context' <- toReadable context
     receivers' <- traverse toReadable receivers
-    pure (PropertyProvenanceIndexedContext author' perspective context' receivers')
+    pure (PropertyProvenanceIndexedContext author' perspective properties' context' receivers')
   CalculatedRoleAuthorityUnverifiable author perspective dependency role receivers -> do
     author' <- toReadable author
     role' <- toReadable role

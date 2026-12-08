@@ -377,15 +377,21 @@ propertyProvenanceWarnings = do
       propertyWarnings <-
         if null writableProps then pure []
         else do
-          receivers <- filter (_ /= author) <<< A.nub <<< A.concat <$> for writableProps (propertyDeltaReceivers object)
+          propertyReceivers <- for writableProps \property -> do
+            receivers <- filter (_ /= author) <$> propertyDeltaReceivers object property
+            pure { property, receivers }
+          let
+            receivers = A.nub $ A.concat $ _.receivers <$> propertyReceivers
           paths <- A.concat <$> for (A.nub (subjectPath <> objectPath)) \requirement -> do
             missing <- missingReceivers receivers requirement
+            let
+              properties = affectedProperties propertyReceivers missing
             pure $
               if null missing then []
-              else if requirement.indexed then [ PropertyProvenanceIndexedContext author displayName requirement.context missing ]
-              else if requirement.binding then [ PropertyProvenanceBindingUnverifiable author displayName requirement.role missing ]
-              else [ PropertyProvenanceUnverifiable author displayName requirement.role missing ]
-          disclosure <- installationContextWarning author context displayName receivers
+              else if requirement.indexed then [ PropertyProvenanceIndexedContext author displayName properties requirement.context missing ]
+              else if requirement.binding then [ PropertyProvenanceBindingUnverifiable author displayName properties requirement.role missing ]
+              else [ PropertyProvenanceUnverifiable author displayName properties requirement.role missing ]
+          disclosure <- installationContextWarning author context displayName propertyReceivers
           pure $ paths <> disclosure
       roleWarnings <-
         if
@@ -421,6 +427,15 @@ type ProvenanceRequirement =
   , binding :: Boolean
   , indexed :: Boolean
   }
+
+type PropertyProvenanceReceivers =
+  { property :: EnumeratedPropertyType
+  , receivers :: Array RoleType
+  }
+
+affectedProperties :: Array PropertyProvenanceReceivers -> Array RoleType -> Array EnumeratedPropertyType
+affectedProperties propertyReceivers missing =
+  _.property <$> filter (\{ receivers } -> any (\receiver -> A.elem receiver missing) receivers) propertyReceivers
 
 data ProvenanceEvidence = NoEvidence | InstanceEvidence | FillerEvidence
 
@@ -459,8 +474,10 @@ missingReceivers receivers requirement = do
     seeing <- unsafePartial usersWithAPerspective queries
     pure $ filter (\receiver -> not $ A.elem receiver seeing) receivers
 
-installationContextWarning :: RoleType -> ContextType -> String -> Array RoleType -> PhaseThree (Array PerspectivesWarning)
-installationContextWarning author context perspective receivers = do
+installationContextWarning :: RoleType -> ContextType -> String -> Array PropertyProvenanceReceivers -> PhaseThree (Array PerspectivesWarning)
+installationContextWarning author context perspective propertyReceivers = do
+  let
+    receivers = A.nub $ A.concat $ _.receivers <$> propertyReceivers
   representation@(Context { indexedContext, context: parent }) <- lift $ lift $ getContext context
   topLevel <- case parent of
     Nothing -> pure true
@@ -470,7 +487,7 @@ installationContextWarning author context perspective receivers = do
   if null receivers || not (isJust indexedContext && topLevel) then pure []
   else do
     missing <- missingReceivers receivers { role: externalRole representation, context, binding: false, indexed: false }
-    pure $ if null missing then [] else [ PropertyProvenanceInstallationContext author perspective context missing ]
+    pure $ if null missing then [] else [ PropertyProvenanceInstallationContext author perspective (affectedProperties propertyReceivers missing) context missing ]
 
 -- | Subject filler chains are bundled completely; object chains stop at storage.
 -- | An object's own binding is therefore not guaranteed just because the object is bundled.

@@ -730,7 +730,10 @@ object inversions from the current compilation, plus existing `onPropertyDelta`
 queries indexed by those storage roles. Sharing an aspect property such as
 `RoleWithName.Name` does not make readers of unrelated role types receivers of
 the write. Selection remains conservative about individual instances of the
-same storage type. The diagnostics distinguish:
+same storage type. Property-provenance diagnostics name the writable properties
+received by the listed receivers, omitting properties whose receivers do not
+have the reported evidence problem. Properties sharing that problem remain
+grouped in one diagnostic. The diagnostics distinguish:
 
 - `PropertyProvenanceUnverifiable`: a required role instance has no supplying
   instance-delta path to a receiver.
