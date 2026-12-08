@@ -239,6 +239,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                         * maak een lege rol aan onder 'Wie' - LocatieManager
                         * vul de rol met de Medewerker-rol op het clipboard
                         >
+            row
+              form External
           tab "Referentietabellen"
             row 
               markdown <### Participatieladder
@@ -425,8 +427,6 @@ domain model://joopringelberg.nl#Stadskamers@7.0
       perspective on Regisseur
         only (Create, Fill, Remove)
         props (FirstName, LastName) verbs (Consult)
-      perspective on extern
-        props (Name, Street, HouseNumber, PostalCode, City, Phone) verbs (Consult, SetPropertyValue)
       screen 
         who
           Regisseur
@@ -448,17 +448,13 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                       Je hebt eerder een Regisseur benoemd.
                       >
                     when exists Regisseur >> binding
-          row
-            form External
         where
     
-    user Regisseur filledBy Employees
+    user Regisseur (relational) filledBy Employees 
       perspective on Activities
         only (CreateAndFill, Remove)
         props (Name) verbs (Consult, SetPropertyValue)
       perspective on Regisseur
-        props (FirstName, LastName) verbs (Consult)
-      perspective on Coworkers
         only (Create, Fill, Remove)
         props (FirstName, LastName) verbs (Consult)
       perspective on ActivityDeelnemers
@@ -471,11 +467,6 @@ domain model://joopringelberg.nl#Stadskamers@7.0
         who
           Regisseur
             master
-              without props (FirstName)
-            detail
-          Coworkers
-            master
-              fillfrom extern >> binder Kamers >> context >> Employees
               without props (FirstName)
             detail
           ActivityDeelnemers
@@ -491,10 +482,9 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                       Zo maak je een Activiteit aan:
 
                       * maak een Activiteit aan onder 'Wat' - Activiteiten
-                      * zorg dat de Medewerker die de Organisator van de activiteit wordt, op het clipboard staat
                       * open de activiteit die je hebt aangemaakt
-                      * maak een lege rol aan onder 'Wie' - Organisator
-                      * vul de rol met de Medewerker-rol op het clipboard
+
+                      Alle Regisseurs van dit activiteitencentrum zijn automatisch Organisator van de activiteit.
                       >
           row
             form External
@@ -506,48 +496,6 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             master
             detail
 
-    -- Dit zijn Routebegeleiders
-    user Coworkers (relational) filledBy Employees
-      perspective on Coworkers
-        props (FirstName, LastName) verbs (Consult)
-      perspective on Activities
-        props (Name) verbs (Consult)
-      perspective on Regisseur
-        props (FirstName, LastName) verbs (Consult)
-      perspective on ActivityDeelnemers
-        props (FirstName, LastName) verbs (Consult)
-      perspective on extern
-        props (Name, Street, HouseNumber, PostalCode, City, Phone) verbs (Consult)
-      perspective on ActivityCases
-        props (Name) verbs (Consult)
-      screen
-        who
-          Regisseur
-            master
-              without props (FirstName)
-            detail
-          Coworkers
-            master
-              without props (FirstName)
-            detail
-          ActivityDeelnemers
-            master
-              without props (FirstName)
-            detail
-        what
-          row
-            markdown <### Activiteitencentrum: activiteiten
-                      Je werkt in dit activiteitencentrum.
-                      >
-          row
-            form External
-        where
-          Activities
-            master
-            detail
-          ActivityCases
-            master
-            detail
     
     -- TODO: make this a role with a public perspective
     user Bezoeker = me
@@ -571,7 +519,6 @@ domain model://joopringelberg.nl#Stadskamers@7.0
     context Activities (relational) filledBy Activity
 
     context ActivityCases = Regisseur >> binding >> binder Begeleider >> context >> extern 
-      union Coworkers >> binding >> binder Begeleider >> context >> extern 
     
     user PotentialDeelnemers = ActivityCases >> context >> Deelnemer
     user ActivityDeelnemers = filter PotentialDeelnemers with ((not exists OntzeggingTot) or (OntzeggingTot < callExternal sensor:ReadSensor( "clock", "today" ) returns Date))
@@ -591,25 +538,6 @@ domain model://joopringelberg.nl#Stadskamers@7.0
         enumeration = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
       property StartTime (DateTime)
       property EndTime (DateTime)
-    
-    user Initializer = filter (extern >> binder Activities >> context >> Regisseur) with filledBy me
-      perspective on Organizer
-        only (Create, Fill, Remove)
-      screen 
-        who
-          Organizer
-            master
-              fillfrom extern >> binder Activities >> context >> (Coworkers union Regisseur)
-              without props (FirstName)
-            detail
-        what
-          row
-            markdown <### Deze activiteit heeft een Organisator nodig
-                      
-                      * maak een lege rol aan onder 'Wie' - Organisator
-                      * vul met een Medewerker-rol op het clipboard of selecteer uit de lijst.
-                      >
-        where
     
     user ActiviteitDeelnemer (relational) filledBy Deelnemer
       perspective on External
@@ -637,7 +565,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             form External
         where
 
-    user Organizer filledBy Employees
+    user Organizer = extern >> binder Activities >> context >> Regisseur
       perspective on External
         props (Name, Description, Weekday, StartTime, EndTime, Kind) verbs (Consult, SetPropertyValue)
       perspective on Organizer
@@ -695,6 +623,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
     user Bezoeker = me
       perspective on External
         props (Name, Description, Weekday, StartTime, EndTime) verbs (Consult)
+      perspective on Organizer
+        props (FirstName, LastName) verbs (Consult)
       screen 
         who
         what
@@ -793,6 +723,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
     user Geregistreerden = (filter Aanwezigen with Aanwezig) union EenmaligeDeelnemers union Passanten
 
     user Meekijker = Organizer >> binding >> context >> Meekijker
+      -- Perspective on Organizer misses. However, the Meekijker doesn't need it: it just collects registrations.
       perspective on Geregistreerden
         props (FirstName, LastName) verbs (Consult)
       perspective on EenmaligeDeelnemers
@@ -1065,7 +996,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             detail
           Begeleider
             master
-              fillfrom selectFrom LocationsOfThisRoute >> binding >> context just Kamer >> Coworkers >> binding 
+              fillfrom selectFrom LocationsOfThisRoute >> binding >> context just Kamer >> Regisseur >> binding 
               without props (FirstName)
             detail
           Deelnemer
