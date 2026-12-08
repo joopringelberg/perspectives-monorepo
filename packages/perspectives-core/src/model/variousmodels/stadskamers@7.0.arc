@@ -58,6 +58,14 @@ domain model://joopringelberg.nl#Stadskamers@7.0
       perspective on Stadskamers
         only (CreateAndFill, RemoveContext, DeleteContext)
         props (Name) verbs (Consult)
+      perspective on Stadskamers >> binding >> context >> Administrators
+        only (Create, Fill)
+
+      action CreateStadskamer
+        letA
+          stadskamer <- create context Stadskamer bound to Stadskamers
+        in
+          bind me to Administrators in stadskamer >> binding >> context
       
       screen
         who
@@ -65,6 +73,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
           row
             markdown <### Dit is de Stadskamer App 
                       Hier kun je Stadskamer-organisaties aanmaken en beheren. 
+                      Maak een organisatie aan met [[action: CreateStadskamer|Nieuwe Stadskamer]].
+                      Je wordt dan automatisch Beheerder van de nieuwe organisatie.
                       Je kunt vier rollen spelen:
                       
                       * **Deelnemer**: als je een Stadskamer bezoekt voor zijn activiteiten.
@@ -77,6 +87,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
         where
           Stadskamers
             master
+              only (RemoveContext, DeleteContext)
             detail
 
     user Deelnemer = me
@@ -120,13 +131,6 @@ domain model://joopringelberg.nl#Stadskamers@7.0
 
 
     context Stadskamers (relational) filledBy Stadskamer
-      state WhenCreated = exists binding
-        perspective of Manager
-          perspective on (Stadskamers >> binding >> context >> Administrators)
-            only (Create, Fill)
-        on entry
-          do for Manager
-            bind me to Administrators in origin >> binding >> context
     
     context MyRoutes = me >> binder Deelnemer >> context >> extern
     context MyCases =  me >> binder Begeleider >> context >> extern
@@ -241,6 +245,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                         >
             row
               form External
+                norolecard
+                noidentifier
           tab "Referentietabellen"
             row 
               markdown <### Participatieladder
@@ -488,6 +494,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                       >
           row
             form External
+              norolecard
+              noidentifier
         where
           Activities
             master
@@ -512,13 +520,17 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                       >
           row
             form External
+              norolecard
+              noidentifier
         where
           Activities
             master
             detail
-    context Activities (relational) filledBy Activity
+    context Activities (relational) filledBy (Activity, EenmaligeActiviteit)
 
     context ActivityCases = Regisseur >> binding >> binder Begeleider >> context >> extern 
+
+    context RecenteMeldingen = ActivityCases >> context >> Meldingen >> binding
     
     user PotentialDeelnemers = ActivityCases >> context >> Deelnemer
     user ActivityDeelnemers = filter PotentialDeelnemers with ((not exists OntzeggingTot) or (OntzeggingTot < callExternal sensor:ReadSensor( "clock", "today" ) returns Date))
@@ -532,12 +544,11 @@ domain model://joopringelberg.nl#Stadskamers@7.0
     external
       aspect sys:RoleWithName
       property Description (String)
-        minLength = 100
       property Kind (String)
       property Weekday (String)
-        enumeration = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
-      property StartTime (DateTime)
-      property EndTime (DateTime)
+        enumeration = ("Maandag", "Dinsdag", "Woensdag", "Donderdag", "Vrijdag")
+      property StartTime (Time)
+      property EndTime (Time)
     
     user ActiviteitDeelnemer (relational) filledBy Deelnemer
       perspective on External
@@ -563,9 +574,14 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                       >
           row
             form External
+              norolecard
+              noidentifier
+              fields 
+                Description
+                  minLines = 3
         where
 
-    user Organizer = extern >> binder Activities >> context >> Regisseur
+    user Organizer (default) = extern >> binder Activities >> context >> Regisseur
       perspective on External
         props (Name, Description, Weekday, StartTime, EndTime, Kind) verbs (Consult, SetPropertyValue)
       perspective on Organizer
@@ -606,6 +622,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                       >
           row 
             form External
+              norolecard
+              noidentifier
               with props (Name, Description, Weekday, StartTime, EndTime, Kind)
               fillproperty Kind from Stadskamer >> context >> ActivityKind >> Kind
         where
@@ -633,12 +651,119 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                       Hier zie je wat je kunt doen in deze activiteit.
                       >
           row 
-            form External
+            form External            
+              norolecard
+              noidentifier
         where
     context Bijeenkomsten (relational) filledBy Bijeenkomst
       on entry
         do for Organizer
           bind context >> ActiviteitDeelnemer to Aanwezigen in binding >> context
+    context Stadskamer = extern >> binder Activities >> context >> Stadskamer
+  
+  ----------------------------------
+  case EenmaligeActiviteit
+    external
+      aspect sys:RoleWithName
+      property Description (String)
+      property Kind (String)
+      property StartTime (DateTime)
+      property EndTime (DateTime)
+    
+    user ActiviteitDeelnemer (relational) filledBy Deelnemer
+      perspective on External
+        props (Name, Description, StartTime, EndTime) verbs (Consult)
+      perspective on Organizer
+        props (FirstName, LastName) verbs (Consult)
+      perspective on ActiviteitDeelnemer
+        props (FirstName, LastName) verbs (Consult)
+      screen 
+        who
+          Organizer
+            master
+              without props (FirstName)
+            detail
+          ActiviteitDeelnemer
+            master
+              without props (FirstName)
+            detail
+        what
+          row
+            markdown <### Eenmalige activiteit
+                      Je bent ingeschreven voor deze eenmalige activiteit.
+                      >
+          row
+            form External
+              norolecard
+              noidentifier
+              fields 
+                Description
+                  minLines = 3
+        where
+
+    user Organizer (default) = extern >> binder Activities >> context >> Regisseur
+      perspective on External
+        props (Name, Description, StartTime, EndTime, Kind) verbs (Consult, SetPropertyValue)
+      perspective on Organizer
+        props (FirstName, LastName) verbs (Consult)
+      perspective on ActiviteitDeelnemer
+        only (Create, Fill, Remove)
+        props (FirstName, LastName) verbs (Consult)
+      perspective on DeelnemersMetOntzegging
+        props (FirstName, LastName, OntzeggingTot) verbs (Consult)
+      screen 
+        who
+          Organizer
+            master
+              without props (FirstName)
+            detail
+          ActiviteitDeelnemer
+            master
+              fillfrom extern >> binder Activities >> context >> ActivityDeelnemers
+              without props (FirstName)
+            detail
+          DeelnemersMetOntzegging
+            master
+              with props (LastName)
+            detail
+        what
+          row
+            markdown <### Activiteit
+                      Jij bent verantwoordelijk voor deze activiteit.
+                      Beschrijf je activiteit
+                      >
+          row 
+            form External
+              norolecard
+              noidentifier
+              with props (Name, Description, StartTime, EndTime, Kind)
+              fillproperty Kind from Stadskamer >> context >> ActivityKind >> Kind
+              fields 
+                Description
+                  minLines = 3
+        where
+    user DeelnemersMetOntzegging = extern >> binder Activities >> context >> DeelnemersMetOntzegging
+    -- Dit moet een rol met een publiek perspectief worden.
+    user Bezoeker = me
+      perspective on External
+        props (Name, Description, StartTime, EndTime) verbs (Consult)
+      perspective on Organizer
+        props (FirstName, LastName) verbs (Consult)
+      screen 
+        who
+        what
+          row
+            markdown <### Eenmalige activiteit
+                      Deze activiteit valt op een bepaalde datum en is eenmalig
+                      >
+          row 
+            form External            
+              norolecard
+              noidentifier
+              fields 
+                Description
+                  minLines = 3
+        where
     context Stadskamer = extern >> binder Activities >> context >> Stadskamer
   
   ----------------------------------
@@ -683,6 +808,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                       >
           row
             form External
+                norolecard
+                noidentifier
           row
             markdown <### Bijeenkomst: deelnemers
                       * Vink deelnemers aan die aanwezig zijn.
@@ -821,9 +948,13 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                       >
             row
               form Deelnemer
+                norolecard
+                noidentifier
                 without props (FirstName, LastName, Street, HouseNumber, PostalCode, City, Phone, Geboortedatum, NoodTelefoon)
           tab "Risico-inventarisatie"
             form RisicoInventarisatie
+              norolecard
+              noidentifier
         where
           MyActivities
             master
@@ -923,8 +1054,15 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                       columnWeight = 3
           tab "Risico-inventarisatie"
             form RisicoInventarisatie
+              norolecard
+              noidentifier
           tab "Persoonsbeeld"
             form Persoonsbeeld
+              norolecard
+              noidentifier
+              fields 
+                Diagnose
+                  minLines = 3
           tab "Meldingen"
             row
               markdown <### Meldingen
@@ -1027,8 +1165,15 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             row
               form Deelnemer
                 norolecard
-                with props (FirstName,LastName,DatumWelkomstGesprek,Street,HouseNumber,PostalCode,City,Phone,Geboortedatum,NoodTelefoon,RelatieNoodTelefoon,Dakloos)
+                with props (FirstName,LastName,DatumWelkomstGesprek,Street,HouseNumber,PostalCode,City,Phone,Geboortedatum,Dakloos)
                 fillproperty Dakloos from Stadskamer >> context >> Woonsituatie >> Dakloosheidsstatus
+            row
+              markdown <### Noodtelefoon
+                        Kies in welke relatie de deelnemer staat tot de eigenaar van het noodtelefoonnummer>
+              form Deelnemer
+                norolecard
+                noidentifier
+                with props (NoodTelefoon,RelatieNoodTelefoon)
                 fillproperty RelatieNoodTelefoon from Stadskamer >> context >> RelatieSoort >> Name 
           tab "Route"
             row 
@@ -1047,10 +1192,14 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                     minLines = 3
           tab "Financiering"
             form Financiering
+              norolecard
+              noidentifier
               without props (BSN)
             when Financiering >> (PGB or WLZ or exists Overig)  
               row
                 form Financiering
+                  norolecard
+                  noidentifier
                   with props (BSN)
             when Financiering >> WLZ
               row
@@ -1060,8 +1209,15 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                           >
               row
                 form RisicoInventarisatie
+                  norolecard
+                  noidentifier
           tab "Persoonsbeeld"
             form Persoonsbeeld
+              norolecard
+              noidentifier
+              fields 
+                Diagnose
+                  minLines = 3
         where
           LocationsOfThisRoute
             master
@@ -1101,7 +1257,6 @@ domain model://joopringelberg.nl#Stadskamers@7.0
       property Name = context >> Deelnemer >> LastName
         readableName
       property Diagnose (String)
-        minLength = 100
       property Levensgeschiedenis (String)
       property Lichamelijk (String)
       property Cognitief (String)
@@ -1110,7 +1265,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
       property Omgevingsvoorwaarden (String)
       property Overige (String)
     ----------------------------------
-    context MyActivities = Deelnemer >> binder ActiviteitDeelnemer >> context >> extern
+    context MyActivities = Deelnemer >> binder Activity$ActiviteitDeelnemer >> context >> extern
     ----------------------------------
     context LocationsOfThisRoute (relational) filledBy Kamer
     ----------------------------------
@@ -1161,6 +1316,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                       Hier kun je de voortgang van de deelnemer bijhouden. Kies een fase uit de Participatieladder en voeg eventueel een opmerking toe.
                       >
             form External
+              norolecard
+              noidentifier
               with props (Datum, Fase, Verslag)
               fillproperty Fase from Stadskamer >> context >> Participatieladder >> Trede
               fields 
@@ -1182,6 +1339,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
         what
           row
             form External
+              norolecard
+              noidentifier
               with props (Datum, Fase, Verslag)
               fields 
                 Verslag
@@ -1222,11 +1381,15 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                       Hier kun je een melding registreren. Vul de benodigde gegevens in.
                       >
             form External
+              norolecard
+              noidentifier
               props (Datum, SoortRapportage)
 
           row
             when extern >> SoortRapportage == "Meldcode"
               form External
+                norolecard
+                noidentifier
                 with props (MeldCode, Inhoud)
                 fillproperty MeldCode from Stadskamer >> context >> MeldCode >> Code
                 fields 
