@@ -13,7 +13,7 @@ import Crypto.Subtle.Constants.EC (ecdsa, p384)
 import Crypto.Subtle.Key.Generate (ec, generateKeyPair)
 import Crypto.Subtle.Key.Types (CryptoKeyPair(..), exportKey, jwk, sign, verify)
 import Data.Either (Either(..), isLeft)
-import Data.Array (elem, filter)
+import Data.Array (concat, elem, filter, reverse)
 import Data.Foldable (for_)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), isJust)
@@ -21,6 +21,7 @@ import Data.Newtype (over, unwrap)
 import Data.String (Pattern(..), Replacement(..), contains)
 import Data.String as String
 import Data.Tuple (Tuple(..))
+import Data.Traversable (for)
 import Effect (Effect)
 import Effect.Aff (Aff)
 import Effect.Aff.Class (liftAff)
@@ -29,7 +30,9 @@ import Effect.Exception as Exception
 import Foreign.Object as Object
 import Perspectives.Authenticate (signDelta)
 import Perspectives.Assignment.Update (shipPropertyDelta)
-import Perspectives.CoreTypes (MonadPerspectivesTransaction)
+import Perspectives.Checking.PropertyProvenance (findPropertyProvenance)
+import Perspectives.CoreTypes (MonadPerspectivesTransaction, (##=))
+import Perspectives.Instances.ObjectGetters (getProperty)
 import Perspectives.Data.EncodableMap as EM
 import Perspectives.Deltas (addPropertyAuthorityBundle, addPublicKeysToTransaction, addStoredDeltas, addStoredDeltaForInitialVisibility)
 import Perspectives.InstanceRepresentation (PerspectRol(..))
@@ -38,16 +41,18 @@ import Perspectives.Persistence.ResourceVersionStore (resetResourceVersion)
 import Perspectives.Persistence.DeltaStore (getDeltasForResource, storeDeltaFromSignedDelta)
 import Perspectives.Persistence.DeltaStoreTypes (DeltaStoreRecord(..))
 import Perspectives.Persistence.Types (withoutResourceRepair)
-import Perspectives.Persistent (getPerspectRol)
+import Perspectives.Persistent (entityExists, getPerspectRol)
+import Perspectives.PerspectivesState (defaultRuntimeOptions, getPerspectivesUser)
 import Perspectives.Representation.Class.Cacheable (cacheEntity)
 import Perspectives.Representation.Class.PersistentType (cacheInDomeinFile, getEnumeratedRole)
 import Perspectives.Representation.EnumeratedRole (EnumeratedRole(..))
 import Perspectives.Representation.ExplicitSet (ExplicitSet(..))
-import Perspectives.Representation.InstanceIdentifiers (ContextInstance(..), PerspectivesUser(..), RoleInstance(..), Value(..))
+import Perspectives.Representation.InstanceIdentifiers (ContextInstance(..), PerspectivesUser(..), RoleInstance(..), Value(..), perspectivesUser2RoleInstance)
 import Perspectives.Representation.Perspective (Perspective(..), PropertyVerbs(..), StateSpec(..))
-import Perspectives.Representation.TypeIdentifiers (EnumeratedRoleType(..), PropertyType(..), RoleType(..), StateIdentifier(..))
+import Perspectives.Representation.TypeIdentifiers (CalculatedRoleType(..), EnumeratedPropertyType(..), EnumeratedRoleType(..), PropertyType(..), RoleType(..), StateIdentifier(..))
 import Perspectives.Representation.Verbs (PropertyVerb(..))
 import Perspectives.Sync.Causal (currentCausalEpoch)
+import Perspectives.Sync.ConstructionHistory (getRoleBaselineHistory)
 import Perspectives.Sync.DateTime (SerializableDateTime(..))
 import Perspectives.Sync.DeltaInTransaction (DeltaInTransaction(..))
 import Perspectives.Sync.HandleTransaction (TransactionOutcome(..), executeTransaction, executeTransactionWithOutcome, verifyTransaction)
@@ -56,17 +61,104 @@ import Perspectives.StrippedDelta (stripResourceSchemes)
 import Perspectives.Sync.VersionedDelta (DeltaEnvelope(..), currentMinReaderVersion, currentUniverseEpoch, parseIncomingDelta, signVersionedDelta)
 import Perspectives.TypesForDeltas (ContextDelta(..), ContextDeltaType(..), RoleBindingDelta(..), RoleBindingDeltaType(..), RolePropertyDelta(..), RolePropertyDeltaType(..), UniverseRoleDelta(..), UniverseRoleDeltaType(..))
 import Perspectives.Sync.Transaction (PublicKeyInfo, Transaction(..))
-import Perspectives.Sync.TransactionForPeer (TransactionForPeer(..), currentTransactionForPeer, deduplicatePublicKeys, removeUnusedPublicKeys)
+import Perspectives.Sync.TransactionForPeer (TransactionForPeer(..), currentTransactionForPeer, deduplicatePublicKeys, removeUnusedPublicKeys, withoutPredefinedContextScaffolding)
+import Perspectives.RunMonadPerspectivesTransaction (runSterileTransaction)
+import Perspectives.Sidecar.ToStable (toStable)
 import Perspectives.UnschemedIdentifiers (unschemePerspectivesUser)
 import Simple.JSON (readJSON, unsafeStringify, write, writeJSON)
 import Test.BindingReplacement as Binding
+import Test.PDRInstance (noBus, snapshotExists, testPouchdbUser, withPDRCached)
+import Test.PDRInstance.Types (runInPDR)
 import Test.Unit (TestSuite, suite, test)
 import Test.Unit.Assert (assert, equal)
 import Test.Unit.Main (runTest)
 import Unsafe.Coerce (unsafeCoerce)
 
 main :: Effect Unit
-main = runTest theSuite
+main = runTest do
+  theSuite
+  keyBootstrapSuite
+
+keyBootstrapSuite :: TestSuite
+keyBootstrapSuite = suite "Signed identity-key bootstrap" do
+  test "requires and replays Initializer=me evidence before keys, even in reversed wire order" do
+    let snapshot user = "test/pdr-snapshot/universe/" <> user
+    for_ [ "alice", "bob" ] \user -> do
+      exists <- snapshotExists (snapshot user)
+      assert ("The isolated " <> user <> " snapshot is required") exists
+    withPDRCached (testPouchdbUser "alice") defaultRuntimeOptions Nothing noBus (snapshot "alice") \alice ->
+      withPDRCached (testPouchdbUser "bob") defaultRuntimeOptions Nothing noBus (snapshot "bob") \bob -> do
+        { complete, incomplete, proof, identity, expected } <- runInPDR alice $ runSterileTransaction do
+          author <- lift getPerspectivesUser
+          let
+            identity = perspectivesUser2RoleInstance author
+            properties = map EnumeratedPropertyType [ DEP.perspectivesUsersPublicKey, DEP.perspectivesUsersTransportPublicKey ]
+          initializer <- lift $ CR <$> toStable (CalculatedRoleType "model://perspectives.domains#System$TheWorld$Initializer")
+          expected <- lift $ for properties \property -> do
+            values <- identity ##= getProperty property
+            pure { property, values }
+          signed <- for expected \{ property, values } -> do
+            provenance <- lift $ findPropertyProvenance author initializer identity property [ SetPropertyValue ]
+            liftAff $ assert "The actual Initializer=me key write must have signed provenance" $ isJust provenance
+            let resourceKey = unwrap identity <> "#" <> unwrap property
+            delta <- signVersionedDelta $ stripResourceSchemes $ RolePropertyDelta
+              { id: identity
+              , roleType: EnumeratedRoleType DEP.perspectivesUsers
+              , property
+              , deltaType: SetProperty
+              , values
+              , subject: initializer
+              , resourceKey
+              , resourceVersion: 1
+              , provenance
+              }
+            lift $ storeDeltaFromSignedDelta delta
+            pure { delta, provenance }
+          proof <- case signed of
+            [ { provenance: Just witness }, _ ] -> pure witness
+            _ -> liftEffect $ Exception.throwException $ Exception.error "Missing key-write witness"
+          baseline <- lift $ getRoleBaselineHistory identity
+          keyHistory <- lift $ concat <$> for properties (\property -> getDeltasForResource $ unwrap identity <> "#" <> unwrap property)
+          input <- AA.get
+          Transaction output <- lift $ addPublicKeysToTransaction $
+            over Transaction (\t -> t { deltas = map (\{ delta } -> DeltaInTransaction { users: [], delta }) signed }) input
+          let
+            packet = currentTransactionForPeer
+              { author
+              , perspectivesSystem: ContextInstance "def:#key-bootstrap-test"
+              , timeStamp: SerializableDateTime bottom
+              , deltas: map _.delta signed
+              , publicKeys: output.publicKeys
+              }
+            complete = withoutPredefinedContextScaffolding $ over TransactionForPeer
+              (\t -> t { publicKeys = map (\info -> info { deltas = reverse info.deltas }) t.publicKeys })
+              packet
+            incomplete = over TransactionForPeer
+              ( \t -> t
+                  { publicKeys = map
+                      (\info -> info { deltas = map (\(DeltaStoreRecord r) -> r.signedDelta) (baseline <> keyHistory) })
+                      t.publicKeys
+                  }
+              )
+              packet
+          pure { complete, incomplete, proof, identity, expected }
+        runInPDR bob do
+          exists <- entityExists proof.subjectInstance
+          liftAff $ assert "The receiver must initially lack the sender's Persons witness" $ not exists
+          failure <- try $ withoutResourceRepair $ runSterileTransaction $ executeTransactionWithOutcome incomplete
+          liftAff case failure of
+            Left err -> assert "Missing signed authority must still fail authorization" $
+              contains (Pattern "Signed property provenance could not be established") (Exception.message err)
+            Right outcome -> assert ("An incomplete bundle must not execute: " <> show outcome) false
+          outcome <- withoutResourceRepair $ runSterileTransaction $ executeTransactionWithOutcome complete
+          liftAff case outcome of
+            Executed -> pure unit
+            _ -> assert ("The complete key bundle must execute: " <> show outcome) false
+          restored <- entityExists proof.subjectInstance
+          liftAff $ assert "The key bundle must construct the missing Persons witness" restored
+          for_ expected \{ property, values } -> do
+            received <- identity ##= getProperty property
+            liftAff $ equal values received
 
 theSuite :: TestSuite
 theSuite = suite "Verification bundle identities" do
@@ -318,6 +410,58 @@ theSuite = suite "Verification bundle identities" do
             assert "The bundle must include the current membership" $ elem membership info.deltas
             assert "The bundle must exclude historical removal" $ not $ elem removed info.deltas
             assert "The bundle must exclude the obsolete constructor" $ not $ elem (Binding.roleDelta Binding.localPeer) info.deltas
+
+  for_ [ false, true ] \checkpointed ->
+    test ("exports signing and transport key authority, checkpoint=" <> show checkpointed) $
+      withSigningFixture true \key -> mapReaderT withoutResourceRepair do
+        lift do
+          AA.modify \state -> state { perspectivesUser = PerspectivesUser $ unwrap Binding.localPeer }
+          PerspectRol actor <- getPerspectRol Binding.userId
+          void $ cacheEntity Binding.userId $ PerspectRol actor { binding = Just Binding.localPeer }
+        filling <- signAuthorityBinding Binding.userId Binding.localPeer
+        transportFilling <- signAuthorityBinding Binding.localAlternativeId Binding.localPeer
+        let
+          keyWrite property value actor = signVersionedDelta $ stripResourceSchemes $ RolePropertyDelta
+            { id: Binding.localPeer
+            , roleType: EnumeratedRoleType DEP.perspectivesUsers
+            , property: EnumeratedPropertyType property
+            , deltaType: SetProperty
+            , values: [ Value value ]
+            , subject: ENR Binding.userType
+            , resourceKey: unwrap Binding.localPeer <> "#" <> property
+            , resourceVersion: 1
+            , provenance: Just
+                { subjectInstance: actor
+                , subjectInstanceType: Binding.userType
+                , evaluationContext: Binding.contextId
+                , evaluationContextType: Binding.contextType
+                , objectInstance: Binding.localPeer
+                , objectInstanceType: EnumeratedRoleType DEP.perspectivesUsers
+                }
+            }
+        signing <- keyWrite DEP.perspectivesUsersPublicKey key Binding.userId
+        transport <- keyWrite DEP.perspectivesUsersTransportPublicKey "test-transport-key" Binding.localAlternativeId
+        signingHistory <-
+          if not checkpointed then pure signing
+          else do
+            payload <- case readJSON (unwrap signing).encryptedDelta of
+              Left errors -> liftEffect $ Exception.throwException $ Exception.error $ show errors
+              Right object -> pure object
+            signDelta $ writeJSON $
+              Object.insert "historyCheckpoint"
+                (write { beforeValues: ([] :: Array Value), winner: signing })
+                (Object.insert "deltaFormatVersion" (write 3) payload)
+        lift $ for_ [ filling, transportFilling, signingHistory, transport ] storeDeltaFromSignedDelta
+        input <- AA.get
+        Transaction output <- lift $ addPublicKeysToTransaction $
+          over Transaction (\t -> t { deltas = [ DeltaInTransaction { users: [], delta: transport } ] }) input
+        liftAff case EM.lookup localAuthor output.publicKeys of
+          Nothing -> assert "The author needs a verification bundle" false
+          Just info -> do
+            for_ [ signingHistory, transport, filling, transportFilling, Binding.roleDelta Binding.userId, Binding.membershipDelta Binding.userId, Binding.roleDelta Binding.localAlternativeId, Binding.membershipDelta Binding.localAlternativeId ] \delta ->
+              assert "Both key histories must retain their signatures and authority evidence" $ elem delta info.deltas
+            assert "Unrelated private properties must not be disclosed" $ not $ elem Binding.visiblePropertyDelta info.deltas
+            assert "Unrelated private roles must not be disclosed" $ not $ elem (Binding.roleDelta Binding.hiddenId) info.deltas
 
   for_ [ false, true ] \known ->
     for_ [ localAuthor, publicAuthor ] \bundleAuthor ->

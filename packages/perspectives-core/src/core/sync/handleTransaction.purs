@@ -27,7 +27,7 @@ import Control.Monad.Error.Class (catchError, throwError, try)
 import Control.Monad.Except (lift, runExcept, runExceptT)
 import Control.Monad.State (StateT, gets, modify, runStateT) as ST
 import Crypto.Subtle.Key.Types (CryptoKey)
-import Data.Array (any, catMaybes, concat, filter, filterA, findMap, foldl, fromFoldable, last, null, nub, sort, sortBy)
+import Data.Array (any, catMaybes, concat, filter, filterA, findMap, foldl, fromFoldable, last, null, nub, partition, sort, sortBy)
 import Data.Either (Either(..))
 import Data.Foldable (for_)
 import Data.FoldableWithIndex (forWithIndex_)
@@ -53,7 +53,7 @@ import Perspectives.Checking.PropertyProvenance (refutedPropertyProvenance)
 import Perspectives.ContextAndRole (defaultContextRecord, defaultRolRecord, getNextRolIndex)
 import Perspectives.CoreTypes (MonadPerspectivesTransaction, removeInternally, (###=), (###>>), (##=), (##>), (##>>))
 import Perspectives.Data.EncodableMap as ENCMAP
-import Perspectives.Deltas (addCorrelationIdentifiersToTransactie, addCreatedContextToTransaction, addCreatedRoleToTransaction, deltaTypeSortPriority, orderWithinResourceKeys)
+import Perspectives.Deltas (addCorrelationIdentifiersToTransactie, addCreatedContextToTransaction, addCreatedRoleToTransaction, deltaTypeSortPriority, orderWithinResourceKeys, sortSignedDeltas)
 import Perspectives.DependencyTracking.Dependency (findRoleRequests)
 import Perspectives.DomeinCache (retrieveDomeinFile)
 import Perspectives.Error.Pretty (renderPerspectivesError, renderPerspectivesWarning)
@@ -780,7 +780,16 @@ executeTransaction' verifiedKeys original t@(TransactionForPeer { deltas, public
   -- Add all public key information (possibly leading to more TheWorld$PerspectivesUsers instances).
   -- Key deltas are executed directly (not through executeDeltaWithVersionTracking),
   -- so persist them explicitly in the DeltaStore first.
-  for_ (unwrap publicKeys) \{ deltas: keyDeltas } -> void $ for keyDeltas \s@(SignedDelta { author, encryptedDelta }) -> do
+  let
+    keyDeltas = sortSignedDeltas $ nub $ concat $ map _.deltas $ fromFoldable $ ENCMAP.values publicKeys
+    { yes: keyProperties, no: evidence } = partition
+      ( \s -> case parseIncomingDelta (unwrap s).encryptedDelta of
+          Right (RolePropertyEnvelope _) -> true
+          _ -> false
+      )
+      keyDeltas
+  -- Complete binding histories, including rebindings after removals, must precede key authorization.
+  for_ (evidence <> keyProperties) \s@(SignedDelta { author, encryptedDelta }) -> do
     let
       origin = case parseIncomingDelta encryptedDelta of
         Right (RolePropertyEnvelope (RolePropertyDelta { id, property }))

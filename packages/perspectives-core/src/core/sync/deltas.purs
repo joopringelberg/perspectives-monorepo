@@ -417,35 +417,45 @@ addDeltaWithStorage shouldStore (DeltaInTransaction deltarecord@{ users, delta }
 -- | Stored exports and forwarded writes need the same evidence as newly signed writes.
 -- | Checkpoints retain the original winner's signed provenance.
 addPropertyAuthorityForDelta :: Array RoleInstance -> SignedDelta -> MonadPerspectivesTransaction Unit
-addPropertyAuthorityForDelta users (SignedDelta { encryptedDelta }) =
+addPropertyAuthorityForDelta users delta = do
+  records <- lift $ propertyAuthorityForDelta delta
+  when (not $ null records) $ addStoredDeltas users records
+
+propertyAuthorityForDelta :: SignedDelta -> MonadPerspectives (Array DeltaStoreRecord)
+propertyAuthorityForDelta (SignedDelta { encryptedDelta }) =
   case checkpoint encryptedDelta of
-    Just { winner } -> addPropertyAuthorityForDelta users winner
+    Just { winner } -> propertyAuthorityForDelta winner
     Nothing -> case readJSON encryptedDelta of
       Left errors -> throwError $ error $ "Cannot read outgoing property provenance: " <> show errors
-      Right ({ provenance: Nothing } :: { provenance :: Maybe Foreign }) -> pure unit
+      Right ({ provenance: Nothing } :: { provenance :: Maybe Foreign }) -> pure []
       Right _ -> case parseIncomingDelta encryptedDelta of
         Left message -> throwError $ error $ "Cannot collect outgoing property authority: " <> message
         Right (RolePropertyEnvelope propertyDelta) -> do
-          storageSchemes <- lift $ AA.gets _.typeToStorage
-          RolePropertyDelta { id, provenance } <- lift $ addResourceSchemes storageSchemes propertyDelta
-          for_ provenance (addPropertyAuthorityBundle users id)
-        Right _ -> pure unit
+          storageSchemes <- AA.gets _.typeToStorage
+          RolePropertyDelta { id, provenance } <- addResourceSchemes storageSchemes propertyDelta
+          case provenance of
+            Nothing -> pure []
+            Just proof -> propertyAuthorityRecords id proof
+        Right _ -> pure []
 
 -- | Only construction and binding evidence is disclosed, never the properties of
 -- | the author's private context. Missing evidence must not silently produce an incomplete export.
 addPropertyAuthorityBundle :: Array RoleInstance -> RoleInstance -> PropertyProvenance -> MonadPerspectivesTransaction Unit
 addPropertyAuthorityBundle users storage provenance = do
-  records <- lift do
-    subjectChain <- fillerChain (const false) provenance.subjectInstance
-    objectChain <- fillerChain (_ == storage) provenance.objectInstance
-    let bindings = nub $ subjectChain.bindings <> objectChain.bindings
-    roleRecords <- for (nub $ subjectChain.roles <> objectChain.roles) \role -> do
-      construction <- getRoleConstructionHistory role
-      filling <- if elem role bindings then getDeltasForResource (unwrap role <> "#binding") else pure []
-      pure $ construction <> filling
-    contextRecords <- getContextConstructionHistory provenance.evaluationContext
-    pure $ nubByEq (\(DeltaStoreRecord a) (DeltaStoreRecord b) -> a._id == b._id) (concat roleRecords <> contextRecords)
+  records <- lift $ propertyAuthorityRecords storage provenance
   addStoredDeltas users records
+
+propertyAuthorityRecords :: RoleInstance -> PropertyProvenance -> MonadPerspectives (Array DeltaStoreRecord)
+propertyAuthorityRecords storage provenance = do
+  subjectChain <- fillerChain (const false) provenance.subjectInstance
+  objectChain <- fillerChain (_ == storage) provenance.objectInstance
+  let bindings = nub $ subjectChain.bindings <> objectChain.bindings
+  roleRecords <- for (nub $ subjectChain.roles <> objectChain.roles) \role -> do
+    construction <- getRoleConstructionHistory role
+    filling <- if elem role bindings then getDeltasForResource (unwrap role <> "#binding") else pure []
+    pure $ construction <> filling
+  contextRecords <- getContextConstructionHistory provenance.evaluationContext
+  pure $ nubByEq (\(DeltaStoreRecord a) (DeltaStoreRecord b) -> a._id == b._id) (concat roleRecords <> contextRecords)
   where
   fillerChain :: (RoleInstance -> Boolean) -> RoleInstance -> MonadPerspectives { roles :: Array RoleInstance, bindings :: Array RoleInstance }
   fillerChain stop = go { roles: [], bindings: [] }
@@ -522,7 +532,11 @@ addPublicKeysToTransaction (Transaction tr@{ deltas }) = do
     -- Get property deltas for the public key property.
     pkPropertyDeltas <- getDeltasForResource (unwrap roleInstanceId <> "#" <> unwrap (EnumeratedPropertyType perspectivesUsersPublicKey))
     transportPkPropertyDeltas <- getDeltasForResource (unwrap roleInstanceId <> "#" <> unwrap (EnumeratedPropertyType perspectivesUsersTransportPublicKey))
-    let allDeltas = map (\(DeltaStoreRecord { signedDelta }) -> signedDelta) (creationDeltas <> pkPropertyDeltas <> transportPkPropertyDeltas)
+    authority <- concat <$> for (pkPropertyDeltas <> transportPkPropertyDeltas)
+      (\(DeltaStoreRecord { signedDelta }) -> propertyAuthorityForDelta signedDelta)
+    let
+      allDeltas = nub $ map (\(DeltaStoreRecord { signedDelta }) -> signedDelta)
+        (creationDeltas <> authority <> pkPropertyDeltas <> transportPkPropertyDeltas)
     case head $ rol_property authorRole (EnumeratedPropertyType perspectivesUsersPublicKey), head $ rol_property authorRole (EnumeratedPropertyType perspectivesUsersTransportPublicKey) of
       Just (Value key), Just (Value transportKey) -> pure $ Just { key, transportKey, deltas: allDeltas }
       Nothing, _ -> logPerspectivesError (NoPublicKeyForAuthor (unwrap roleInstanceId)) *> pure Nothing
@@ -569,14 +583,19 @@ deltaTypeSortPriority dt
 -- | Deltas whose type cannot be determined are placed at the end.
 -- | Finally, within each resource key the deltas are put in version order (see orderWithinResourceKeys).
 sortTransactionDeltas :: Array DeltaInTransaction -> Array DeltaInTransaction
-sortTransactionDeltas = orderWithinResourceKeys (\(DeltaInTransaction { delta: SignedDelta { encryptedDelta } }) -> resourceSlot encryptedDelta)
-  <<< sortBy compareDeltaInTransaction
+sortTransactionDeltas = sortDeltasBy (\(DeltaInTransaction { delta: SignedDelta { encryptedDelta } }) -> encryptedDelta)
+
+sortSignedDeltas :: Array SignedDelta -> Array SignedDelta
+sortSignedDeltas = sortDeltasBy (_.encryptedDelta <<< unwrap)
+
+sortDeltasBy :: forall a. (a -> String) -> Array a -> Array a
+sortDeltasBy text = orderWithinResourceKeys (resourceSlot <<< text)
+  <<< sortBy compareDeltas
   where
-  compareDeltaInTransaction :: DeltaInTransaction -> DeltaInTransaction -> Ordering
-  compareDeltaInTransaction
-    (DeltaInTransaction { delta: SignedDelta { encryptedDelta: d1 } })
-    (DeltaInTransaction { delta: SignedDelta { encryptedDelta: d2 } }) =
+  compareDeltas left right =
     let
+      d1 = text left
+      d2 = text right
       mInfo1 = extractDeltaInfo d1
       mInfo2 = extractDeltaInfo d2
       priority1 = maybe 99 (\i -> deltaTypeSortPriority i.deltaType) mInfo1

@@ -80,6 +80,15 @@ theSuite = suite "Predefined context scaffolding" do
       let deltas = scaffolding (PerspectivesUser "historical") id
       equal deltas (unwrap $ withoutPredefinedContextScaffolding $ peerTransaction deltas).deltas
 
+  test "omits private container scaffolding inside verification bundles but retains their witnesses" do
+    let
+      witness = Binding.roleDelta Binding.userId
+      info = Verification.bundle { deltas = scaffolding (PerspectivesUser "def:#local") "TheSocialEnvironment" <> [ witness ] }
+      TransactionForPeer result = withoutPredefinedContextScaffolding $ Verification.transaction
+        [ Binding.visiblePropertyDelta ]
+        (EM.singleton (PerspectivesUser "def:#local") info)
+    equal (Just [ witness ]) (_.deltas <$> EM.lookup (PerspectivesUser "def:#local") result.publicKeys)
+
   test "recognizes format-5 scaffolding for both predefined contexts" do
     for_ [ "TheWorld", "TheSocialEnvironment" ] \id -> do
       let

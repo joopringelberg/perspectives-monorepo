@@ -142,7 +142,11 @@ addToTransactionForPeer d (TransactionForPeer r@{ deltas }) = TransactionForPeer
 withoutPredefinedContextScaffolding :: TransactionForPeer -> TransactionForPeer
 withoutPredefinedContextScaffolding (TransactionForPeer r) =
   removeUnusedPublicKeys $ TransactionForPeer r
-    { deltas = filter (not <<< isPredefinedContextScaffolding <<< _.encryptedDelta <<< unwrap) r.deltas }
+    { deltas = retained r.deltas
+    , publicKeys = map (\info -> info { deltas = retained info.deltas }) r.publicKeys
+    }
+  where
+  retained = filter (not <<< isPredefinedContextScaffolding <<< _.encryptedDelta <<< unwrap)
 
 removeUnusedPublicKeys :: TransactionForPeer -> TransactionForPeer
 removeUnusedPublicKeys (TransactionForPeer r) =

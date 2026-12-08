@@ -783,6 +783,18 @@ The receiver (`authorizePropertyDelta`) then decides:
    self-declared `subject` type; this remains a documented gap until provenance
    is mandatory.
 
+Identity-key bundles include the same construction and binding evidence required
+by their retained key writes' signed provenance, including checkpoint winners.
+This evidence is collected without changing the signed writes and without
+exporting unrelated properties. Peer delivery filters predefined
+TheWorld/TheSocialEnvironment container scaffolding from both the ordinary deltas
+and key bundles; the required Persons roles and their bindings are retained.
+The receiver merges and deduplicates all verified key-bundle deltas, orders them
+by the normal construction/resource-history rules, and replays all construction
+and binding histories before any key properties. Thus a key write authored by
+`TheWorld$Initializer = me` can be checked against its author's Persons witness
+before the ordinary transaction deltas are processed.
+
 Verified identity-key bootstrap replay is logged at `Debug`, not `Warn`, when
 provenance is absent. This origin is assigned only while replaying the verified
 `publicKeys` bundle, for `PublicKey` or `TransportPublicKey` writes to the signed
