@@ -7,6 +7,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
+export const TCP_RESOURCE_VERSIONS_TABLE = 'perspectives_tcp_resource_versions';
+
 // ---------------------------------------------------------------------------
 // Column configuration
 // ---------------------------------------------------------------------------
@@ -131,6 +133,10 @@ export interface RabbitMQConfig {
    * Defaults to `cuid` when omitted.
    */
   routingKey?: string;
+  /** Dead-letter exchange for messages rejected without requeue after processing failure. */
+  deadLetterExchange?: string;
+  /** Optional routing key used when publishing rejected messages to the dead-letter exchange. */
+  deadLetterRoutingKey?: string;
   /**
    * How many unacknowledged messages the broker will send at once.
    * Defaults to 10.
@@ -243,6 +249,14 @@ export function validateConfig(config: TCPConfig): void {
     throw new Error('config.rabbitmq.url is required');
   }
   if (
+    config.rabbitmq.deadLetterRoutingKey &&
+    !config.rabbitmq.deadLetterExchange
+  ) {
+    throw new Error(
+      'config.rabbitmq.deadLetterRoutingKey requires deadLetterExchange',
+    );
+  }
+  if (
     typeof config.transport?.recipientId !== 'string' ||
     config.transport.recipientId.trim() === ''
   ) {
@@ -274,5 +288,16 @@ export function validateConfig(config: TCPConfig): void {
   }
   if (!Array.isArray(config.schema?.tables)) {
     throw new Error('config.schema.tables must be an array');
+  }
+  if (
+    config.schema.tables.some(
+      (table) =>
+        typeof table.name === 'string' &&
+        table.name.toLowerCase() === TCP_RESOURCE_VERSIONS_TABLE,
+    )
+  ) {
+    throw new Error(
+      `schema.tables cannot use reserved table "${TCP_RESOURCE_VERSIONS_TABLE}"`,
+    );
   }
 }

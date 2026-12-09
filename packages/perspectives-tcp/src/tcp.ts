@@ -34,6 +34,7 @@ export class TCP {
   private amqp: AMQPClient;
   private schemaGenerator: SchemaGenerator;
   private transportPrivateKeys: KeyObject[] = [];
+  private messageProcessing: Promise<void> = Promise.resolve();
 
   constructor(config: TCPConfig) {
     this.config = config;
@@ -94,7 +95,15 @@ export class TCP {
   // Message handling
   // -------------------------------------------------------------------------
 
-  private async onMessage(rawJson: string): Promise<void> {
+  private onMessage(rawJson: string): Promise<void> {
+    const processing = this.messageProcessing.then(() =>
+      this.processMessage(rawJson),
+    );
+    this.messageProcessing = processing.catch(() => undefined);
+    return processing;
+  }
+
+  private async processMessage(rawJson: string): Promise<void> {
     const transaction = decryptTransactionMessage(
       rawJson,
       this.config.transport.recipientId,

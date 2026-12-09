@@ -103,8 +103,28 @@ export async function processTransaction(
       }
 
       logger.debug(`  delta[${i}]: ${tagged.kind} from "${signedDelta.author}"`);
+      const versionKey = JSON.stringify([
+        options.universeEpoch,
+        tagged.delta.resourceKey,
+      ]);
+      const currentVersion = await transactionDb.getResourceVersion(
+        versionKey,
+      );
+      if (
+        currentVersion !== null &&
+        tagged.delta.resourceVersion <= currentVersion
+      ) {
+        logger.debug(
+          `Skipping already projected resource version ${tagged.delta.resourceVersion} for "${tagged.delta.resourceKey}" (current=${currentVersion})`,
+        );
+        continue;
+      }
 
       await dispatchDelta(tagged, transactionDb, options.tables, options.nameMap);
+      await transactionDb.setResourceVersion(
+        versionKey,
+        tagged.delta.resourceVersion,
+      );
     }
   });
 }

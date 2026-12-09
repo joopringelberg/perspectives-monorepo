@@ -66,13 +66,20 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
 * [`processTransaction`](src/transaction/processor.ts) rejects malformed or
   unsupported deltas. SQL writes for a delivered message are applied in one
   database transaction; a failure rolls the projection back and nacks the
-  AMQP message without requeue. Configure a dead-letter exchange to retain
-  rejected messages. This does not make message delivery and SQL persistence
-  distributed-transaction atomic.
+  AMQP message without requeue. Set `rabbitmq.deadLetterExchange` to retain
+  rejected messages (and optionally set `deadLetterRoutingKey`). This does not
+  make message delivery and SQL persistence distributed-transaction atomic.
 * The TCP is deliberately a **best-effort projection** of received data, not a
   PDR replica: it does not request history or reconstruct data missed before it
   started or while it was unavailable. The SQL output represents received
   claims, not independently authorized or complete Universe state.
+* The TCP keeps an internal `perspectives_tcp_resource_versions` table and
+  tracks the highest projected version per universe epoch and resource key.
+  Message processing is serialized within one process. Run only one TCP
+  consumer against a given projection database; this local serialization is
+  not a distributed lock. Version filtering prevents straightforward duplicate
+  and stale redelivery, but does not implement PDR conflict resolution, detect
+  every missing version, or recover messages that never reached the TCP.
 * The TCP accepts the data publishers send; it does not enforce PDR property
   authorization. It may therefore ignore **property authorization provenance**
   and authority evidence for reporting. In a PDR, the signed witness and associated
@@ -112,22 +119,25 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
    trust boundary: embedded keys do not establish ownership. Restrict broker
    access and treat SQL rows as unverified claims.
 4. **Build the best-effort projection (partially implemented).** The TCP maps
-   configured delta operations into SQL and applies each delivered message
-   atomically. Persist resource versions and transaction/delta identifiers so
-   duplicate and reordered delivery is safe. Relative add/remove operations and
-   late conflict winners need more than simple last-write-wins SQL updates.
-   Do not claim PDR convergence, full history, or repair of data not delivered.
-5. **Make failures observable (partially implemented).** SQL failures now roll
+   configured delta operations into SQL, persists the highest projected
+   resource version, skips duplicates/stale versions, and applies each message
+   atomically. Message handling is serialized within one TCP process. This
+   does not provide distributed locking, PDR conflict resolution, or complete
+   gap detection. Relative add/remove operations and late conflict winners
+   need more than simple last-write-wins SQL updates. Do not claim PDR
+   convergence, full history, or repair of data not delivered.
+5. **Make failures observable (partially implemented).** SQL failures roll
    back the message's database transaction and propagate to AMQP rejection
-   without requeue; configure a RabbitMQ dead-letter exchange to capture it.
-   Message delivery and SQL persistence are not a distributed transaction, so
-   crash windows and poison-message operations still need explicit handling.
+   without requeue. Configure `rabbitmq.deadLetterExchange` to retain rejected
+   messages. Message delivery and SQL persistence are not a distributed
+   transaction, so crash windows and poison-message operations still need
+   explicit handling.
 6. **Test against the PDR (partially implemented).** The built-in Node tests
    cover envelope decryption, epoch checks, rotation fallback, history-request
-   handling and basic delta parsing. Add PDR fixtures for all delta families,
-   validated checkpoints, duplicate/reordered messages, transaction failure
-   and restart behavior. Compare only the documented best-effort projection,
-   not full replica state.
+   handling, basic delta parsing, SQL rollback, and duplicate/stale resource
+   versions. Add PDR fixtures for all delta families, validated checkpoints,
+   missing-version handling, and restart/recovery behavior. Compare only the
+   documented best-effort projection, not full replica state.
 
 ---
 
@@ -253,6 +263,8 @@ Copy `config.example.json` to `config.json` and edit it:
 | `rabbitmq.exchange` | | Topic exchange name. Default: `amq.topic` |
 | `rabbitmq.queue` | | Queue name. Default: `cuid` |
 | `rabbitmq.routingKey` | | Routing key. Default: `cuid` |
+| `rabbitmq.deadLetterExchange` | | Exchange for messages rejected without requeue; the exchange must already exist. Existing queues must be migrated to matching dead-letter arguments before enabling this option. |
+| `rabbitmq.deadLetterRoutingKey` | | Optional routing key for dead-lettered messages; requires `deadLetterExchange`. |
 | `rabbitmq.prefetch` | | Consumer prefetch count. Default: `10` |
 | `rabbitmq.reconnectDelayMs` | | Reconnect delay in ms. Default: `5000` |
 | `database.client` | ✓ | Knex client name (see table above) |

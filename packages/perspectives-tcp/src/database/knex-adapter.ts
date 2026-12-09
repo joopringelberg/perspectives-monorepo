@@ -4,8 +4,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // END LICENSE
 
+import { createHash } from 'crypto';
 import knex, { Knex } from 'knex';
-import { DatabaseConfig, TableConfig, ColumnConfig } from '../config';
+import {
+  DatabaseConfig,
+  TableConfig,
+  ColumnConfig,
+  TCP_RESOURCE_VERSIONS_TABLE,
+} from '../config';
 import { DatabaseAdapter, primaryKeyColumn } from './adapter';
 import { logger } from '../logger';
 
@@ -45,6 +51,48 @@ export class KnexAdapter implements DatabaseAdapter {
     );
   }
 
+  async getResourceVersion(resourceKey: string): Promise<number | null> {
+    const hash = hashResourceKey(resourceKey);
+    const row = await this.db(TCP_RESOURCE_VERSIONS_TABLE)
+      .where({ resource_key_hash: hash })
+      .first();
+    if (!row) return null;
+    if (row.resource_key !== resourceKey) {
+      throw new Error('Resource-key hash collision in TCP projection state');
+    }
+    const version = Number(row.resource_version);
+    if (!Number.isSafeInteger(version) || version < 0) {
+      throw new Error('Invalid resource version in TCP projection state');
+    }
+    return version;
+  }
+
+  async setResourceVersion(resourceKey: string, version: number): Promise<void> {
+    if (!Number.isSafeInteger(version) || version < 0) {
+      throw new Error('Cannot persist an invalid TCP resource version');
+    }
+    const hash = hashResourceKey(resourceKey);
+    const existing = await this.db(TCP_RESOURCE_VERSIONS_TABLE)
+      .where({ resource_key_hash: hash })
+      .first();
+    if (existing) {
+      if (existing.resource_key !== resourceKey) {
+        throw new Error('Resource-key hash collision in TCP projection state');
+      }
+      if (Number(existing.resource_version) < version) {
+        await this.db(TCP_RESOURCE_VERSIONS_TABLE)
+          .where({ resource_key_hash: hash })
+          .update({ resource_version: version });
+      }
+      return;
+    }
+    await this.db(TCP_RESOURCE_VERSIONS_TABLE).insert({
+      resource_key_hash: hash,
+      resource_key: resourceKey,
+      resource_version: version,
+    });
+  }
+
   // -------------------------------------------------------------------------
   // Schema
   // -------------------------------------------------------------------------
@@ -73,6 +121,14 @@ export class KnexAdapter implements DatabaseAdapter {
           }
         }
       }
+    }
+
+    if (!(await this.db.schema.hasTable(TCP_RESOURCE_VERSIONS_TABLE))) {
+      await this.db.schema.createTable(TCP_RESOURCE_VERSIONS_TABLE, (table) => {
+        table.string('resource_key_hash', 64).primary();
+        table.text('resource_key').notNullable();
+        table.integer('resource_version').notNullable();
+      });
     }
 
     // Pass 2: add foreign key constraints now that all tables exist
@@ -230,6 +286,10 @@ export class KnexAdapter implements DatabaseAdapter {
 // ---------------------------------------------------------------------------
 // Helper – detect unique-constraint errors across database backends
 // ---------------------------------------------------------------------------
+
+function hashResourceKey(resourceKey: string): string {
+  return createHash('sha256').update(resourceKey, 'utf8').digest('hex');
+}
 
 function isUniqueConstraintError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;

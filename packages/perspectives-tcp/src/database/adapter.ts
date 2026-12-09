@@ -25,6 +25,12 @@ export interface DatabaseAdapter {
    */
   transaction<T>(work: (transaction: DatabaseAdapter) => Promise<T>): Promise<T>;
 
+  /** Highest resource version already projected by this TCP, or null if unseen. */
+  getResourceVersion(resourceKey: string): Promise<number | null>;
+
+  /** Persist a resource version in the current database transaction. */
+  setResourceVersion(resourceKey: string, version: number): Promise<void>;
+
   /**
    * Apply the schema (create tables if absent).
    * Called once at startup.
