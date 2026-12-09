@@ -5,9 +5,10 @@
 The TCP is a Node.js server application that receives Perspectives transactions over RabbitMQ (AMQP) and stores the data in a relational database. The resulting database can be queried with any standard reporting tool (Power BI, Metabase, Grafana, etc.).
 
 > **Compatibility:** The TCP can now decrypt current encrypted transaction
-> envelopes and check their configured epochs. Modern delta-family and
-> projection semantics are not yet fully validated or implemented, so this is
-> not yet a complete compatibility claim.
+> envelopes and validate supported delta metadata. It applies supported
+> projections atomically per message, but checkpoint authenticity, ordering,
+> duplicate/version tracking, and restart recovery are not implemented. This is
+> not a claim of PDR-equivalent replication.
 
 ## Modern transaction migration
 
@@ -63,9 +64,11 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
   [versioned deltas](../perspectives-core/src/core/sync/versionedDelta.purs)
   and [the receiver algorithm](../perspectives-core/docsources/delta-ordering.md#42-processing-sequence).
 * [`processTransaction`](src/transaction/processor.ts) rejects malformed or
-  unsupported deltas, but catches individual SQL errors. It can therefore
-  return successfully and cause an AMQP acknowledgement after only part of a
-  transaction was projected. Delivery and SQL updates are not atomic.
+  unsupported deltas. SQL writes for a delivered message are applied in one
+  database transaction; a failure rolls the projection back and nacks the
+  AMQP message without requeue. Configure a dead-letter exchange to retain
+  rejected messages. This does not make message delivery and SQL persistence
+  distributed-transaction atomic.
 * The TCP is deliberately a **best-effort projection** of received data, not a
   PDR replica: it does not request history or reconstruct data missed before it
   started or while it was unavailable. The SQL output represents received
@@ -97,36 +100,34 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
    AES-GCM/RSA-OAEP envelope, checks matching outer/inner metadata and epochs,
    and ignores encrypted history requests. Retaining previous private keys
    supports in-flight messages during operator-managed rotation.
-2. **Complete delta validation.** The parser now requires current format/family
+2. **Validate delta metadata (partially implemented).** The parser requires current format/family
    markers, supported reader versions, matching universe and causal epochs,
    resource metadata and a structurally valid causal stamp. It recognizes
-   format-3 property checkpoints, but does not verify their certificate/winner
-   or the full family-specific payload constraints. Complete this validation
-   before treating the projection as operationally reliable.
-3. **Clarify authentication policy.** The current optional signature verifier
-   is permissive and an embedded public key does not establish identity.
-   Because the TCP's contract is to accept publisher claims, document the
-   broker/network trust boundary rather than implying PDR authorization.
-   If message authorship verification is desired, implement fail-closed
-   signature verification and a key trust/rotation policy separately.
-4. **Build the best-effort projection.** Decide and document the projection's
-   supported delta operations and property cardinality. Persist enough
-   deduplication/version state to make redelivery safe; do not claim PDR
-   convergence, full history, or repair of data not delivered. In particular,
-   relative add/remove operations and late conflict winners need more than
-   simple last-write-wins SQL updates.
-5. **Make failures observable.** Apply each transaction atomically where
-   practical and acknowledge after commit. The current processor catches
-   per-delta database errors and may acknowledge partial projections; change
-   this behavior or expose a durable error/dead-letter path before relying on
-   the output operationally.
-6. **Test against the PDR.** Current tests cover crypto-envelope decryption,
-   epoch checks, rotation fallback, history-request handling and basic current
-   delta parsing. Add PDR fixtures for all delta families, validated
-   checkpoints, duplicate/reordered messages, transaction failure and restart
-   behavior. Compare only the documented best-effort projection, not full
-   replica state. The TCP previously had no test suite; focused Node tests now
-   use the built-in test runner.
+   format-3 property checkpoints, but does not verify checkpoint certificates
+   or winners and does not enforce all family-specific payload constraints.
+   Validate those before treating the projection as operationally reliable.
+3. **Authentication policy (documented).** The TCP intentionally accepts
+   publisher claims and does not authenticate publisher identity or enforce
+   PDR property authorization. The optional `verifySignatures` setting is not a
+   trust boundary: embedded keys do not establish ownership. Restrict broker
+   access and treat SQL rows as unverified claims.
+4. **Build the best-effort projection (partially implemented).** The TCP maps
+   configured delta operations into SQL and applies each delivered message
+   atomically. Persist resource versions and transaction/delta identifiers so
+   duplicate and reordered delivery is safe. Relative add/remove operations and
+   late conflict winners need more than simple last-write-wins SQL updates.
+   Do not claim PDR convergence, full history, or repair of data not delivered.
+5. **Make failures observable (partially implemented).** SQL failures now roll
+   back the message's database transaction and propagate to AMQP rejection
+   without requeue; configure a RabbitMQ dead-letter exchange to capture it.
+   Message delivery and SQL persistence are not a distributed transaction, so
+   crash windows and poison-message operations still need explicit handling.
+6. **Test against the PDR (partially implemented).** The built-in Node tests
+   cover envelope decryption, epoch checks, rotation fallback, history-request
+   handling and basic delta parsing. Add PDR fixtures for all delta families,
+   validated checkpoints, duplicate/reordered messages, transaction failure
+   and restart behavior. Compare only the documented best-effort projection,
+   not full replica state.
 
 ---
 

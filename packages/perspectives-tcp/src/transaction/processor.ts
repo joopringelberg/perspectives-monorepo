@@ -80,37 +80,33 @@ export async function processTransaction(
     `Processing transaction from "${author}" at ${timeStamp} (${deltas.length} deltas)`,
   );
 
-  for (let i = 0; i < deltas.length; i++) {
-    const signedDelta = deltas[i];
-    if (options.verifySignatures) {
-      const valid = await verifySignature(signedDelta, publicKeys);
-      if (!valid) {
-        logger.warn(
-          `Signature verification failed for delta by "${signedDelta.author}" – skipping`,
-        );
-        continue;
+  await db.transaction(async (transactionDb) => {
+    for (let i = 0; i < deltas.length; i++) {
+      const signedDelta = deltas[i];
+      if (options.verifySignatures) {
+        const valid = await verifySignature(signedDelta, publicKeys);
+        if (!valid) {
+          throw new Error(
+            `Signature verification failed for delta by "${signedDelta.author}"`,
+          );
+        }
       }
-    }
 
-    const tagged = parseDelta(
-      signedDelta.encryptedDelta,
-      options.universeEpoch,
-      options.causalEpoch,
-      signedDelta.author,
-    );
-    if (!tagged) {
-      throw new Error(`Could not parse current-format delta from author "${signedDelta.author}"`);
-    }
+      const tagged = parseDelta(
+        signedDelta.encryptedDelta,
+        options.universeEpoch,
+        options.causalEpoch,
+        signedDelta.author,
+      );
+      if (!tagged) {
+        throw new Error(`Could not parse current-format delta from author "${signedDelta.author}"`);
+      }
 
-    logger.debug(`  delta[${i}]: ${tagged.kind} from "${signedDelta.author}"`);
+      logger.debug(`  delta[${i}]: ${tagged.kind} from "${signedDelta.author}"`);
 
-    try {
-      await dispatchDelta(tagged, db, options.tables, options.nameMap);
-    } catch (err) {
-      logger.error(`Error processing ${tagged.kind} delta:`, err);
-      // Continue with remaining deltas rather than aborting the transaction
+      await dispatchDelta(tagged, transactionDb, options.tables, options.nameMap);
     }
-  }
+  });
 }
 
 // ---------------------------------------------------------------------------

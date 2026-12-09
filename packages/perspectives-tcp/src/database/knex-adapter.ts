@@ -23,14 +23,26 @@ import { logger } from '../logger';
  */
 export class KnexAdapter implements DatabaseAdapter {
   private db: Knex;
+  private config: DatabaseConfig;
 
-  constructor(config: DatabaseConfig) {
-    this.db = knex({
-      client: config.client,
-      connection: config.connection,
-      searchPath: config.searchPath,
-      useNullAsDefault: true, // required for SQLite
-    } as Knex.Config);
+  constructor(config: DatabaseConfig, transaction?: Knex.Transaction) {
+    this.config = config;
+    this.db =
+      transaction ??
+      knex({
+        client: config.client,
+        connection: config.connection,
+        searchPath: config.searchPath,
+        useNullAsDefault: true, // required for SQLite
+      } as Knex.Config);
+  }
+
+  async transaction<T>(
+    work: (transaction: DatabaseAdapter) => Promise<T>,
+  ): Promise<T> {
+    return this.db.transaction(async (trx) =>
+      work(new KnexAdapter(this.config, trx)),
+    );
   }
 
   // -------------------------------------------------------------------------

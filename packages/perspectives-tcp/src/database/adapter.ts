@@ -20,6 +20,12 @@ import { TableConfig, ColumnConfig } from '../config';
  */
 export interface DatabaseAdapter {
   /**
+   * Run all callback operations atomically. Rejects and rolls back when the
+   * callback fails; resolves only after the transaction commits.
+   */
+  transaction<T>(work: (transaction: DatabaseAdapter) => Promise<T>): Promise<T>;
+
+  /**
    * Apply the schema (create tables if absent).
    * Called once at startup.
    */
