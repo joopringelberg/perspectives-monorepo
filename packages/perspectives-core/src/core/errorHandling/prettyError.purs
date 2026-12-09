@@ -234,12 +234,17 @@ humanizePerspectivesWarning w = case w of
     role' <- toReadable role
     receivers' <- traverse toReadable receivers
     pure (PropertyProvenanceUnverifiable author' perspective properties' role' receivers')
-  PropertyProvenanceBindingUnverifiable author perspective properties role receivers -> do
+  PropertyProvenanceBindingUnverifiable author perspective properties dependency role receivers -> do
     author' <- toReadable author
     properties' <- traverse toReadable properties
     role' <- toReadable role
-    receivers' <- traverse toReadable receivers
-    pure (PropertyProvenanceBindingUnverifiable author' perspective properties' role' receivers')
+    receivers' <- traverse
+      ( \reader -> do
+          role' <- toReadable reader.role
+          pure $ reader { role = role' }
+      )
+      receivers
+    pure (PropertyProvenanceBindingUnverifiable author' perspective properties' dependency role' receivers')
   PropertyProvenanceInstallationContext author perspective properties context receivers -> do
     author' <- toReadable author
     properties' <- traverse toReadable properties
