@@ -33,6 +33,7 @@ module Perspectives.Lsp.Diagnostics
   , errorInfo
   , error2Diagnostic
   , warning2Diagnostic
+  , provenanceWarning2Diagnostic
   , arcPosition2LspPosition
   , positions2Range
   , class GenericErrorInfo
@@ -45,14 +46,17 @@ module Perspectives.Lsp.Diagnostics
 
 import Prelude
 
-import Data.Array (filter, head, last)
+import Data.Array (elem, filter, head, last, null)
 import Data.Generic.Rep (class Generic, Argument(..), Constructor(..), NoArguments, Product(..), Sum(..), from)
 import Data.Maybe (Maybe(..), maybe)
+import Data.Nullable (Nullable, notNull, null) as N
 import Data.Symbol (class IsSymbol, reflectSymbol)
 import Perspectives.Parsing.Arc.Expression.AST (PureLetStep(..))
 import Perspectives.Parsing.Arc.Position (ArcPosition(..))
 import Perspectives.Parsing.Arc.Statement.AST (LetStep(..))
 import Perspectives.Parsing.Messages (PerspectivesError)
+import Perspectives.Representation.TypeIdentifiers (RoleType)
+import Perspectives.Warning (PerspectivesWarning(..), filterProvenanceReceivers, provenanceReceivers)
 import Type.Proxy (Proxy(..))
 
 type ErrorInfo = { name :: String, positions :: Array ArcPosition }
@@ -68,7 +72,14 @@ type Diagnostic =
   , code :: String
   , source :: String
   , message :: String
-  , "data" :: { positions :: Array { line :: Int, column :: Int } }
+  , "data" ::
+      { positions :: Array { line :: Int, column :: Int }
+      , provenance ::
+          N.Nullable
+            { informational :: Boolean
+            , withoutOnlookers :: N.Nullable String
+            }
+      }
   }
 
 -----------------------------------------------------------
@@ -150,7 +161,7 @@ error2Diagnostic e =
     , code: name
     , source: "perspectives-pdr"
     , message: show e
-    , "data": { positions: (\(ArcPosition p) -> p) <$> positions }
+    , "data": { positions: (\(ArcPosition p) -> p) <$> positions, provenance: N.null }
     }
 
 -- | Compiler warnings carry no position; they are shown at the start of the document.
@@ -161,5 +172,27 @@ warning2Diagnostic message =
   , code: "Warning"
   , source: "perspectives-pdr"
   , message
-  , "data": { positions: [] }
+  , "data": { positions: [], provenance: N.null }
   }
+
+-- | Keep the complete warning and supply an independently rendered version for ordinary readers.
+provenanceWarning2Diagnostic :: PerspectivesWarning -> Array RoleType -> Diagnostic
+provenanceWarning2Diagnostic warning onlookers =
+  let
+    diagnostic = warning2Diagnostic (show warning)
+    filtered = filterProvenanceReceivers (\role -> not $ elem role onlookers) warning
+    informational = case warning of
+      CalculatedRoleAuthorityUnverifiable _ _ _ _ _ -> true
+      _ -> false
+  in
+    case provenanceReceivers filtered of
+      Nothing -> diagnostic
+      Just receivers -> diagnostic
+        { "data" =
+            { positions: []
+            , provenance: N.notNull
+                { informational
+                , withoutOnlookers: if null receivers then N.null else N.notNull (show filtered)
+                }
+            }
+        }

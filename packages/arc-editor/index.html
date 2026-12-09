@@ -29,6 +29,10 @@
       <section id="feedbackPanel" aria-label="ArcFeedback">
         <details id="diagnosticsPanel" hidden open>
           <summary>Live diagnostics <span id="diagnosticsCount" class="badge"></span></summary>
+          <div id="diagnosticsFilters">
+            <label><input id="showInformationalProvenance" type="checkbox"> Show informational provenance warnings</label>
+            <label><input id="showOnlookerProvenance" type="checkbox"> Show Onlooker provenance warnings and readers</label>
+          </div>
           <ul id="diagnosticsList"></ul>
         </details>
         <h2>ArcFeedback <span id="feedbackKind" class="badge"></span></h2>

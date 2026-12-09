@@ -67,6 +67,19 @@ The mitigations:
     with counts, in an initially expanded **Live diagnostics** section. This list updates
     on analysis and when navigating between sources, and disappears when there are no
     diagnostics. It is separate from ArcFeedback, which describes the last saved compilation.
+  - Two independent, initially unchecked options control provenance visibility:
+    **Show informational provenance warnings** reveals `CalculatedRoleAuthorityUnverifiable`;
+    **Show Onlooker provenance warnings and readers** reveals receivers whose role
+    can ultimately only be filled by Onlookers, including indirect and calculated roles.
+    A role that also allows ordinary users is not Onlooker-only.
+  - With Onlookers hidden, mixed warnings retain their ordinary readers and their
+    receiving perspective objects. Onlooker-only warnings disappear. The diagnostic
+    count reports how many warnings are hidden; the controls remain accessible when
+    everything is hidden. Changes immediately update both the list and Monaco markers,
+    without recompilation, and apply across sources for the lifetime of the tab.
+  - These are presentation filters: full compiler warnings and saved ArcFeedback are
+    unchanged. An older PDR without receiver metadata still supports the informational
+    filter, but its Onlooker warnings remain visible rather than guessing from names.
 - `textDocument/definition`: for contexts, roles, properties and views, and for the names of indexed contexts and roles (`indexed sys:MySystem`; it jumps to the `indexed` declaration). It works both in the edited model and in installed dependencies.
 - `textDocument/references`: all places where the type under the cursor is declared or referred to, in every document open on the server (the edited model plus the installed models visited so far).
 - `textDocument/completion`: inside the property list of `props (...)` (also `with props (...)`, `without props (...)`), all properties of the object: in a perspective, the object of the perspective (`perspective on X`, or the enclosing role for `perspective of U`); in a screen, the role of the `table`, the `form` or the master/detail section; including those from aspects and the filler restriction. Because a request makes the PDR recompile pending edits, suggestions are not shown while typing: invoke them with Ctrl+Space, or type `(` or `,` in the list.

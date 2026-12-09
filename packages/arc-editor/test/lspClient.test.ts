@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { contextQualifiedRoleName, diagnosticToMarker, DocumentSync, LspClient, MarkerSeverity, modelUriOfSourceUri, type LspDiagnostic } from "../src/lspClient.ts";
+import { contextQualifiedRoleName, diagnosticToMarker, DocumentSync, LspClient, MarkerSeverity, modelUriOfSourceUri, visibleDiagnostic, type LspDiagnostic } from "../src/lspClient.ts";
 
 function fakeTransport(reply: (m: any) => object[]) {
   const sent: any[] = [];
@@ -39,6 +39,53 @@ test("DocumentSync increments versions and debounces changes", async () => {
 const diag = (line: number, ch: number, endLine = line, endCh = ch): LspDiagnostic => ({
   range: { start: { line, character: ch }, end: { line: endLine, character: endCh } },
   severity: 1, code: "UnknownRole", source: "perspectives-pdr", message: "m",
+});
+
+test("informational provenance warnings are independently reversible, including older servers", () => {
+  const warning = { ...diag(0, 0), severity: 2, code: "Warning", message: "(CalculatedRoleAuthorityUnverifiable) creating roles" };
+  assert.equal(visibleDiagnostic(warning, { informational: false, onlookers: true }), undefined);
+  assert.equal(visibleDiagnostic(warning, { informational: true, onlookers: true }), warning);
+  assert.equal(warning.message, "(CalculatedRoleAuthorityUnverifiable) creating roles");
+});
+
+test("Onlooker-only warnings are hidden unless requested", () => {
+  const warning: LspDiagnostic = {
+    ...diag(0, 0), severity: 2,
+    data: { positions: [], provenance: { informational: false, withoutOnlookers: null } },
+  };
+  assert.equal(visibleDiagnostic(warning, { informational: true, onlookers: false }), undefined);
+  assert.equal(visibleDiagnostic(warning, { informational: false, onlookers: true }), warning);
+});
+
+test("mixed warnings retain ordinary readers and can restore the full receiver list", () => {
+  const warning: LspDiagnostic = {
+    ...diag(0, 0), severity: 2, message: "ordinary and Onlooker readers",
+    data: { positions: [], provenance: { informational: false, withoutOnlookers: "ordinary readers" } },
+  };
+  assert.equal(visibleDiagnostic(warning, { informational: false, onlookers: false })?.message, "ordinary readers");
+  assert.equal(visibleDiagnostic(warning, { informational: false, onlookers: true })?.message, warning.message);
+  assert.equal(warning.message, "ordinary and Onlooker readers");
+});
+
+test("both options must allow an informational Onlooker-only warning", () => {
+  const warning: LspDiagnostic = {
+    ...diag(0, 0), severity: 2,
+    data: { positions: [], provenance: { informational: true, withoutOnlookers: null } },
+  };
+  for (const visibility of [
+    { informational: false, onlookers: false },
+    { informational: false, onlookers: true },
+    { informational: true, onlookers: false },
+  ]) assert.equal(visibleDiagnostic(warning, visibility), undefined);
+  assert.equal(visibleDiagnostic(warning, { informational: true, onlookers: true }), warning);
+});
+
+test("errors, unrelated warnings and unclassified Onlooker warnings remain visible", () => {
+  const visibility = { informational: false, onlookers: false };
+  const error = diag(0, 0);
+  const ordinary = { ...error, severity: 2 };
+  const unclassified = { ...ordinary, message: "(PropertyProvenanceBindingUnverifiable) mentions Onlookers" };
+  for (const d of [error, ordinary, unclassified]) assert.equal(visibleDiagnostic(d, visibility), d);
 });
 
 test("diagnosticToMarker widens a zero-width range to the word, else to the line", () => {

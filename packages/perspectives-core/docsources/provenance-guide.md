@@ -243,3 +243,21 @@ assumption and its limitations instead of treating it as resolved.
 
 For the runtime evidence rules and the other provenance warning categories, see
 [Delta ordering: compile-time check of provenance paths](delta-ordering.md).
+
+## Choosing which warnings to display
+
+The ARC editor's **Live diagnostics** section has two independent options,
+both off by default:
+
+- **Show informational provenance warnings** shows warnings such as
+  `CalculatedRoleAuthorityUnverifiable`. These concern role-operation authority,
+  which is not currently enforced through property-provenance verification.
+- **Show Onlooker provenance warnings and readers** shows receivers whose user
+  role ultimately permits only Onlookers. With this option off, Onlooker entries
+  are removed from mixed warnings; ordinary receivers remain visible. A role
+  permitting both Onlookers and ordinary users is retained.
+
+The options update live warnings and editor markers immediately. They do not
+change compilation, saved ArcFeedback, or transaction acceptance. Hidden warnings
+have not been fixed: enable the options when investigating the complete model.
+Older PDRs without receiver metadata cannot safely filter Onlooker entries.

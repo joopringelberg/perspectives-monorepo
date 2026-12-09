@@ -12,9 +12,46 @@ const Maybe = await import("../output/Data.Maybe/index.js");
 const Obj = await import("../output/Foreign.Object/index.js");
 const T = await import("../output/Perspectives.Representation.TypeIdentifiers/index.js");
 const Names = await import("../output/Perspectives.Names/index.js");
+const W = await import("../output/Perspectives.Warning/index.js");
 
 const pos = (line, column) => ({ line, column });
 const fromMaybe = (m) => (m instanceof Maybe.Just ? m.value0 : null);
+
+test("provenance diagnostics retain full warnings and remove only classified Onlooker readers", () => {
+  const reader = T.ENR.create("model://x#M$Route$Reader");
+  const onlooker = T.ENR.create("model://x#M$Route$Reporting");
+  const writer = T.CR.create("model://x#M$Activity$Organizer");
+  const warning = W.PropertyProvenanceBindingUnverifiable.create(writer)("External")(["model://x#M$Activity$External$Name"])("the calculation identifying the writer")("model://x#M$Kamer$Activities")([
+    { role: reader, perspectiveObjects: ["MyActivities"] },
+    { role: onlooker, perspectiveObjects: ["Reports"] },
+  ]);
+  const d = D.provenanceWarning2Diagnostic(warning)([onlooker]);
+  assert.equal(d.severity, 2);
+  assert.match(d.message, /Route\$Reporting/);
+  assert.equal(d.data.provenance.informational, false);
+  assert.match(d.data.provenance.withoutOnlookers, /Route\$Reader \(perspective on 'MyActivities'\)/);
+  assert.doesNotMatch(d.data.provenance.withoutOnlookers, /Route\$Reporting|Reports/);
+  assert.equal(D.provenanceWarning2Diagnostic(warning)([reader, onlooker]).data.provenance.withoutOnlookers, null);
+});
+
+test("all provenance categories support Onlooker filtering without changing severity", () => {
+  const author = T.ENR.create("model://x#M$Author");
+  const reader = T.ENR.create("model://x#M$Reader");
+  const warnings = [
+    W.PropertyProvenanceUnverifiable.create(author)("Data")(["P"])("Role")([reader]),
+    W.PropertyProvenanceInstallationContext.create(author)("Data")(["P"])("Context")([reader]),
+    W.PropertyProvenanceIndexedContext.create(author)("Data")(["P"])("Context")([reader]),
+    W.CalculatedRoleAuthorityUnverifiable.create(author)("Data")("binding")("Role")([reader]),
+  ];
+  for (const [index, warning] of warnings.entries()) {
+    const d = D.provenanceWarning2Diagnostic(warning)([reader]);
+    assert.equal(d.severity, 2);
+    assert.equal(d.data.provenance.withoutOnlookers, null);
+    assert.equal(d.data.provenance.informational, index === 3);
+    assert.equal(D.provenanceWarning2Diagnostic(warning)([]).data.provenance.withoutOnlookers, d.message);
+  }
+  assert.equal(D.warning2Diagnostic("(PropertyProvenanceBindingUnverifiable) legacy").data.provenance, null);
+});
 
 test("diagnostic code is the data constructor name; range spans start..end (0-based)", () => {
   const d = D.error2Diagnostic(M.UnknownVariable.create(pos(3, 5))(pos(3, 5))("x"));

@@ -10,8 +10,27 @@ export type LspDiagnostic = {
   code: string;              // The name of the PerspectivesError data constructor.
   source: string;
   message: string;
-  data?: { positions: { line: number; column: number }[] };
+  data?: {
+    positions: { line: number; column: number }[];
+    provenance?: { informational: boolean; withoutOnlookers: string | null } | null;
+  };
 };
+
+export type ProvenanceVisibility = { informational: boolean; onlookers: boolean };
+
+/** Filter the display only: retain the original diagnostic so either option can be reversed. */
+export function visibleDiagnostic(d: LspDiagnostic, visibility: ProvenanceVisibility): LspDiagnostic | undefined {
+  if (d.severity !== 2) return d;
+  const provenance = d.data?.provenance;
+  const informational = provenance?.informational
+    ?? (d.code === "CalculatedRoleAuthorityUnverifiable" || /^\(CalculatedRoleAuthorityUnverifiable\)/.test(d.message));
+  if (informational && !visibility.informational) return undefined;
+  if (!visibility.onlookers && provenance) {
+    if (provenance.withoutOnlookers === null) return undefined;
+    return { ...d, message: provenance.withoutOnlookers };
+  }
+  return d;
+}
 
 /** Answer to the `perspectives/members` request: all properties of a role or all roles of a context, aspects included. */
 export type LspMember = { name: string; kind: string; origin: string; location: LspLocation | null };

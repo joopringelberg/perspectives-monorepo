@@ -17,7 +17,7 @@ import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
 import { configurePDRproxy, PDRproxy, SharedWorkerChannelPromise } from "perspectives-proxy";
 import { ARC_LANGUAGE_ID, ARC_TAB_SIZE, arcLanguageConfiguration, arcMonarchLanguage } from "./arcLanguage.ts";
 import { parseLaunchParams } from "./launchParams.ts";
-import { contextQualifiedRoleName, diagnosticToMarker, DocumentSync, localTypeName, LspClient, lspRangeToRange, modelUriOfSourceUri, type LspCompletionList, type LspDiagnostic, type LspLocation, type LspMembers, type LspPerspectivesOn } from "./lspClient.ts";
+import { contextQualifiedRoleName, diagnosticToMarker, DocumentSync, localTypeName, LspClient, lspRangeToRange, modelUriOfSourceUri, visibleDiagnostic, type LspCompletionList, type LspDiagnostic, type LspLocation, type LspMembers, type LspPerspectivesOn } from "./lspClient.ts";
 import { NavigationHistory } from "./navigation.ts";
 import { feedbackEntries } from "./feedback.ts";
 import { setupFeedbackSplitter } from "./feedbackSplitter.ts";
@@ -107,6 +107,9 @@ let lsp: LspClient | undefined;
 let mainSync: DocumentSync | undefined;
 const lspToMonaco = new Map<string, monaco.editor.ITextModel>();   // LSP uri -> Monaco model
 const monacoToLsp = new Map<string, string>();                      // Monaco uri -> LSP uri
+const diagnosticsByModel = new Map<string, LspDiagnostic[]>();
+const showInformationalProvenance = $("showInformationalProvenance") as HTMLInputElement;
+const showOnlookerProvenance = $("showOnlookerProvenance") as HTMLInputElement;
 type NavLocation = { model: monaco.editor.ITextModel; position: monaco.IPosition | null };
 const history = new NavigationHistory<NavLocation>();
 
@@ -119,17 +122,38 @@ function onLspNotification(method: string, params: any) {
   if (method !== "textDocument/publishDiagnostics") return;
   const model = lspToMonaco.get(params.uri);
   if (!model || model.isDisposed()) return;
+  diagnosticsByModel.set(model.uri.toString(), params.diagnostics as LspDiagnostic[]);
+  applyDiagnosticVisibility(model);
+}
+
+function applyDiagnosticVisibility(model: monaco.editor.ITextModel) {
+  const visibility = { informational: showInformationalProvenance.checked, onlookers: showOnlookerProvenance.checked };
+  const visible = (diagnosticsByModel.get(model.uri.toString()) ?? [])
+    .flatMap(d => {
+      const diagnostic = visibleDiagnostic(d, visibility);
+      return diagnostic ? [diagnostic] : [];
+    });
   monaco.editor.setModelMarkers(model, "pdr",
-    (params.diagnostics as LspDiagnostic[]).map(d => diagnosticToMarker(d, n => model.getLineContent(n), model.getLineCount())));
+    visible.map(d => diagnosticToMarker(d, n => model.getLineContent(n), model.getLineCount())));
+}
+
+for (const control of [showInformationalProvenance, showOnlookerProvenance]) {
+  control.addEventListener("change", () => {
+    for (const model of lspToMonaco.values()) {
+      if (!model.isDisposed()) applyDiagnosticVisibility(model);
+    }
+    refreshDiagnostics();
+  });
 }
 
 function refreshDiagnostics() {
   const model = editor.getModel();
   const markers = model ? monaco.editor.getModelMarkers({ resource: model.uri, owner: "pdr" }) : [];
-  $("diagnosticsPanel").hidden = markers.length === 0;
+  const total = model ? (diagnosticsByModel.get(model.uri.toString())?.length ?? markers.length) : 0;
+  $("diagnosticsPanel").hidden = total === 0;
   const errors = markers.filter(marker => marker.severity === monaco.MarkerSeverity.Error).length;
   const warnings = markers.filter(marker => marker.severity === monaco.MarkerSeverity.Warning).length;
-  $("diagnosticsCount").textContent = `Errors: ${errors}, warnings: ${warnings}`;
+  $("diagnosticsCount").textContent = `Errors: ${errors}, warnings: ${warnings}${total > markers.length ? `, hidden: ${total - markers.length}` : ""}`;
   $("diagnosticsList").replaceChildren(...markers.map(marker => {
     const item = document.createElement("li");
     const severity = marker.severity === monaco.MarkerSeverity.Error ? "Error"

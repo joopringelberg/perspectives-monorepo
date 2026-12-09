@@ -33,19 +33,22 @@ module Perspectives.Lsp.Server
   ( handleLspMessage
   , modelSourceScheme
   , roleProperties
+  , isOnlookerReceiver
   ) where
 
 import Prelude
 
 import Control.Monad.Error.Class (catchError)
-import Data.Array (all, any, catMaybes, concat, delete, elem, filter, foldl, head, last, null, snoc, uncons, (!!))
+import Control.Monad.State (modify)
+import Control.Monad.Trans.Class (lift)
+import Data.Array (all, any, catMaybes, concat, delete, elem, filter, filterA, find, foldl, head, last, null, snoc, uncons, (!!))
 import Data.Either (Either(..), hush)
 import Data.Foldable (for_)
 import Data.Traversable (for, traverse)
 import Data.List (List(..))
 import Data.Array (fromFoldable)
 import Data.Map (lookup) as Map
-import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.Maybe (Maybe(..), fromMaybe, isJust, maybe)
 import Data.Newtype (over, unwrap)
 import Data.Nullable (Nullable, notNull, null) as N
 import Data.String (Pattern(..), split, stripPrefix)
@@ -66,14 +69,17 @@ import Perspectives.Data.EncodableMap (lookup, values) as EM
 import Perspectives.DomeinCache (retrieveDomeinFile)
 import Perspectives.DomeinFile (DomeinFile(..), DomeinFileRecord, defaultDomeinFileRecord)
 import Perspectives.Identifiers (modelUriVersion, typeUri2ModelUri, unversionedModelUri)
-import Perspectives.Lsp.Diagnostics (Diagnostic, LspRange, error2Diagnostic, warning2Diagnostic)
+import Perspectives.Lsp.Diagnostics (Diagnostic, LspRange, error2Diagnostic, provenanceWarning2Diagnostic, warning2Diagnostic)
 import Perspectives.Lsp.Resolve (Definition, Resolution(..), enclosingScope, indexedDeclaration, localName, nameAt, propertyListObjectAt, references, resolve, selectionRange)
 import Perspectives.Parsing.Arc (domain)
 import Perspectives.Parsing.Arc.AST (ContextE(..))
 import Perspectives.Parsing.Arc.IndentParser (runIndentParser)
 import Perspectives.Parsing.Arc.PhaseThree (phaseThree)
 import Perspectives.Parsing.Arc.PhaseTwo (traverseDomain)
-import Perspectives.Parsing.Arc.PhaseTwoDefs (runPhaseTwo_', toStableModelUri)
+import Perspectives.Parsing.Arc.PhaseTwoDefs (runPhaseTwo_', toStableModelUri, withDomeinFile)
+import Perspectives.Parsing.Arc.CheckSynchronization (propertyProvenanceWarnings)
+import Perspectives.Error.Pretty (humanizePerspectivesWarning)
+import Perspectives.ModelDependencies (onlookers)
 import Perspectives.Parsing.Arc.Position (ArcPosition(..))
 import Perspectives.Parsing.Messages (PerspectivesError(..))
 import Perspectives.Query.QueryTypes (Calculation(..), Domain(..), RoleInContext(..), range)
@@ -88,8 +94,11 @@ import Perspectives.PerspectivesState (getWarnings, resetWarnings, setWarnings)
 import Perspectives.Representation.TypeIdentifiers (CalculatedPropertyType(..), CalculatedRoleType(..), ContextType(..), EnumeratedPropertyType(..), EnumeratedRoleType(..), PropertyType(..), RoleType(..), ViewType(..), propertytype2string, roletype2string)
 import Perspectives.SideCar.PhantomTypedNewtypes (Readable)
 import Perspectives.Sidecar.NormalizeTypeNames (StableIdMappingForModel, getinstalledModelCuids)
+import Perspectives.Sidecar.ToReadable (toReadable)
 import Perspectives.Sidecar.StableIdMapping (ModelUri(..), Stable, fromLocalModels)
 import Perspectives.TypePersistence.LoadArc (normalizeTrailingWhitespace, parseError2PerspectivesError)
+import Perspectives.TCP.Configuration (bindingEqualsOrSpecialisesOnlookers, toOnlookerCR)
+import Perspectives.Warning (provenanceReceivers)
 import Simple.JSON (class ReadForeign, class WriteForeign, read, readJSON_, writeJSON)
 
 -----------------------------------------------------------
@@ -103,6 +112,7 @@ type Analysis =
   , calculatedRoles :: Object CalculatedRole
   -- The (expanded) names given with `indexed`, positioned at the context or role that declares them.
   , indexedNames :: Array Definition
+  , provenanceDiagnostics :: Array Diagnostic
   }
 
 type Document = { text :: String, version :: Int, analysis :: Maybe Analysis }
@@ -211,19 +221,23 @@ updateAndAnalyse uri text version = do
   case OBJ.lookup uri docs of
     Just doc | doc.version == version -> do
       liftEffect $ modify_ (insert uri doc { analysis = maybe doc.analysis Just analysis }) documents
-      pure [ publishDiagnostics uri version ((error2Diagnostic <$> errors) <> (warning2Diagnostic <$> warnings)) ]
+      pure [ publishDiagnostics uri version ((error2Diagnostic <$> errors) <> warnings) ]
     _ -> pure []
 
 -- | Compiler warnings are collected in PerspectivesState. We take the ones produced by this analysis
 -- | and restore the previous warnings, so analysing does not pollute the state.
-analyseWithWarnings :: String -> MonadPerspectives { errors :: Array PerspectivesError, warnings :: Array String, analysis :: Maybe Analysis }
+analyseWithWarnings :: String -> MonadPerspectives { errors :: Array PerspectivesError, warnings :: Array Diagnostic, analysis :: Maybe Analysis }
 analyseWithWarnings text = do
   previous <- getWarnings
   resetWarnings
   { errors, analysis } <- analyse text
   warnings <- getWarnings
   setWarnings previous
-  pure { errors, warnings: _.message <$> warnings, analysis }
+  let
+    provenance = maybe [] _.provenanceDiagnostics analysis
+    diagnostics = warnings <#> \warning ->
+      fromMaybe (warning2Diagnostic warning.message) $ find (\diagnostic -> diagnostic.message == warning.message) provenance
+  pure { errors, warnings: diagnostics, analysis }
 
 -- | A sterile version of the compilation pipeline in Perspectives.TypePersistence.LoadArc:
 -- | no stable identifiers, no caching, no storage.
@@ -262,9 +276,37 @@ analyse rawText = catchError analyse_ (\e -> pure { errors: [ Custom (show e) ],
               x <- phaseThree dr'' state.postponedStateQualifiedParts state.screens
               case x of
                 Left errs -> pure { errors: versionErrors <> errs, analysis: phaseTwoAnalysis }
-                Right (Tuple correctedDFR _) -> do
+                Right (Tuple correctedDFR queries) -> do
                   typeCheckErrors <- checkDomeinFile (DomeinFile correctedDFR)
-                  pure { errors: versionErrors <> typeCheckErrors, analysis: Just (mkAnalysis correctedDFR state.namespaces) }
+                  Tuple provenance _ <- runPhaseTwo_'
+                    ( withDomeinFile correctedDFR.id (DomeinFile correctedDFR) do
+                        void $ lift $ modify \s -> s { invertedQueries = queries }
+                        warnings <- propertyProvenanceWarnings
+                        lift $ lift $ for warnings \warning -> do
+                          readers <- filterA isOnlookerReceiver (fromMaybe [] $ provenanceReceivers warning)
+                          readable <- humanizePerspectivesWarning warning
+                          readableReaders <- traverse toReadable readers
+                          pure $ provenanceWarning2Diagnostic readable readableReaders
+                    )
+                    correctedDFR
+                    empty
+                    empty
+                    Nil
+                  case provenance of
+                    Left errs -> pure { errors: versionErrors <> typeCheckErrors <> errs, analysis: phaseTwoAnalysis }
+                    Right diagnostics -> pure
+                      { errors: versionErrors <> typeCheckErrors
+                      , analysis: Just ((mkAnalysis correctedDFR state.namespaces) { provenanceDiagnostics = diagnostics })
+                      }
+
+isOnlookerReceiver :: RoleType -> MonadPerspectives Boolean
+isOnlookerReceiver role = do
+  readable <- toReadable role
+  onlooker <- toReadable (ENR (EnumeratedRoleType onlookers))
+  if readable == onlooker then pure true
+  else case role of
+    ENR r -> getEnumeratedRole r >>= bindingEqualsOrSpecialisesOnlookers
+    CR r -> getCalculatedRole r >>= toOnlookerCR >>= pure <<< isJust
 
 -- | The model under analysis itself is not remapped, only its dependencies.
 toStable :: StableIdMappingForModel -> ModelUri Readable -> MonadPerspectives (ModelUri Stable)
@@ -287,6 +329,7 @@ mkAnalysis dfr namespaces =
       , defs "view" (_.pos <<< unwrap) dfr.views
       ]
   , namespaces
+  , provenanceDiagnostics: []
   , contexts: dfr.contexts
   , enumeratedRoles: dfr.enumeratedRoles
   , calculatedRoles: dfr.calculatedRoles

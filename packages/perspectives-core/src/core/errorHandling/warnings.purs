@@ -24,7 +24,7 @@ module Perspectives.Warning where
 
 import Prelude
 
-import Data.Array (last, reverse, take)
+import Data.Array (filter, last, reverse, take)
 import Data.Foldable (intercalate)
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Newtype (unwrap)
@@ -100,6 +100,29 @@ type PropertyProvenanceReader =
   { role :: RoleType
   , perspectiveObjects :: Array String
   }
+
+provenanceReceivers :: PerspectivesWarning -> Maybe (Array RoleType)
+provenanceReceivers = case _ of
+  PropertyProvenanceUnverifiable _ _ _ _ receivers -> Just receivers
+  PropertyProvenanceBindingUnverifiable _ _ _ _ _ readers -> Just $ _.role <$> readers
+  PropertyProvenanceInstallationContext _ _ _ _ receivers -> Just receivers
+  PropertyProvenanceIndexedContext _ _ _ _ receivers -> Just receivers
+  CalculatedRoleAuthorityUnverifiable _ _ _ _ receivers -> Just receivers
+  _ -> Nothing
+
+filterProvenanceReceivers :: (RoleType -> Boolean) -> PerspectivesWarning -> PerspectivesWarning
+filterProvenanceReceivers keep = case _ of
+  PropertyProvenanceUnverifiable author perspective properties role receivers ->
+    PropertyProvenanceUnverifiable author perspective properties role (filter keep receivers)
+  PropertyProvenanceBindingUnverifiable author perspective properties dependency role readers ->
+    PropertyProvenanceBindingUnverifiable author perspective properties dependency role (filter (keep <<< _.role) readers)
+  PropertyProvenanceInstallationContext author perspective properties context receivers ->
+    PropertyProvenanceInstallationContext author perspective properties context (filter keep receivers)
+  PropertyProvenanceIndexedContext author perspective properties context receivers ->
+    PropertyProvenanceIndexedContext author perspective properties context (filter keep receivers)
+  CalculatedRoleAuthorityUnverifiable author perspective dependency role receivers ->
+    CalculatedRoleAuthorityUnverifiable author perspective dependency role (filter keep receivers)
+  warning -> warning
 
 showPropertyProvenanceReader :: PropertyProvenanceReader -> String
 showPropertyProvenanceReader { role, perspectiveObjects } =
