@@ -3,6 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { setTimeout } from "node:timers";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createServer } from "../scripts/mcp-server.mjs";
@@ -54,5 +55,28 @@ test("MCP reports missing diagnostics and closes the temporary document", async 
     assert.equal(response.isError, true);
     assert.match(response.content[0].text, /did not return compiler diagnostics/);
     assert.equal(calls[1].method, "textDocument/didClose");
+  } finally { await client.close(); }
+});
+
+test("concurrent analyses do not overlap PDR document sessions", async () => {
+  const methods = [];
+  const client = await connected(async (request) => {
+    methods.push(request.method);
+    if (request.method === "textDocument/didOpen") {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return [JSON.stringify({ method: "textDocument/publishDiagnostics", params: {
+        uri: request.params.textDocument.uri, diagnostics: [],
+      } })];
+    }
+    return [];
+  });
+  try {
+    const responses = await Promise.all(["one", "two"].map((source) =>
+      client.callTool({ name: "arc_analyze", arguments: { source } })));
+    assert.ok(responses.every((response) => !response.isError));
+    assert.deepEqual(methods, [
+      "textDocument/didOpen", "textDocument/didClose",
+      "textDocument/didOpen", "textDocument/didClose",
+    ]);
   } finally { await client.close(); }
 });

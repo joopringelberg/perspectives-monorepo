@@ -43,6 +43,50 @@ This project is available as open source under the terms of the GPL-3.0-or-later
 
 - Stable ID mapping sidecar: see `docs/stable-id-mapping.md` for how aliases and snapshots are applied between Phase Two and Phase Three.
 
+## Local MCP server for ARC modelling
+
+The MCP server is a local Node.js stdio adapter, not an MCP endpoint in MyContexts.
+It uses the PDR's existing language-server compilation and inspection methods:
+`arc_analyze` returns compiler errors and warnings, `arc_inspect` returns definitions,
+references, completions, members or perspectives at a zero-based source position,
+and `arc_model_source` reads an installed model's source. Analysis does not install
+the submitted model. Diagnostics use LSP positions (zero-based); warning positions
+may be unavailable. A failed dependency load is reported as a compiler diagnostic,
+not as evidence that the source is valid.
+
+From the monorepo root, install dependencies and build the Node runtime:
+
+```sh
+pnpm install
+pnpm --filter perspectives-core run build:mcp
+```
+
+In VS Code, add the following to the workspace's `.vscode/mcp.json`:
+
+```json
+{
+  "servers": {
+    "perspectives-pdr": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${workspaceFolder}/packages/perspectives-core/scripts/mcp-server.mjs"]
+    }
+  }
+}
+```
+
+The first tool call starts a separate, isolated PDR using the Node regression-test
+provisioning. It generates fresh signing and transport keypairs and uses in-memory
+PouchDB and key-value storage; all data and keys disappear when the server exits.
+It does not use or alter a MyContexts installation, and it does not expose
+mutation or peer-synchronisation tools. Initial setup downloads the essential
+models from their repositories, and imports must be available to the PDR.
+Network access and trusted repository certificates are therefore required;
+for local development, configure `NODE_EXTRA_CA_CERTS` for the local CA.
+Startup can take time. Source sent to these tools is processed locally, although
+the runtime may contact model repositories to resolve dependencies. Only connect
+trusted MCP clients, since they can submit source and read available model source.
+
 ## Layer 1 tests
 
 Run `pnpm run test:layer1` from this package. These tests require no CouchDB or

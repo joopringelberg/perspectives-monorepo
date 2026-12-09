@@ -5,7 +5,7 @@ module Tools.McpRuntime (main, start, send, stop) where
 
 import Prelude
 
-import Data.Either (Either(..))
+import Data.Either (either)
 import Data.Maybe (Maybe(..))
 import Effect (Effect)
 import Effect.Aff (runAff_)
