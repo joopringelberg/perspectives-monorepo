@@ -1,4 +1,4 @@
-model://joopringelberg.nl#m63egdd5or:
+model://joopringelberg.nl#ud6o1wf5qr:
   version: "7.0"
   contexts:
     StadskamersApp:
@@ -47,11 +47,19 @@ model://joopringelberg.nl#m63egdd5or:
           translations:
             nl: "Beheerder"
             en: "Manager"
+          actions:
+            model://joopringelberg.nl#Stadskamers$StadskamersApp:
+              CreateStadskamer:
+                translations:
+                  nl: "Maak Stadskamer"
+                  en: "Create Stadskamer"
           markdowns:
             0:
               translations:
                 orig: "### Dit is de Stadskamer App\n
                   Hier kun je Stadskamer-organisaties aanmaken en beheren.\n
+                  Maak een organisatie aan met [[action: CreateStadskamer|Nieuwe Stadskamer]].\n
+                  Je wordt dan automatisch Beheerder van de nieuwe organisatie.\n
                   Je kunt vier rollen spelen:\n
                   * **Deelnemer**: als je een Stadskamer bezoekt voor zijn activiteiten.\n
                   * *Ervaringsdeskundige* (deze rol is er nog niet in de app): als je een Stadskamer bezoekt om te helpen bij de activiteiten.\n
@@ -60,6 +68,8 @@ model://joopringelberg.nl#m63egdd5or:
                   Kies in het menu linksboven de rol die je wilt spelen. Het scherm past zich aan de rol aan."
                 nl: "### Dit is de Stadskamer App\n
                   Hier kun je Stadskamer-organisaties aanmaken en beheren.\n
+                  Maak een organisatie aan met [[action: CreateStadskamer|Nieuwe Stadskamer]].\n
+                  Je wordt dan automatisch Beheerder van de nieuwe organisatie.\n
                   Je kunt vier rollen spelen:\n
                   * **Deelnemer**: als je een Stadskamer bezoekt voor zijn activiteiten.\n
                   * *Ervaringsdeskundige* (deze rol is er nog niet in de app): als je een Stadskamer bezoekt om te helpen bij de activiteiten.\n
@@ -68,6 +78,8 @@ model://joopringelberg.nl#m63egdd5or:
                   Kies in het menu linksboven de rol die je wilt spelen. Het scherm past zich aan de rol aan."
                 en: "### This is the Stadskamers App\n
                   Here you can create and manage Stadskamer organizations.\n
+                  Create an organization with [[action: CreateStadskamer|New Stadskamer]].\n
+                  You will then automatically become the Manager of the new organization.\n
                   You can play four roles:\n
                   * **Participant**: when you visit a Stadskamer for its activities.\n
                   * *Expert by experience* (this role is not yet in the app): when you visit a Stadskamer to help with the activities.\n
@@ -165,23 +177,11 @@ model://joopringelberg.nl#m63egdd5or:
                   * maak een lege rol aan onder 'Wie' - LocatieManager\n
                   * vul de rol met de Medewerker-rol op het clipboard"
                 nl: "### Stadskamer: de organisatie\n
-                  Hier kun je medewerkers en locaties beheren.\n
-                  Er zijn twee soorte locaties: grote, met meerder activiteitencentra, en kleine, met één activiteitencentrum.\n
-                  Zo maak je een Locatie:\n
-                  * maak een Locatie of een Activiteitencentrum aan onder 'Waar' - Kamers\n
-                  * zorg dat de Medewerker die de locatie gaat beheren, op het clipboard staat\n
-                  * open de Locatie die je hebt aangemaakt\n
-                  * maak een lege rol aan onder 'Wie' - LocatieManager\n
-                  * vul de rol met de Medewerker-rol op het clipboard"
+                  Hier kun je medewerkers en Kamers beheren.\n
+                  "
                 en: "### Stadskamer: the organization\n
                   Here you can manage employees and locations.\n
-                  There are two types of locations: large ones, with multiple activity centers, and small ones, with a single activity center.\n
-                  How to create a Location:\n
-                  * create a Location or an Activity Center under 'Where' - Locations\n
-                  * make sure the Employee who will manage the location is on the clipboard\n
-                  * open the Location you have created\n
-                  * create an empty role under 'Who' - LocationManager\n
-                  * fill the role with the Employee role on the clipboard"
+                  "
             2:
               translations:
                 orig: "### Participatieladder\n
@@ -337,7 +337,7 @@ model://joopringelberg.nl#m63egdd5or:
             en: "Locations"
     Kamer:
       translations:
-        nl: "Activiteitencentrum"
+        nl: "Kamer"
         en: "Activity center"
       users:
         DeelnemersMetOntzegging:
@@ -365,32 +365,34 @@ model://joopringelberg.nl#m63egdd5or:
                   Hier zie je wat je in deze Kamer kunt doen (kijk onder *Waar*, hoofdje *Activiteiten*)."
                 en: "### Activity center: activities\n
                   Here you see what you can do in this activity center (look under *Where*, heading *Activities*)."
-        Coworkers:
-          translations:
-            nl: "Coworker"
-            en: "Coworker"
-          markdowns:
-            0:
-              translations:
-                orig: "### Activiteitencentrum: activiteiten\n
-                  Je werkt in dit activiteitencentrum."
-                nl: "### Activiteitencentrum: activiteiten\n
-                  Je werkt in dit activiteitencentrum."
-                en: "### Activity center: activities\n
-                  You work in this activity center."
         Regisseur:
           translations:
-            nl: "Beheerder"
+            nl: "Groepswerker"
             en: "Administrator"
           markdowns:
             0:
               translations:
-                orig: "### Dit is de kamer waar je werkt\n
-                  Maak een Activiteit aan onder 'Waar', hoofdje Activiteiten"
-                nl: "Dit is de kamer waar je werkt\n
-                  Maak een Activiteit aan onder 'Waar', hoofdje Activiteiten"
-                en: "This is the room where you work\n
-                  Create an Activity under 'Where', heading Activities"
+                orig: "### Activiteitencentrum: activiteiten\n
+                  Hier kun je activiteiten beheren.\n
+                  Een activiteitencentrum kan meerdere activiteiten hebben.\n
+                  Zo maak je een Activiteit aan:\n
+                  * maak een Activiteit aan onder 'Wat' - Activiteiten\n
+                  * open de activiteit die je hebt aangemaakt\n
+                  Alle Regisseurs van dit activiteitencentrum zijn automatisch Organisator van de activiteit."
+                nl: "### Kamer: activiteiten\n
+                  Hier kun je activiteiten beheren.\n
+                  Een Kamer kan meerdere activiteiten hebben.\n
+                  Zo maak je een Activiteit aan:\n
+                  * maak een Activiteit aan onder 'Wat' - Activiteiten\n
+                  * open de activiteit die je hebt aangemaakt\n
+                  Alle Regisseurs van deze Kamer zijn automatisch Organisator van de activiteit."
+                en: "### Activity center: activities\n
+                  Here you can manage activities.\n
+                  An activity center can have multiple activities.\n
+                  This is how you create an Activity:\n
+                  * create an Activity under 'What' - Activities\n
+                  * open the activity you have created\n
+                  All Directors of this activity center are automatically Organizer of the activity."
         Initializer:
           translations:
             nl: "Initiatiefnemer"
@@ -403,10 +405,10 @@ model://joopringelberg.nl#m63egdd5or:
                   De Regisseur organiseert de activiteiten.\n
                   * maak een lege rol aan onder 'Wie' - Regisseur\n
                   * vul met een Medewerker-rol op het clipboard of selecteer uit de lijst."
-                nl: "### Dit activiteitencentrum heeft nog geen Beheerder\n
-                  Hier kun je de Beheerder benoemen.\n
-                  De Beheerder organiseert de activiteiten.\n
-                  * maak een lege rol aan onder 'Wie' - Beheerder\n
+                nl: "### Deze Kamer heeft nog geen Groepswerker\n
+                  Hier kun je de Groepswerker benoemen.\n
+                  De Groepswerker organiseert activiteiten.\n
+                  * maak een lege rol aan onder 'Wie' - Groepswerker\n
                   * vul met een Medewerker-rol op het clipboard of selecteer uit de lijst."
                 en: "### This activity center does not yet have a Administrator\n
                   Here you can appoint the Administrator.\n
@@ -417,8 +419,8 @@ model://joopringelberg.nl#m63egdd5or:
               translations:
                 orig: "### Dit activiteitencentrum heeft al een Regisseur\n
                   Je hebt eerder een Regisseur benoemd."
-                nl: "### Dit activiteitencentrum heeft al een Beheerder\n
-                  Je hebt eerder een Beheerder benoemd."
+                nl: "### Deze Kamer heeft al een Groepswerker\n
+                  Je hebt eerder een Groepswerker benoemd."
                 en: "### This activity center already has a Administrator\n
                   You have previously appointed a Administrator."
       contextroles:
@@ -426,6 +428,10 @@ model://joopringelberg.nl#m63egdd5or:
           translations:
             nl: "Stadskamer"
             en: "Stadskamer"
+        RecenteMeldingen:
+          translations:
+            nl: "Recente meldingen"
+            en: "Recent notifications"
         ActivityCases:
           translations:
             nl: "Routes met activiteiten in dit centrum"
@@ -483,42 +489,6 @@ model://joopringelberg.nl#m63egdd5or:
             nl: "Groepswerker"
             en: "Group worker"
           actions:
-            model://joopringelberg.nl#Stadskamers$Activity$Organizer:
-              MaakBijeenkomst:
-                translations:
-                  nl: "Maak bijeenkomst"
-                  en: "Create a meeting"
-          markdowns:
-            0:
-              translations:
-                orig: "### Activiteit\n
-                  Jij bent verantwoordelijk voor deze activiteit.\n
-                  Beschrijf je activiteit"
-                nl: "### Activiteit\n
-                  Jij bent verantwoordelijk voor deze activiteit.\n
-                  Beschrijf je activiteit"
-                en: "### Activity\n
-                  You are responsible for this activity.\n
-                  Describe your activity."
-            1:
-              translations:
-                orig: "### Activiteit: bijeenkomsten\n
-                  Hier kun je bijeenkomsten aanmaken om aanwezigheid te registreren [[action:MaakBijeenkomst|Maak bijeenkomst]].\n
-                  Een activiteit kan meerdere bijeenkomsten hebben.\n
-                  Vul de datum van de bijeenkomst in!"
-                nl: "### Activiteit: bijeenkomsten\n
-                  Hier kun je bijeenkomsten aanmaken om aanwezigheid te registreren [[action:MaakBijeenkomst|Maak bijeenkomst]].\n
-                  Een activiteit kan meerdere bijeenkomsten hebben.\n
-                  Vul de datum van de bijeenkomst in!"
-                en: "### Activity: meetings\n
-                  Here you can create meetings to register attendance [[action:MaakBijeenkomst|Create a meeting]].\n
-                  An activity can have multiple meetings.\n
-                  Enter the date of the meeting!"
-        ActiviteitBegeleider:
-          translations:
-            nl: "ActiviteitBegeleider"
-            en: "Activity Supervisor"
-          actions:
             model://joopringelberg.nl#Stadskamers$Activity:
               MaakBijeenkomst:
                 translations:
@@ -572,6 +542,80 @@ model://joopringelberg.nl#m63egdd5or:
           translations:
             nl: "Bijeenkomsten"
             en: "Meetings"
+    EenmaligeActiviteit:
+      translations:
+        nl: "Eenmalige activiteit"
+        en: "One-time activity"
+      external:
+        properties:
+          EndTime:
+            translations:
+              nl: "Einddatum- en tijd"
+              en: "End date and time"
+          StartTime:
+            translations:
+              nl: "Startdatum- en tijd"
+              en: "Start date and time"
+          Kind:
+            translations:
+              nl: "Soort"
+              en: "Type"
+          Description:
+            translations:
+              nl: "Beschrijving"
+              en: "Description"
+      users:
+        Bezoeker:
+          translations:
+            nl: "Bezoeker"
+            en: "Visitor"
+          markdowns:
+            0:
+              translations:
+                orig: "### Eenmalige activiteit\n
+                  Deze activiteit valt op een bepaalde datum en is eenmalig"
+                nl: "### Eenmalige activiteit\n
+                  Deze activiteit valt op een bepaalde datum en is eenmalig"
+                en: "### One-time activity\n
+                  This activity takes place on a specific date and is one-time"
+        DeelnemersMetOntzegging:
+          translations:
+            nl: "Deelnemers met ontzegging"
+            en: "Participants with exclusion"
+        Organizer:
+          translations:
+            nl: "Organisator"
+            en: "Organizer"
+          markdowns:
+            0:
+              translations:
+                orig: "### Activiteit\n
+                  Jij bent verantwoordelijk voor deze activiteit.\n
+                  Beschrijf je activiteit"
+                nl: "### Activiteit\n
+                  Jij bent verantwoordelijk voor deze activiteit.\n
+                  Beschrijf je activiteit"
+                en: "### Activity\n
+                  You are responsible for this activity.\n
+                  Describe your activity."
+        ActiviteitDeelnemer:
+          translations:
+            nl: "Activiteit deelnemer"
+            en: "Activity participant"
+          markdowns:
+            0:
+              translations:
+                orig: "### Eenmalige activiteit\n
+                  Je bent ingeschreven voor deze eenmalige activiteit."
+                nl: "### Eenmalige activiteit\n
+                  Je bent ingeschreven voor deze eenmalige activiteit."
+                en: "### One-time activity\n
+                  You are registered for this one-time activity."
+      contextroles:
+        Stadskamer:
+          translations:
+            nl: "Stadskamer"
+            en: "Stadskamer"
     Bijeenkomst:
       translations:
         nl: "Bijeenkomst"
@@ -725,6 +769,14 @@ model://joopringelberg.nl#m63egdd5or:
                 en: "* If you want to choose someone from your address book, click the check mark.\n
                   NOTE: if you have already filled in a first and last name, they will disappear!"
             2:
+              translations:
+                orig: "### Noodtelefoon\n
+                  Kies in welke relatie de deelnemer staat tot de eigenaar van het noodtelefoonnummer"
+                nl: "### Noodtelefoon\n
+                  Kies in welke relatie de deelnemer staat tot de eigenaar van het noodtelefoonnummer"
+                en: "### Emergency phone\n
+                  Choose the relationship of the participant to the owner of the emergency phone number"
+            3:
               translations:
                 orig: "### Route: WLZ-indicatie\n
                   Deze deelnemer heeft een WLZ-indicatie.\n
@@ -1070,6 +1122,10 @@ model://joopringelberg.nl#m63egdd5or:
         en: "Notification"
       external:
         properties:
+          DeelnemerNaam:
+            translations:
+              nl: "Deelnemer"
+              en: "Participant"
           TotDatum:
             translations:
               nl: "Tot datum"
@@ -1092,8 +1148,8 @@ model://joopringelberg.nl#m63egdd5or:
               en: "Content"
           Datum:
             translations:
-              nl: "Datum"
-              en: "Date"
+              nl: "Rapportagedatum"
+              en: "Reporting date"
       users:
         Auteur:
           translations:

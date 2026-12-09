@@ -1293,12 +1293,12 @@ restorePropertyFromHistory records = case propertyHistory records of
 -- | they are created by this installation so verification is meaningless.
 -- | We ignore a delta if its subject is public.
 expandDeltas :: TransactionForPeer -> String -> MonadPerspectivesTransaction (Array Delta)
-expandDeltas t@(TransactionForPeer { deltas, publicKeys }) storageUrl = do
-  contentDeltas :: Array Delta <- catMaybes <$> (for deltas expandDelta)
-  keyDeltas :: Array Delta <- concat <$> for (fromFoldable (ENCMAP.values publicKeys)) \{ deltas: kd } -> catMaybes <$> (for kd expandDelta)
-  pure $ keyDeltas <> contentDeltas
+expandDeltas (TransactionForPeer { deltas, publicKeys }) storageUrl =
+  catMaybes <$> for (sortSignedDeltas $ nub $ deltas <> keyDeltas) expandDelta
 
   where
+
+  keyDeltas = concat $ map _.deltas $ fromFoldable $ ENCMAP.values publicKeys
 
   expandDelta :: SignedDelta -> MonadPerspectivesTransaction (Maybe Delta)
   expandDelta s@(SignedDelta sr@{ author, encryptedDelta, signature }) = do
