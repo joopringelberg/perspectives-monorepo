@@ -17,7 +17,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
     on entry
       do for sys:PerspectivesSystem$Installer 
         letA
-          -- We must first create the context and then later bind it.
+          -- We must first create the context and then later bind it. 
           -- If we try to create and bind it in a single statement, 
           -- we find that the Installer can just create RootContexts
           -- as they are the allowed binding of StartContexts.
@@ -467,6 +467,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
         props (FirstName, LastName) verbs (Consult)
       perspective on extern
         props (Name, Street, HouseNumber, PostalCode, City, Phone) verbs (Consult, SetPropertyValue)
+      perspective on RecenteMeldingen
+        props (Datum,MeldCode,DeelnemerNaam) verbs (Consult)
       perspective on ActivityCases
         props (Name) verbs (Consult)
       screen
@@ -496,6 +498,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             form External
               norolecard
               noidentifier
+          row
+            table RecenteMeldingen
         where
           Activities
             master
@@ -530,7 +534,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
 
     context ActivityCases = Regisseur >> binding >> binder Begeleider >> context >> extern 
 
-    context RecenteMeldingen = ActivityCases >> context >> Meldingen >> binding
+    context RecenteMeldingen = filter ActivityCases >> context >> Meldingen >> binding with Datum + 28 days > callExternal sensor:ReadSensor( "clock", "today" ) returns Date
     
     user PotentialDeelnemers = ActivityCases >> context >> Deelnemer
     user ActivityDeelnemers = filter PotentialDeelnemers with ((not exists OntzeggingTot) or (OntzeggingTot < callExternal sensor:ReadSensor( "clock", "today" ) returns Date))
@@ -980,6 +984,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
         props (Name) verbs (Consult)
       perspective on MyActivities
         props (Name) verbs (Consult)
+      perspective on MyActivities >> context >> Organizer
+        props (FirstName,LastName)
       perspective on Doorverwijzer
         only (Create, Fill, Remove)
         props (Organisatie, Phone, EmailAddress) verbs (Consult, SetPropertyValue)
@@ -1363,6 +1369,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
       property MeldCode (String)
       property Dakloosheid (String)
       property TotDatum (Date)
+      property DeelnemerNaam = binder Meldingen >> context >> Deelnemer >> LastName
 
     user Initializer = me
       perspective on External
