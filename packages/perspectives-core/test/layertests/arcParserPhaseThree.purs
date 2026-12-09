@@ -271,6 +271,36 @@ main = runTest do
 
 provenanceEvidenceSuite :: Free TestF Unit
 provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
+  test "Abbreviates binding warning names while retaining External contexts" do
+    let
+      warning = PropertyProvenanceBindingUnverifiable
+        (enumerated "Nested$Activity$Organizer")
+        "External"
+        [ EnumeratedPropertyType "model://perspectives.domains#System$RoleWithName$Name"
+        , EnumeratedPropertyType (provenanceModel <> "$Nested$Activity$External$Description")
+        ]
+        "the perspective query identifying the objects the writer may modify"
+        (roleType "Nested$Kamer$External")
+        [ { role: enumerated "Nested$Route$Deelnemer", perspectiveObjects: [ "MyActivities" ] }
+        , { role: enumerated "Nested$Route$LegacyReader", perspectiveObjects: [] }
+        ]
+      message = show warning
+    assert "Aspect properties must retain their declaring role" $
+      contains (Pattern "'RoleWithName$Name'") message
+    assert "External properties and roles must retain their context" $
+      contains (Pattern "'Activity$External$Description'") message
+        && contains (Pattern "'Kamer$External'") message
+    assert "Names must omit model URIs and preceding nesting" $
+      contains (Pattern "'Activity$Organizer'") message
+        && contains (Pattern "* Route$Deelnemer") message
+        && not (contains (Pattern "model://") message)
+        && not (contains (Pattern "Nested$") message)
+    assert "Warning must identify both writer and reader perspectives" $
+      contains (Pattern "made by 'Activity$Organizer' through its perspective on 'External'") message
+        && contains (Pattern "Route$Deelnemer (perspective on 'MyActivities')") message
+    assert "Missing perspective metadata must be explicit" $
+      contains (Pattern "Route$LegacyReader (perspective object unavailable)") message
+
   for_
     [ { throughFiller: false, replaced: false }
     , { throughFiller: true, replaced: false }
@@ -305,8 +335,11 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
               ( if throughFiller then
                   [ "  case Directory"
                   , "    context Entries filledBy (Child, Other)"
+                  , "    context MyActivities = Entries >> binding"
                   , "    user Reader"
                   , "      perspective on Entries"
+                  , "        props (" <> (if replaced then "LocalName" else "Name") <> ") verbs (Consult)"
+                  , "      perspective on MyActivities"
                   , "        props (" <> (if replaced then "LocalName" else "Name") <> ") verbs (Consult)"
                   ]
                 else
@@ -326,7 +359,7 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
         let
           relevant = filter
             ( case _ of
-                PropertyProvenanceBindingUnverifiable author _ _ role _ ->
+                PropertyProvenanceBindingUnverifiable author _ _ _ role _ ->
                   author == calculated "Child$Writer" && role == roleType "Parent$Children"
                 _ -> false
             )
@@ -334,8 +367,15 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
           receiver = enumerated $ if throughFiller then "Directory$Reader" else "Child$Reader"
         assert ("Expected a genuine reverse-link diagnostic: " <> show warnings) $ length relevant == 1
         for_ relevant \warning -> case warning of
-          PropertyProvenanceBindingUnverifiable _ _ _ _ receivers ->
-            assert ("Unrelated aspect-property readers must be excluded: " <> show receivers) $ receivers == [ receiver ]
+          PropertyProvenanceBindingUnverifiable _ _ _ _ _ receivers -> do
+            assert ("Unrelated aspect-property readers must be excluded: " <> show receivers) $ (_.role <$> receivers) == [ receiver ]
+            for_ receivers \reader ->
+              assert ("Warning must identify the receiving perspective object: " <> show warning) $
+                if throughFiller then
+                  length reader.perspectiveObjects == 2
+                    && elemIndex "Entries" reader.perspectiveObjects /= Nothing
+                    && elemIndex "MyActivities" reader.perspectiveObjects /= Nothing
+                else reader.perspectiveObjects == [ "External" ]
           _ -> assert "Expected a binding diagnostic" false
 
   test "Names only affected writable properties in a calculated writer's reverse-link warning" do
@@ -358,6 +398,13 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
       , "    user Reader filledBy Identity"
       , "      perspective on extern"
       , "        props (Name, Description, ReadOnly) verbs (Consult)"
+      , "      perspective on MyActivity"
+      , "        props (Name) verbs (Consult)"
+      , "      perspective on Other"
+      , "        props (OtherName) verbs (Consult)"
+      , "    context MyActivity = extern"
+      , "    thing Other"
+      , "      property OtherName (String)"
       , "    user InformedReader filledBy Identity"
       , "      perspective on extern"
       , "        props (Verified) verbs (Consult)"
@@ -367,7 +414,7 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
     let
       relevant = filter
         ( case _ of
-            PropertyProvenanceBindingUnverifiable author _ _ role _ ->
+            PropertyProvenanceBindingUnverifiable author _ _ _ role _ ->
               author == calculated "Child$Initializer" && role == roleType "Parent$Children"
             _ -> false
         )
@@ -376,14 +423,31 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
       description = provenanceModel <> "$Child$External$Description"
     assert ("Expected one grouped reverse-link diagnostic: " <> show warnings) $ length relevant == 1
     for_ relevant \warning -> case warning of
-      PropertyProvenanceBindingUnverifiable _ _ properties _ receivers -> do
+      PropertyProvenanceBindingUnverifiable _ _ properties dependency _ receivers -> do
         assert ("Unexpected affected properties: " <> show properties) $
           length properties == 2
             && elemIndex (EnumeratedPropertyType name) properties /= Nothing
             && elemIndex (EnumeratedPropertyType description) properties /= Nothing
         assert "Warning must render both affected property names" $
-          contains (Pattern name) (show warning) && contains (Pattern description) (show warning)
-        assert ("Unexpected affected receivers: " <> show receivers) $ receivers == [ enumerated "Child$Reader" ]
+          contains (Pattern "'Child$External$Name'") (show warning)
+            && contains (Pattern "'Child$External$Description'") (show warning)
+        assert "Warning must shorten writer, binding and reader names without model URIs" $
+          contains (Pattern "'Child$Initializer'") (show warning)
+            && contains (Pattern "'Parent$Children'") (show warning)
+            && contains (Pattern "* Child$Reader") (show warning)
+            && not (contains (Pattern "model://") (show warning))
+        assert "Warning must explain the authority problem and its writer-side dependency" $
+          contains (Pattern "may be unable to verify that this writer is authorized") (show warning)
+            && contains (Pattern "calculation identifying the writer") (show warning)
+            && dependency == "the calculation identifying the writer"
+        assert ("Unexpected affected receivers: " <> show receivers) $ (_.role <$> receivers) == [ enumerated "Child$Reader" ]
+        for_ receivers \reader -> do
+          assert ("Warning must list all and only receiving perspective objects: " <> show warning) $
+            length reader.perspectiveObjects == 2
+              && elemIndex "External" reader.perspectiveObjects /= Nothing
+              && elemIndex "MyActivity" reader.perspectiveObjects /= Nothing
+          assert "Warning must render multiple reader perspectives" $
+            contains (Pattern "(perspectives on '") (show warning)
       _ -> assert "Expected a binding diagnostic" false
 
   for_ [ "none", "instance", "binding" ] \visibility ->
@@ -408,13 +472,20 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
       let
         bindingWarnings = filter
           ( case _ of
-              PropertyProvenanceBindingUnverifiable author _ _ role _ ->
+              PropertyProvenanceBindingUnverifiable author _ _ _ role _ ->
                 author == enumerated "Container$Writer" && role == roleType "Container$Reference"
               _ -> false
           )
           warnings
       assert ("Unexpected binding diagnostics: " <> show warnings) $
         length bindingWarnings == if visibility == "binding" then 0 else 1
+      for_ bindingWarnings \warning -> case warning of
+        PropertyProvenanceBindingUnverifiable _ _ _ dependency _ _ ->
+          assert ("Warning must identify an object-side dependency: " <> show warning) $
+            dependency == "the perspective query identifying the objects the writer may modify"
+              && contains (Pattern dependency) (show warning)
+              && contains (Pattern "'Container$Reference'") (show warning)
+        _ -> assert "Expected a binding diagnostic" false
 
   test "Does not exempt a predicate binding merely because its role is the bundled object" do
     warnings <- sourceProvenanceWarnings $ provenanceSource
@@ -430,7 +501,7 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
       , "        props (Name) verbs (Consult)"
       ]
     assert ("Predicate dependency was discarded: " <> show warnings) $ anyWarning warnings case _ of
-      PropertyProvenanceBindingUnverifiable author _ _ role _ ->
+      PropertyProvenanceBindingUnverifiable author _ _ _ role _ ->
         author == enumerated "Report$Writer" && role == roleType "Report$Items"
       _ -> false
 
@@ -456,7 +527,7 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
       _ -> false
     assert "Bootstrap diagnostics must not claim property-provenance rejection" $ not $ anyWarning warnings case _ of
       PropertyProvenanceUnverifiable _ _ _ _ _ -> true
-      PropertyProvenanceBindingUnverifiable _ _ _ _ _ -> true
+      PropertyProvenanceBindingUnverifiable _ _ _ _ _ _ -> true
       _ -> false
 
   for_ [ "me", "filter Authors with filledBy me" ] \subject ->
@@ -477,7 +548,7 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
         ]
       assert ("Valid property authority was diagnosed: " <> show warnings) $ not $ anyWarning warnings case _ of
         PropertyProvenanceUnverifiable _ _ _ _ _ -> true
-        PropertyProvenanceBindingUnverifiable _ _ _ _ _ -> true
+        PropertyProvenanceBindingUnverifiable _ _ _ _ _ _ -> true
         PropertyProvenanceInstallationContext _ _ _ _ _ -> true
         _ -> false
       when (subject == "me")

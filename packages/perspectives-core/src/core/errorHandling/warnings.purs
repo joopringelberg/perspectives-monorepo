@@ -24,9 +24,11 @@ module Perspectives.Warning where
 
 import Prelude
 
+import Data.Array (last, reverse, take)
 import Data.Foldable (intercalate)
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Newtype (unwrap)
+import Data.String (Pattern(..), split)
 import Perspectives.Representation.InstanceIdentifiers (ContextInstance, RoleInstance, Value)
 import Perspectives.Representation.TypeIdentifiers (ContextType, EnumeratedPropertyType, EnumeratedRoleType, RoleType, StateIdentifier, roletype2string)
 import Perspectives.TypesForDeltas (RolePropertyDeltaType, UniverseContextDeltaType, UniverseRoleDeltaType)
@@ -39,7 +41,8 @@ data PerspectivesWarning
   | RoleBindingSynchronizationIncomplete EnumeratedRoleType RoleType (Array RoleType)
   -- | Author, perspective display name, affected properties, missing evidence, affected receivers.
   | PropertyProvenanceUnverifiable RoleType String (Array EnumeratedPropertyType) EnumeratedRoleType (Array RoleType)
-  | PropertyProvenanceBindingUnverifiable RoleType String (Array EnumeratedPropertyType) EnumeratedRoleType (Array RoleType)
+  -- | Includes an explanation of where the binding is needed in the authority queries.
+  | PropertyProvenanceBindingUnverifiable RoleType String (Array EnumeratedPropertyType) String EnumeratedRoleType (Array PropertyProvenanceReader)
   | PropertyProvenanceInstallationContext RoleType String (Array EnumeratedPropertyType) ContextType (Array RoleType)
   | PropertyProvenanceIndexedContext RoleType String (Array EnumeratedPropertyType) ContextType (Array RoleType)
   | CalculatedRoleAuthorityUnverifiable RoleType String String EnumeratedRoleType (Array RoleType)
@@ -93,6 +96,28 @@ data PerspectivesWarning
   -- Model translation workflow (the String names the translation file or the versioned model).
   | TranslationTableNotUpdated String
 
+type PropertyProvenanceReader =
+  { role :: RoleType
+  , perspectiveObjects :: Array String
+  }
+
+showPropertyProvenanceReader :: PropertyProvenanceReader -> String
+showPropertyProvenanceReader { role, perspectiveObjects } =
+  shortProvenanceName (roletype2string role) <> case perspectiveObjects of
+    [] -> " (perspective object unavailable)"
+    [ object ] -> " (perspective on '" <> shortProvenanceName object <> "')"
+    objects -> " (perspectives on '" <> intercalate "', '" (map shortProvenanceName objects) <> "')"
+
+shortProvenanceName :: String -> String
+shortProvenanceName name =
+  let
+    segments = reverse $ split (Pattern "$") $ fromMaybe name $ last $ split (Pattern "#") name
+    selected = case take 3 segments of
+      [ property, "External", context ] -> [ property, "External", context ]
+      _ -> take 2 segments
+  in
+    intercalate "$" $ reverse selected
+
 instance showPerspectivesWarning :: Show PerspectivesWarning where
   show (ModelLacksModelId dfid) = "(ModelLacksModelId) The model '" <> dfid <> "' lacks a value for the property ModelIdentification on its Model instance."
   show (ModelLacksUrl dfid) = "(ModelLacksUrl) The model '" <> dfid <> "' lacks a value for the property Url on its Model instance."
@@ -102,7 +127,7 @@ instance showPerspectivesWarning :: Show PerspectivesWarning where
   show (RoleSynchronizationIncomplete role source destinations) = "(RoleSynchronizationIncomplete) New (and removed) instances of role type:\n\t'" <> (unwrap role) <> "'\n by:\n\t'" <> roletype2string source <> "'\n cannot be sent to:\n\t* " <> intercalate "\n\t* " (map roletype2string destinations) <> "."
   show (RoleBindingSynchronizationIncomplete role source destinations) = "(RoleBindingSynchronizationIncomplete) Filling (and emptying) instances of role type:\n\t'" <> (unwrap role) <> "'\n by:\n\t'" <> roletype2string source <> "'\n cannot be communicated with:\n\t* " <> intercalate "\n\t* " (map roletype2string destinations) <> "."
   show (PropertyProvenanceUnverifiable author perspective properties role receivers) = "(PropertyProvenanceUnverifiable) Modifications to properties '" <> intercalate "', '" (map unwrap properties) <> "' by:\n\t'" <> roletype2string author <> "'\n through its perspective '" <> perspective <> "' require instances of role type:\n\t'" <> unwrap role <> "'\n outside the guaranteed authority bundle. These receivers have no perspective supplying those instances and may be unable to verify the modifications:\n\t* " <> intercalate "\n\t* " (map roletype2string receivers) <> "."
-  show (PropertyProvenanceBindingUnverifiable author perspective properties role receivers) = "(PropertyProvenanceBindingUnverifiable) Modifications to properties '" <> intercalate "', '" (map unwrap properties) <> "' by '" <> roletype2string author <> "' through perspective '" <> perspective <> "' require the binding of '" <> unwrap role <> "' outside the guaranteed authority bundle. These receivers lack a synchronizing path for that binding:\n\t* " <> intercalate "\n\t* " (map roletype2string receivers) <> "."
+  show (PropertyProvenanceBindingUnverifiable author perspective properties dependency role receivers) = "(PropertyProvenanceBindingUnverifiable) The following readers receive changes to properties '" <> intercalate "', '" (map (shortProvenanceName <<< unwrap) properties) <> "' made by '" <> shortProvenanceName (roletype2string author) <> "' through its perspective on '" <> shortProvenanceName perspective <> "', but may be unable to verify that this writer is authorized to change them:\n\t* " <> intercalate "\n\t* " (map showPropertyProvenanceReader receivers) <> ".\nThey lack a synchronizing path supplying the binding of '" <> shortProvenanceName (unwrap role) <> "' needed to reconstruct that authority. This binding is used in " <> dependency <> "."
   show (PropertyProvenanceInstallationContext author perspective properties context receivers) = "(PropertyProvenanceInstallationContext) Modifications to properties '" <> intercalate "', '" (map unwrap properties) <> "' by '" <> roletype2string author <> "' through perspective '" <> perspective <> "' export indexed root context '" <> unwrap context <> "' as evaluation-context evidence to receivers without a perspective on its External role:\n\t* " <> intercalate "\n\t* " (map roletype2string receivers) <> ". This may disclose installation bookkeeping. Prefer authority in the shared target context."
   show (PropertyProvenanceIndexedContext author perspective properties context receivers) = "(PropertyProvenanceIndexedContext) Modifications to properties '" <> intercalate "', '" (map unwrap properties) <> "' by '" <> roletype2string author <> "' through perspective '" <> perspective <> "' require an indexed lookup of context '" <> unwrap context <> "'. These receivers evaluate that lookup using their own installation's index, which need not select the sender's instance:\n\t* " <> intercalate "\n\t* " (map roletype2string receivers) <> ". Transporting context construction does not preserve the sender's indexed-name resolution. Prefer an explicit shared reference or authority in the target context."
   show (CalculatedRoleAuthorityUnverifiable author perspective dependency role receivers) = "(CalculatedRoleAuthorityUnverifiable) Creating or filling roles by calculated user '" <> roletype2string author <> "' through perspective '" <> perspective <> "' depends on the " <> dependency <> " of '" <> unwrap role <> "'. These receivers lack a synchronizing path supplying it:\n\t* " <> intercalate "\n\t* " (map roletype2string receivers) <> ". Role operations currently use type-level authorization; this warning concerns reconstructing their instance-level authority, not a property-provenance rejection."

@@ -49,7 +49,7 @@ import Perspectives.Representation.EnumeratedProperty (EnumeratedProperty(..))
 import Perspectives.Representation.EnumeratedRole (EnumeratedRole(..))
 import Perspectives.Representation.TypeIdentifiers (ContextType, EnumeratedPropertyType, EnumeratedRoleType, PropertyType(..), RoleKind(..), RoleType(..), roletype2string)
 import Perspectives.Representation.UserGraph (UserGraph(..), getUserEdges, isInGraph, usersInGraph)
-import Perspectives.Warning (PerspectivesWarning(..))
+import Perspectives.Warning (PerspectivesWarning(..), PropertyProvenanceReader)
 import Control.Monad.Error.Class (try)
 import Data.Array (concat, elem, fromFoldable, nub, nubEq) as A
 import Data.Either (either)
@@ -378,18 +378,30 @@ propertyProvenanceWarnings = do
         if null writableProps then pure []
         else do
           propertyReceivers <- for writableProps \property -> do
-            receivers <- filter (_ /= author) <$> propertyDeltaReceivers object property
-            pure { property, receivers }
+            queries <- propertyDeltaReceiverQueries object property
+            let
+              receivers = filter (_ /= author) $ A.nub $ A.concat $ (\(InvertedQuery { users }) -> users) <$> queries
+            pure { property, receivers, queries }
           let
             receivers = A.nub $ A.concat $ _.receivers <$> propertyReceivers
           paths <- A.concat <$> for (A.nub (subjectPath <> objectPath)) \requirement -> do
             missing <- missingReceivers receivers requirement
             let
               properties = affectedProperties propertyReceivers missing
+              dependency =
+                if A.elem requirement subjectPath then
+                  if A.elem requirement objectPath then
+                    "both the calculation identifying the writer and the perspective query identifying the objects it may modify"
+                  else "the calculation identifying the writer"
+                else "the perspective query identifying the objects the writer may modify"
+            readers <-
+              if requirement.binding && not requirement.indexed && not (null missing) then
+                bindingWarningReaders (A.concat $ _.queries <$> propertyReceivers) missing
+              else pure []
             pure $
               if null missing then []
               else if requirement.indexed then [ PropertyProvenanceIndexedContext author displayName properties requirement.context missing ]
-              else if requirement.binding then [ PropertyProvenanceBindingUnverifiable author displayName properties requirement.role missing ]
+              else if requirement.binding then [ PropertyProvenanceBindingUnverifiable author displayName properties dependency requirement.role readers ]
               else [ PropertyProvenanceUnverifiable author displayName properties requirement.role missing ]
           disclosure <- installationContextWarning author context displayName propertyReceivers
           pure $ paths <> disclosure
@@ -431,7 +443,21 @@ type ProvenanceRequirement =
 type PropertyProvenanceReceivers =
   { property :: EnumeratedPropertyType
   , receivers :: Array RoleType
+  , queries :: Array InvertedQuery
   }
+
+bindingWarningReaders :: Array InvertedQuery -> Array RoleType -> PhaseThree (Array PropertyProvenanceReader)
+bindingWarningReaders queries receivers = for receivers \role -> do
+  subjects <- lift $ lift $ A.nub <$> (role ###= roleTypeAspectsClosure)
+  perspectives <- A.nubEq <<< A.concat <$> for subjects (lift <<< lift <<< perspectivesOfRoleType)
+  let
+    -- ArcPosition equality ignores coordinates; compare the underlying records.
+    positions = A.concat $ queries <#> \(InvertedQuery { users, perspectiveStartPosition }) ->
+      if A.elem role users then maybe [] (\position -> [ unwrap position ]) perspectiveStartPosition else []
+    perspectiveObjects = A.nub $ A.concat $ perspectives <#>
+      \(Perspective { displayName, perspectiveStartPosition }) ->
+        if maybe false (\position -> A.elem (unwrap position) positions) perspectiveStartPosition then [ displayName ] else []
+  pure { role, perspectiveObjects }
 
 affectedProperties :: Array PropertyProvenanceReceivers -> Array RoleType -> Array EnumeratedPropertyType
 affectedProperties propertyReceivers missing =
@@ -578,8 +604,8 @@ writableProperties (Perspective { object, propertyVerbs: EncodableMap pvs }) = d
     PSet vs -> any (\v -> A.elem v [ RemovePropertyValue, DeleteProperty, AddPropertyValue, SetPropertyValue ]) vs
 
 -- | Select receivers by concrete property storage, not by a shared aspect property alone.
-propertyDeltaReceivers :: QueryFunctionDescription -> EnumeratedPropertyType -> PhaseThree (Array RoleType)
-propertyDeltaReceivers object prop = do
+propertyDeltaReceiverQueries :: QueryFunctionDescription -> EnumeratedPropertyType -> PhaseThree (Array InvertedQuery)
+propertyDeltaReceiverQueries object prop = do
   keys <- lift $ lift $ propertyStorageKeys prop (range object)
   propertyQueries <- storedQueriesMatching "RTPropertyKey" (\key -> A.elem key keys)
   storedQueries <- lift $ gets _.invertedQueries
@@ -607,7 +633,7 @@ propertyDeltaReceivers object prop = do
       lift $ lift $ try (getEnumeratedProperty storedProperty) >>= either (\_ -> pure [])
         \(EnumeratedProperty { onPropertyDelta }) -> pure $ maybe [] identity (lookup (unwrap role) onPropertyDelta)
     _ -> pure []
-  pure $ A.nub $ A.concat $ (\(InvertedQuery { users }) -> users) <$> (propertyQueries <> objectQueries <> previousQueries)
+  pure $ propertyQueries <> objectQueries <> previousQueries
 
 propertyStorageKeys :: EnumeratedPropertyType -> Domain -> MP (Array RunTimeInvertedQueryKey)
 propertyStorageKeys prop (RDOM roles) = do

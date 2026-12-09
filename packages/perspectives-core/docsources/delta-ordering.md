@@ -723,6 +723,9 @@ is covered; for an object, the chain stops at property storage, so its own bindi
 is not assumed to be available merely because the object is bundled. `me` is
 author-relative during verification and is not, by itself, a missing dependency.
 
+For a model-author procedure and a worked binding-warning example, see
+[Handling provenance problems](provenance-guide.md).
+
 Receivers are selected for the concrete property-bearing role types reachable
 from the writing perspective's object, including filler chains and property
 replacements. The checker uses matching property-change queries and complete
@@ -739,6 +742,11 @@ grouped in one diagnostic. The diagnostics distinguish:
   instance-delta path to a receiver.
 - `PropertyProvenanceBindingUnverifiable`: a required binding has no supplying
   filler/filled inverted-query path. Seeing a role is not the same as seeing its binding.
+  The warning explains that readers may be unable to verify the writer's authority,
+  names the missing binding, and identifies whether it is needed by the calculation
+  identifying the writer, the perspective query identifying permitted objects, or both.
+  Reader entries include the receiving perspective objects when query source-position
+  metadata identifies them; missing metadata is reported explicitly.
 - `PropertyProvenanceIndexedContext`: an authority query resolves an indexed
   context through the receiver's own index, which need not select the sender's instance.
 - `PropertyProvenanceInstallationContext`: a write uses a top-level indexed
