@@ -796,8 +796,7 @@ export default class TableItemContextMenu extends Component<TableItemContextMenu
         addedBehaviour: ["fillARole"],
         myroletype: component.props.perspective.userRoleType,
       },
-      component.props.systemExternalRole,
-      component.props.perspective.userRoleType
+      component.props.systemExternalRole
       ).catch((e) =>
           UserMessagingPromise.then((um) =>
             um.addMessageForEndUser({

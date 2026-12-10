@@ -37,7 +37,7 @@ import Perspectives.Checking.PropertyProvenance (checkPropertyProvenance, findPr
 import Perspectives.Checking.Authorization (roleHasPerspectiveOnRoleWithVerb)
 import Perspectives.CompileAssignment (compileAssignment)
 import Perspectives.ContextAndRole (defaultContextRecord, defaultRolRecord)
-import Perspectives.CoreTypes (MonadPerspectives, (##=), (##>), (###=))
+import Perspectives.CoreTypes (MonadPerspectives, (##=), (##>), (##>>), (###=))
 import Perspectives.Cuid2 (cuid2)
 import Perspectives.DomeinFile (DomeinFile(..))
 import Perspectives.DomeinCache (storeDomeinFileInCache)
@@ -46,7 +46,7 @@ import Perspectives.Identifiers (modelUri2LocalName)
 import Perspectives.InstanceRepresentation (PerspectContext(..), PerspectRol(..))
 import Perspectives.Instances.Builders (constructContext, createAndAddRoleInstance)
 import Perspectives.Instances.ObjectGetters (getProperty)
-import Perspectives.Instances.ObjectGetters (binding_, getMe, getPreferredUserRoleType)
+import Perspectives.Instances.ObjectGetters (binding_, context, getMe, getPreferredUserRoleType)
 import Perspectives.Instances.Me (computeMe_, getMyType)
 import Perspectives.InvertedQuery.Storable (removeInvertedQueriesContributedByModel, saveInvertedQueries)
 import Perspectives.ModelDependencies as DEP
@@ -197,7 +197,9 @@ theSuite = suite "Big Bang provenance and completion without reboot operations" 
         linkRole globalHook domainHook
         stateCondition (system <> "$PerspectivesSystem$GlobalUpgradeHook$Unfilled") (unwrap globalHook) false
         installationSubject <- ENR <$> toStable (EnumeratedRoleType $ system <> "$PerspectivesSystem$User")
-        witness installationSubject domainHook (system <> "$SystemDataUpgrade$LastHandledUpgrade") installation.context
+        upgradeProperty <- toStable $ EnumeratedPropertyType $ system <> "$SystemDataUpgrade$LastHandledUpgrade"
+        upgradeWrite <- findPropertyProvenance author installationSubject domainHook upgradeProperty [ SetPropertyValue ]
+        liftAff $ assert "User must not have a write witness for the local upgrade marker" $ not $ isJust upgradeWrite
 
         manifest <- newContext $ couchdb <> "$ModelManifest"
         manifestAuthor <- newRole manifest.context $ couchdb <> "$ModelManifest$Author"
@@ -492,7 +494,7 @@ theSuite = suite "Big Bang provenance and completion without reboot operations" 
         log "Confirmed index-independent property witnesses, owning-app completion and persisted Big Bang TestSucceeded."
 
 wwwUserConstruction :: TestSuite
-wwwUserConstruction = test "constructs stored WWWUser with verifiable authority while preferring User" do
+wwwUserConstruction = test "constructs stored WWWUser while preferring User and self-editing as Me" do
   exists <- snapshotExists snapshotDirectory
   unless exists $ throwError $ error $ "Required model snapshot is missing: " <> snapshotDirectory
   withPDRCached (testPouchdbUser "alice") defaultRuntimeOptions Nothing noBus snapshotDirectory \pdr ->
@@ -503,6 +505,8 @@ wwwUserConstruction = test "constructs stored WWWUser with verifiable authority 
       person <- computeMe_
       userType <- toStable $ EnumeratedRoleType $ system <> "$PerspectivesSystem$User"
       wwwType <- toStable $ EnumeratedRoleType $ system <> "$PerspectivesSystem$WWWUser"
+      selfType <- CR <$> toStable (CalculatedRoleType $ system <> "$SocialEnvironment$Me")
+      identityContext <- person ##>> context
       runMonadPerspectivesTransaction' doNotShareWithPeers (ENR userType) createSystemUser
       users <- installation ##= getRoleInstances (ENR userType)
       webUsers <- installation ##= getRoleInstances (ENR wwwType)
@@ -524,18 +528,18 @@ wwwUserConstruction = test "constructs stored WWWUser with verifiable authority 
             liftAff $ assert ("User must authorize WWWUser's bootstrap " <> show verb) $ permission == Right true
           for_ [ DEP.identifiableFirstName, DEP.identifiableLastName ] \propertyName -> do
             let property = EnumeratedPropertyType propertyName
-            proof <- findPropertyProvenance author (ENR wwwType) (perspectivesUser2RoleInstance author) property [ SetPropertyValue ]
+            proof <- findPropertyProvenance author selfType (perspectivesUser2RoleInstance author) property [ SetPropertyValue ]
             case proof of
-              Nothing -> throwError $ error $ "No stored WWWUser provenance for " <> propertyName
+              Nothing -> throwError $ error $ "No shared self-identity provenance for " <> propertyName
               Just provenance -> do
                 liftAff do
-                  equal webUser provenance.subjectInstance
-                  equal installation provenance.evaluationContext
-                  equal user provenance.objectInstance
+                  equal person provenance.subjectInstance
+                  equal identityContext provenance.evaluationContext
+                  equal person provenance.objectInstance
                 modify \state -> state { perspectivesUser = PerspectivesUser "def:#receiving-peer" }
-                checked <- checkPropertyProvenance author (ENR wwwType) (perspectivesUser2RoleInstance author) property SetPropertyValue provenance
+                checked <- checkPropertyProvenance author selfType (perspectivesUser2RoleInstance author) property SetPropertyValue provenance
                 modify \state -> state { perspectivesUser = author }
-                liftAff $ assert ("A different receiver must verify WWWUser's " <> propertyName <> ": " <> show checked) $ checked == Right unit
+                liftAff $ assert ("A different receiver must verify Me's " <> propertyName <> ": " <> show checked) $ checked == Right unit
         _, _ -> throwError $ error $ "Expected one User and WWWUser, got " <> show users <> " and " <> show webUsers
 
 rebootSetupActions :: PDRInstance -> RoleInstance -> ContextInstance -> MonadPerspectives Unit

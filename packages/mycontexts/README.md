@@ -2,6 +2,33 @@
 
 Some short hints for developing this project.
 
+### Clipboard and recent history
+`PerspectivesSystem.WWWUser` owns clipboard and recent-history reads and writes,
+including history pruning and automatic deselection of the previous clipboard
+item. Copying retains the source role in the stored card metadata; only the
+clipboard mutation uses WWWUser authority. Existing entries are reused without
+rewriting their signed history.
+The clipboard drawer hides the internal `ClipboardData` column without removing
+the payload or the shell's access to it.
+
+The System contact perspectives expose first and last names for consultation
+only. Self-identity editing and editing NonPerspectivesUsers through the address
+book retain their existing permissions. The identity form obtains its self-perspective
+as `SocialEnvironment.Me`, using the identity that fills `PerspectivesSystem.User`.
+It still displays only first and last names; name edits no longer use WWWUser's
+installation-specific authority. WWWUser retains read access; User no longer
+writes shared names or PublicKey. Initial key writes remain with
+`TheWorld.Initializer`, and `SocialEnvironment.Me` retains its self-identity
+permissions. Installation credentials and settings remain User's responsibility.
+This permission cleanup does not add
+historical authorization: replay of older contact-name edits or User/WWWUser-authored
+self-identity edits can fail under the new permissions.
+
+Run the drawer and history tests with
+`node --test test/clipboard.test.mjs test/recentContexts.test.mjs test/me.test.mjs`. The core package's
+`pnpm run test:systemShellPermissions` recompiles System in a restored test
+installation and checks permissions, clipboard selection and removal.
+
 ### Model provenance warnings
 MyContexts groups provenance diagnostics into one notice per warning batch.
 The ARC editor retains the detailed diagnostics overview. Other warnings and

@@ -93,7 +93,7 @@ export class RecentContexts extends PerspectivesComponent<RecentContextsProps, R
               component.setState({ perspective: trimmed });
               if (overflow.length > 0) {
                 // Fire-and-forget deletions; any errors will surface via the subscription.
-                pproxy.removeRoles( ModelDependencies.recentContexts, overflow, ModelDependencies.sysUser );
+                pproxy.removeRoles( ModelDependencies.recentContexts, overflow, ModelDependencies.WWWUser );
               }
           }
         );
@@ -114,13 +114,13 @@ export class RecentContexts extends PerspectivesComponent<RecentContextsProps, R
             { properties: { [ModelDependencies.lastShownOnScreen] : [new Date().valueOf().toString() as ValueT] } 
             , binding: this.props.openContext
             },
-            ModelDependencies.sysUser,
+            ModelDependencies.WWWUser,
           )});
         }      
       else {
         // It is in the RecentContexts, update its time stamp.
         PDRproxy.then( pproxy => {
-          pproxy.setProperty( roleWithContext.roleId, ModelDependencies.lastShownOnScreen, new Date().valueOf().toString() as ValueT, ModelDependencies.sysUser );
+          pproxy.setProperty( roleWithContext.roleId, ModelDependencies.lastShownOnScreen, new Date().valueOf().toString() as ValueT, ModelDependencies.WWWUser );
         })
       }
     }

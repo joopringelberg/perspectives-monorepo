@@ -1,6 +1,6 @@
 {
   "name": "perspectives-core",
-  "version": "3.3.12",
+  "version": "3.3.13",
   "description": "Core functionality of Perspectives",
   "license": "GPL-3.0-or-later",
   "author": "Joop Ringelberg <joop.ringelberg@gmail.com>",
@@ -58,6 +58,8 @@
     "test:lsp": "pnpm exec spago build && node --test test/lsp.test.mjs",
     "test:performance:scaffold": "pnpm exec spago build && ROLLUP_INPUT=./output/Test.PerformanceHarnessTests/index.js ROLLUP_OUTPUT=./dist/test.performanceHarness.node.js rollup -c rollup.node.config.js && node dist/test.performanceHarness.node.js",
     "test:compileModelsFromFile": "pnpm exec spago build && ROLLUP_INPUT=./output/Test.ModelFileCompilation/index.js ROLLUP_OUTPUT=./dist/test.modelFileCompilation.node.js rollup -c rollup.node.config.js && NODE_EXTRA_CA_CERTS=\"$(mkcert -CAROOT)/rootCA.pem\" node dist/test.modelFileCompilation.node.js",
+    "test:systemShellPermissions": "pnpm exec spago build && ROLLUP_INPUT=./output/Test.SystemShellPermissions/index.js ROLLUP_OUTPUT=./dist/test.system-shell.node.js rollup -c rollup.node.config.js && node dist/test.system-shell.node.js",
+    "test:systemPermissionsUpgrade": "pnpm exec spago build && ROLLUP_INPUT=./output/Test.SystemPermissionsUpgrade/index.js ROLLUP_OUTPUT=./dist/test.system-permissions-upgrade.node.js rollup -c rollup.node.config.js && PERSPECTIVES_KEYVAL_STORE='' NODE_EXTRA_CA_CERTS=\"$(mkcert -CAROOT)/rootCA.pem\" node dist/test.system-permissions-upgrade.node.js",
     "test:publicationProvenance": "[ \"$(../../localdevelopment/servefromwhere)\" = local ] || { echo 'test:publicationProvenance requires local routing' >&2; exit 1; } && pnpm exec spago build && ROLLUP_INPUT=./output/Test.PublicationProvenance/index.js ROLLUP_OUTPUT=./dist/test.publicationProvenance.node.js rollup -c rollup.node.config.js && NODE_EXTRA_CA_CERTS=\"$(mkcert -CAROOT)/rootCA.pem\" node dist/test.publicationProvenance.node.js",
     "test:modelUpdatePublicFiller": "[ \"$(../../localdevelopment/servefromwhere)\" = local ] || { echo 'test:modelUpdatePublicFiller requires local routing' >&2; exit 1; } && pnpm exec spago build && ROLLUP_INPUT=./output/Test.ModelUpdatePublicFiller/index.js ROLLUP_OUTPUT=./dist/test.modelUpdatePublicFiller.node.js rollup -c rollup.node.config.js && NODE_EXTRA_CA_CERTS=\"$(mkcert -CAROOT)/rootCA.pem\" node dist/test.modelUpdatePublicFiller.node.js",
     "test:rebootPropertyProvenance": "[ \"$(../../localdevelopment/servefromwhere)\" = local ] || { echo 'test:rebootPropertyProvenance requires local routing' >&2; exit 1; } && pnpm exec spago build && ROLLUP_INPUT=./output/Test.RebootPropertyProvenance/index.js ROLLUP_OUTPUT=./dist/test.rebootPropertyProvenance.node.js rollup -c rollup.node.config.js && NODE_EXTRA_CA_CERTS=\"$(mkcert -CAROOT)/rootCA.pem\" node dist/test.rebootPropertyProvenance.node.js",

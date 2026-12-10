@@ -674,12 +674,14 @@ deltas are not rewritten.
 Bootstrap also creates an author-linked `PerspectivesSystem$Installer` in
 `MySystem` before creating the System User. Each model keeps its model-root
 Installer for entry actions; the System Installer supplies the concrete witness
-for their perspectives on `StartContexts` and `ModelsInUse`. The PDR attributes
-the entire `ModelsInUse` registration to Installer, rather than the outer bootstrap
-transaction's Initializer: role construction, context membership, manifest binding,
-`InstalledPatch`, `InstalledBuild`, and `ModelToRemove`. Installer has the corresponding
-Create/CreateAndFill/Fill and SetPropertyValue permissions in System. Initializer
-does not receive additional installation authority. Previously signed registration
+for their perspectives on `StartContexts`. The PDR attributes the entire
+`ModelsInUse` registration to `PerspectivesSystem$User`, independently of the
+outer transaction's author: role construction, context membership, manifest binding,
+`InstalledPatch`, `InstalledBuild`, and `ModelToRemove`. User has the corresponding
+Create/CreateAndFill/Fill and SetPropertyValue permissions and owns subsequent
+maintenance of these records. Installer has no perspective on `ModelsInUse`;
+its bootstrap and model-root entry-action responsibilities are unchanged.
+Initializer does not receive additional installation authority. Previously signed registration
 history retains its original subject; updating the runtime and System model does
 not rewrite those signatures.
 

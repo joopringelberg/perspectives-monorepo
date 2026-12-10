@@ -193,11 +193,13 @@ installerBootstrapTests = suite "Installer bootstrap authority" do
                 Right _ -> assert "The initial key history must contain a property delta" false
         _ -> assert "Initializer must resolve to the author's Persons instance" false
 
-  test "keeps model-root Installers and witnesses installation writes with the System Installer" do
+  test "keeps Installer bootstrap authority and registers installed models as User" do
     name <- liftEffect $ cuid2 "installer-bootstrap"
     withPDR (testPouchdbUser name) defaultRuntimeOptions Nothing noBus \pdr -> do
       system <- ContextInstance <$> runInPDR pdr getMySystem
-      let installerType = ENR $ EnumeratedRoleType DEP.installer
+      let
+        installerType = ENR $ EnumeratedRoleType DEP.installer
+        userType = ENR $ EnumeratedRoleType DEP.sysUser
       installers <- runInPDR pdr (system ##= getRoleInstances installerType)
       case installers of
         [ installer ] -> do
@@ -214,13 +216,13 @@ installerBootstrapTests = suite "Installer bootstrap authority" do
           assert "The model-root Installer must remain separate from the System Installer" $
             length modelInstallers == 1 && modelInstallers /= installers
           let
-            assertWitness role property = do
+            assertWitness subjectType subjectInstance role property = do
               witness <- runInPDR pdr $
-                findPropertyProvenance author installerType role property [ SetPropertyValue ]
+                findPropertyProvenance author subjectType role property [ SetPropertyValue ]
               case witness of
-                Nothing -> assert "The System Installer must witness this property write" false
+                Nothing -> assert ("Missing property witness for " <> show subjectType) false
                 Just provenance -> do
-                  equal installer provenance.subjectInstance
+                  equal subjectInstance provenance.subjectInstance
                   equal system provenance.evaluationContext
           starts <- runInPDR pdr (system ##= getRoleInstances (ENR $ EnumeratedRoleType DEP.startContexts))
           nameDeltas <- join <$> for starts \start -> do
@@ -228,18 +230,18 @@ installerBootstrapTests = suite "Installer bootstrap authority" do
             case external of
               Nothing -> assert "An installed StartContext must have its context filler" false *> pure []
               Just role -> do
-                assertWitness role (EnumeratedPropertyType DEP.rootName)
+                assertWitness installerType installer role (EnumeratedPropertyType DEP.rootName)
                 runInPDR pdr $ getDeltasForResource (unwrap role <> "#" <> DEP.rootName)
           assert "Initial app names must have property deltas" $ not $ null nameDeltas
-          assertInstallerProvenance system installer nameDeltas
+          assertPropertyProvenance installerType system installer nameDeltas
           models <- runInPDR pdr (system ##= getRoleInstances (ENR $ EnumeratedRoleType DEP.modelsInUse))
           modelDeltas <- join <$> for models \model -> do
             construction <- runInPDR pdr $ getDeltasForResource (unwrap model)
             equal 2 (length construction)
             for_ construction \(DeltaStoreRecord record) ->
               case parseIncomingDelta (unwrap record.signedDelta).encryptedDelta of
-                Right (UniverseRoleEnvelope (UniverseRoleDelta delta)) -> equal installerType delta.subject
-                Right (ContextEnvelope (ContextDelta delta)) -> equal installerType delta.subject
+                Right (UniverseRoleEnvelope (UniverseRoleDelta delta)) -> equal userType delta.subject
+                Right (ContextEnvelope (ContextDelta delta)) -> equal userType delta.subject
                 Left failure -> assert failure false
                 Right _ -> assert "Expected registration construction history" false
             filler <- runInPDR pdr $ binding_ model
@@ -248,29 +250,29 @@ installerBootstrapTests = suite "Installer bootstrap authority" do
               assert "A filled registration must retain its binding delta" $ not $ null bindings
               for_ bindings \(DeltaStoreRecord record) ->
                 case parseIncomingDelta (unwrap record.signedDelta).encryptedDelta of
-                  Right (RoleBindingEnvelope (RoleBindingDelta delta)) -> equal installerType delta.subject
+                  Right (RoleBindingEnvelope (RoleBindingDelta delta)) -> equal userType delta.subject
                   Left failure -> assert failure false
                   Right _ -> assert "Expected registration binding history" false
-            assertWitness model (EnumeratedPropertyType DEP.modelToRemove)
+            assertWitness userType user model (EnumeratedPropertyType DEP.modelToRemove)
             for_ [ DEP.installedPatch, DEP.installedBuild, DEP.modelToRemove ] \property -> do
               metadata <- runInPDR pdr $ getDeltasForResource (unwrap model <> "#" <> property)
               assert ("A registration must initialize " <> property) $ not $ null metadata
-              assertInstallerProvenance system installer metadata
+              assertPropertyProvenance userType system user metadata
             runInPDR pdr $ getDeltasForResource (unwrap model <> "#" <> DEP.modelToRemove)
           assert "Installed dependencies must have ModelToRemove deltas" $ not $ null modelDeltas
-          assertInstallerProvenance system installer modelDeltas
+          assertPropertyProvenance userType system user modelDeltas
         _ -> assert "A fresh System must contain exactly one Installer" false
 
-assertInstallerProvenance :: ContextInstance -> RoleInstance -> Array DeltaStoreRecord -> Aff Unit
-assertInstallerProvenance system installer records =
+assertPropertyProvenance :: RoleType -> ContextInstance -> RoleInstance -> Array DeltaStoreRecord -> Aff Unit
+assertPropertyProvenance subjectType system subjectInstance records =
   for_ records \(DeltaStoreRecord record) ->
     case parseIncomingDelta (unwrap record.signedDelta).encryptedDelta of
       Left err -> assert ("The stored property delta must decode: " <> err) false
       Right (RolePropertyEnvelope (RolePropertyDelta delta)) -> do
-        equal (ENR $ EnumeratedRoleType DEP.installer) delta.subject
+        equal subjectType delta.subject
         case delta.provenance of
           Nothing -> pure unit
           Just provenance -> do
-            equal (stripNonPublicIdentifiers $ unwrap installer) (unwrap provenance.subjectInstance)
+            equal (stripNonPublicIdentifiers $ unwrap subjectInstance) (unwrap provenance.subjectInstance)
             equal (stripNonPublicIdentifiers $ unwrap system) (unwrap provenance.evaluationContext)
       Right _ -> assert "The property history must contain property deltas" false

@@ -74,7 +74,7 @@ import Perspectives.Instances.Me (getAllMyRoleTypes, getMyType, isMe)
 import Perspectives.Instances.ObjectGetters (binding, context, contextType, contextType_, externalRole, getAllFilledRoles, getContextActions, getFilledRoles, getMe, getProperty, roleType, roleType_, siblings)
 import Perspectives.Instances.Values (parsePerspectivesFile)
 import Perspectives.Logging (errorOther)
-import Perspectives.ModelDependencies (actualSharedFileServer, allSettings, fileShareCredentials, identifiableFirstName, identifiableLastName, itemOnClipboardClipboardData, itemsOnClipboard, mySharedFileServices, selectedClipboardItem, sharedFileServices, sysUser)
+import Perspectives.ModelDependencies (actualSharedFileServer, allSettings, fileShareCredentials, identifiableFirstName, identifiableLastName, itemOnClipboardClipboardData, itemsOnClipboard, mySharedFileServices, selectedClipboardItem, sharedFileServices, sysUser, wwwUser)
 import Perspectives.ModelGraph (constructModelGraph)
 import Perspectives.Names (expandDefaultNamespaces, getMySystem, getUserIdentifier, lookupIndexedContext)
 import Perspectives.Parsing.Messages (PerspectivesError(..))
@@ -763,7 +763,7 @@ dispatchOnRequest r@{ request, subject, predicate, object, reactStateSetter, cor
       case mrole of
         Nothing -> sendResponse (Error corrId ("Role not found on clipboard")) setter
         Just role -> do
-          void $ runMonadPerspectivesTransaction authoringRole $ scheduleRoleRemoval synchronise (RoleInstance subject)
+          void $ runMonadPerspectivesTransaction (ENR $ EnumeratedRoleType wwwUser) $ scheduleRoleRemoval synchronise role
           sendResponse (Result corrId []) setter
 
     -- { request: "CreateContext"

@@ -1257,8 +1257,7 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
         addedBehaviour: ["fillARole"],
         myroletype: myRoleType,
       },
-      externalRole( this.state.systemIdentifier ),
-      myRoleType
+      externalRole( this.state.systemIdentifier )
       ).catch((e) =>
             UserMessagingPromise.then((um) =>
               um.addMessageForEndUser({

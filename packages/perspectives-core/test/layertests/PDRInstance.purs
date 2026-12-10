@@ -86,7 +86,7 @@ import Perspectives.Instances.Builders (createAndAddRoleInstance)
 import Perspectives.Instances.Me (computeMe_)
 import Perspectives.Instances.ObjectGetters (binding, context, getEnumeratedRoleInstances, getProperty)
 import Perspectives.Logging (ansiReset, debugTest, infoTest, warnTest)
-import Perspectives.ModelDependencies (connectedToAMQPBroker, identifiableFirstName, identifiableLastName, invitationGuestType, invitationMessageProp, inviteeType, inviterType, outgoingInvitationsType, serialisedInvitationProp, sysUser)
+import Perspectives.ModelDependencies (connectedToAMQPBroker, identifiableFirstName, identifiableLastName, invitationGuestType, invitationMessageProp, inviteeType, inviterType, outgoingInvitationsType, serialisedInvitationProp, socialEnvironmentMe, sysUser)
 import Perspectives.ModelTranslation (getCurrentLanguageFromIDB)
 import Perspectives.Names (getMySystem, getUserIdentifier)
 import Perspectives.Persistence.API (PouchdbUser)
@@ -273,18 +273,17 @@ startPDRInstance pouchdbUser runtimeOptions mLogColor bus = do
         modify \(s@{ runtimeOptions: ro }) -> s { runtimeOptions = ro { privateKey = unsafeCoerce signingKey, transportPrivateKey = unsafeCoerce transportKey } }
         getSystemIdentifier >>= createUserDatabases
         setupUser Nothing
-        -- Set the firstname of the user's main role instance, so that invitations get serialised with a complete Inviter.
-        -- Get the User instance from System
-        me <- getUserIdentifier
-        runMonadPerspectivesTransaction' doNotShareWithPeers (ENR $ EnumeratedRoleType sysUser)
+        -- Populate the shared identity as its owner so invitations have a complete Inviter.
+        me <- computeMe_
+        runMonadPerspectivesTransaction' doNotShareWithPeers (CR $ CalculatedRoleType socialEnvironmentMe)
           ( do
               setProperty
-                [ RoleInstance me ]
+                [ me ]
                 (EnumeratedPropertyType identifiableFirstName)
                 Nothing
                 [ Value pouchdbUser.perspectivesUser ]
               setProperty
-                [ RoleInstance me ]
+                [ me ]
                 (EnumeratedPropertyType identifiableLastName)
                 Nothing
                 [ Value $ pouchdbUser.perspectivesUser <> "_last" ]

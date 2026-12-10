@@ -66,19 +66,31 @@ model://perspectives.domains#tiodn6tcyc:
             nl: Mijzelf
           actions:
             model://perspectives.domains#System$SocialEnvironment:
-              AddOtherPerson:
+              ExportForAnotherInstallation:
                 translations:
-                  nl: Voeg persoon toe
-                  en: Add another person
-              AddOnlooker:
-                translations:
-                  nl: Voeg meekijker toe
-                  en: Add an onlooker
-            model://perspectives.domains#System$RootContext:
+                  nl: "Exporteren voor een andere installatie"
+                  en: "Export for another installation"
               Cancel:
                 translations:
-                  nl: Annuleren
-                  en: Cancel
+                  nl: "Annuleren"
+                  en: "Cancel"
+              AddOtherPerson:
+                translations:
+                  nl: "Voeg persoon toe"
+                  en: "Add another person"
+              AddOnlooker:
+                translations:
+                  nl: "Voeg meekijker toe"
+                  en: "Add an onlooker"
+            model://perspectives.domains#System$RootContext:
+              ExportForAnotherInstallation:
+                translations:
+                  nl: "Exporteren voor een andere installatie"
+                  en: "Export for another installation"
+              Cancel:
+                translations:
+                  nl: "Annuleren"
+                  en: "Cancel"
           markdowns:
             0:
               translations:
@@ -247,6 +259,22 @@ model://perspectives.domains#tiodn6tcyc:
                   en: Delete notifications
                   nl: Verwijder meldingen
             model://perspectives.domains#System$PerspectivesSystem$User:
+              MoveDataToRemote:
+                translations:
+                  nl: "Verplaats gegevens naar externe opslag"
+                  en: "Move data to remote storage"
+              MoveDataToLocal:
+                translations:
+                  nl: "Verplaats gegevens naar lokale opslag"
+                  en: "Move data to local storage"
+              RefreshRecoveryPoint:
+                translations:
+                  nl: "Ververs herstelpunt"
+                  en: "Refresh recovery point"
+              RecoverFromRecoveryPoint:
+                translations:
+                  nl: "Herstel vanaf herstelpunt"
+                  en: "Recover from recovery point"
               CreateInvitation:
                 translations:
                   en: Create invitation

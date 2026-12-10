@@ -10,6 +10,9 @@ interface ModelDependenciesT
   maxHistoryItems: PropertyType;
   sysUser: RoleType;
   WWWUser: RoleType;
+  socialEnvironmentMe: RoleType;
+  firstName: PropertyType;
+  lastName: PropertyType;
   notifiedUser: RoleType;
   apps: RoleType;
   system: ContextType;
@@ -38,6 +41,9 @@ const ModelDependencies =
 , maxHistoryItems: "model://perspectives.domains#System$PerspectivesSystem$External$MaxHistoryLength" as PropertyType
 , sysUser: "model://perspectives.domains#System$PerspectivesSystem$User" as RoleType
 , WWWUser: "model://perspectives.domains#System$PerspectivesSystem$WWWUser" as RoleType
+, socialEnvironmentMe: "model://perspectives.domains#System$SocialEnvironment$Me" as RoleType
+, firstName: "model://perspectives.domains#System$Identifiable$FirstName" as PropertyType
+, lastName: "model://perspectives.domains#System$Identifiable$LastName" as PropertyType
 , notifiedUser: "model://perspectives.domains#System$ContextWithNotification$NotifiedUser" as RoleType
 , apps: "model://perspectives.domains#System$PerspectivesSystem$Apps" as RoleType
 , system: "model://perspectives.domains#System$PerspectivesSystem" as ContextType

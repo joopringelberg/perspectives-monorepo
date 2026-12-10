@@ -30,6 +30,42 @@ when the PDR package version reaches 3.3.11.
 
 ---
 
+### System permissions startup upgrade
+
+PDR 3.3.13 refreshes the installed `System@7.0` from the Repository during
+`runDataUpgrades`, before the GUI API listener starts. This installs the WWWUser
+clipboard/recent-history permissions and User-owned model registration before
+the updated App can issue requests using those roles. No local source
+recompilation, instance migration, or signed-history rewrite is performed.
+
+The same upgrade then refreshes `ModelTestGroups@1.0` if it is installed; it does
+not install this optional model when absent. System and ModelTestGroups are the
+system models changed in git history since 8 December 2026 at 12:00 CET.
+ModelTestGroups was renamed from `@2.0` to `@1.0`; the upgrade requests the
+current `@1.0` Repository version.
+
+The existing upgrade version gate runs this once for installations older than
+3.3.13; the installed PDR version is advanced only after the upgrades return
+successfully. Repository fetch failures propagate rather than allowing startup
+to continue with the old permissions. The compiled System revision must be
+published to the Repository before distributing PDR 3.3.13.
+
+Run `pnpm run test:systemPermissionsUpgrade` against that Repository to check
+the update from a restored installation and the subsequent no-op startup.
+
+### Retired HasKey migration
+
+System@7.0 no longer carries the obsolete 3.1.3 migration from
+`TheWorld$PerspectivesUsers$HasKey` to `UserWithHasKey$HasKey`, nor its special
+Upgrader write/delete permission. The old property is no longer declared, so
+the migration's unqualified `HasKey` referred to the aspect property it had
+just set, and could delete that value instead of a legacy value.
+
+The general `SystemDataUpgrade` hook and normal `TheWorld$Initializer` key
+acquisition remain intact. Migration from that pre-3.1.3 property layout is no
+longer supported; signed historical deltas are not rewritten or grandfathered.
+Recompile and publish this System revision before shipping the 3.3.13 upgrade.
+
 ## Division of Labour
 
 ### Purescript (PDR) is responsible for:
@@ -47,6 +83,10 @@ when the PDR package version reaches 3.3.11.
 - Creating `StartContexts`, `RecoveryPoint`, `SystemDataUpgrade`, and `SystemCaches` role instances.
 - Binding the `SocialEnvironment` external role into `PerspectivesSystem` (in state `FirstInstallation` for first installations, or state `NoSocialEnvironment` for subsequent ones).
 - Performing data-model upgrades (via the `Upgrader` role).
+
+`Upgrader` retains read/write access to `SystemDataUpgrade.LastHandledUpgrade`.
+`PerspectivesSystem.User` can create and fill `GlobalUpgradeHook` and consult
+the marker, but cannot edit it manually through the installation's screen.
 
 ---
 
@@ -138,6 +178,13 @@ After the first/subsequent installation block, `initSystem` calls `createSystemU
 5. Creates the mandatory enumerated `WWWUser`, filled by the same `Persons` instance. User's perspective grants `Create` and `Fill`, allowing peers to verify WWWUser's construction and binding as property-authority evidence.
 6. Restores `context_me` to User after filling WWWUser. User remains the preferred role from its creation; WWWUser retains the restricted perspectives used by the MyContexts shell.
 
+Neither User nor WWWUser has write permission for the shared identity's first
+and last names. MyContexts edits these through `SocialEnvironment$Me`'s
+self-perspective. User also no longer has the unused PublicKey write permission:
+initial signing and transport keys are written by `TheWorld$Initializer` in
+Step 4a. User still creates and binds the installation's user roles and manages
+its credentials and settings. Existing signed identity history is not migrated.
+
 This changes WWWUser from calculated to enumerated for fresh universe construction.
 Existing installations and old calculated-WWWUser history are not migrated.
 
@@ -161,9 +208,12 @@ After `initSystem` returns, `createInitialInstances` continues:
 
 For every non-System model, `createInitialInstances` also registers it in
 `MySystem >> ModelsInUse`. This entire registration runs as
-`PerspectivesSystem$Installer`, independently of the caller's authoring role:
+`PerspectivesSystem$User`, independently of the caller's authoring role:
 construction, context membership, optional manifest binding, and initialization
 of `InstalledPatch`, `InstalledBuild`, and `ModelToRemove`.
+The same role owns subsequent maintenance of these records; Installer retains
+its bootstrap and model-root entry-action responsibilities, but no perspective
+on `ModelsInUse`.
 
 `ModelsInUse` requires a public `VersionedModelManifest` filler. The Author and
 Visitor `UpdateModel` actions in CouchdbManagement explicitly construct the
@@ -283,10 +333,6 @@ user Installer
     only (CreateAndFill)
   perspective on SocialEnvironment
     only (CreateAndFill, Fill)
-  perspective on ModelsInUse
-    only (Create, CreateAndFill, Fill)
-    props (InstalledPatch, InstalledBuild) verbs (SetPropertyValue)
-    props (ModelToRemove) verbs (SetPropertyValue, Consult)
 ```
 
 **Assessment:**
@@ -294,8 +340,9 @@ user Installer
 - `StartContexts`: `Create` and `SetPropertyValue` for `Name` and `IsSystemModel` – **sufficient**.
 - `SocialEnvironment` binding: `Fill` – **sufficient**.
 - `IndexedContexts`, `IndexedRoles`: `Create`, `Fill` – **sufficient**.
-- `ModelsInUse` registration: `Create`/`CreateAndFill`, `Fill`, and `SetPropertyValue`
-  on all three installation metadata properties are sufficient for peer replay.
+- `ModelsInUse` registration is authored by `PerspectivesSystem$User`, whose
+  existing perspective grants `Create`/`CreateAndFill`, `Fill`, and
+  `SetPropertyValue` on all three installation metadata properties.
 
 ### `TheWorld$Initializer` as authoring role
 

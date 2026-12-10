@@ -261,8 +261,7 @@ export const addFillARole : BehaviourAdder = (domEl, component, title) => {
           addedBehaviour: component.addedBehaviour,
           myroletype: component.props.myroletype,
         },
-        component.props.systemExternalRole,
-        component.props.myroletype
+        component.props.systemExternalRole
         ).catch((e) =>
             UserMessagingPromise.then((um) =>
               um.addMessageForEndUser({
@@ -615,7 +614,7 @@ export function getBehaviourAdder(name: string): BehaviourAdder {
 ////////////////////////////////////////
 // ADD A ROLE TO CLIPBOARD
 ////////////////////////////////////////
-export function addRoleToClipboard(roleInstance : RoleInstanceT, roleData: RoleOnClipboard,systemExternalRole : RoleInstanceT, myroletype : RoleType) : Promise<RoleInstanceT | void>
+export function addRoleToClipboard(roleInstance : RoleInstanceT, roleData: RoleOnClipboard,systemExternalRole : RoleInstanceT) : Promise<void>
 {
   const properties: PropertySerialization = {};
   properties[ModelDependencies.itemOnClipboardSelected] =  ["true" as ValueT ];
@@ -626,11 +625,11 @@ export function addRoleToClipboard(roleInstance : RoleInstanceT, roleData: RoleO
     , binding: roleInstance
     }
   return PDRproxy.then((pproxy) => {
-      pproxy.bind( deconstructContext(systemExternalRole) as ContextInstanceT,
+      return pproxy.bind( deconstructContext(systemExternalRole) as ContextInstanceT,
       ModelDependencies.itemsOnClipboard,
       ModelDependencies.system,
       itemOnClipboard,
-      myroletype,
+      ModelDependencies.WWWUser,
       "provided"
       ).then( uniqueFiller => {
         if (!uniqueFiller)

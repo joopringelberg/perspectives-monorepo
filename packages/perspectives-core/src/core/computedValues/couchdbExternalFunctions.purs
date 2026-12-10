@@ -520,7 +520,7 @@ createInitialInstances unversionedModelname versionedModelName patch build versi
     _ -> pure unit
 
   if unversionedModelname == DEP.systemModelName then pure unit
-  else withAuthoringRole (ENR $ EnumeratedRoleType DEP.installer) do
+  else withAuthoringRole (ENR $ EnumeratedRoleType DEP.sysUser) do
     mySystem <- lift getMySystem
     -- When we update a model M, we search all ModelsInUse for inverted queries that apply to M, and reapply them.
     -- Therefore, the model we load here on demand should be in ModelsInUse.

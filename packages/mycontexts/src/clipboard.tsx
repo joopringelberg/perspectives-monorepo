@@ -10,7 +10,7 @@ interface ClipboardState {
   perspective: Perspective | undefined;
 }
 export class Clipboard extends PerspectivesComponent<ClipboardProps, ClipboardState> {
-  constructor(props: {}) {
+  constructor(props: ClipboardProps) {
     super(props);
     this.state = { perspective: undefined };
   }
@@ -29,8 +29,9 @@ export class Clipboard extends PerspectivesComponent<ClipboardProps, ClipboardSt
       return null;
     }
     else {
-      // We have a perspective, produce a form.
-      return <PerspectiveTable perspective={this.state.perspective} showcontrolsandcaption={false}/>;
+      const properties = { ...this.state.perspective.properties };
+      delete properties[ModelDependencies.itemOnClipboardClipboardData];
+      return <PerspectiveTable perspective={{ ...this.state.perspective, properties }} showcontrolsandcaption={false}/>;
     }
   }
 

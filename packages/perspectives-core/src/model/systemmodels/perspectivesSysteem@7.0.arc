@@ -66,24 +66,6 @@ domain model://perspectives.domains#System@7.0
         -- If it is not set, it will be set to "0.0.0" on startup.
         LastHandledUpgrade = "0.0.0"
     property LastHandledUpgrade (String)
-    -- OnStartup is guaranteed to change to false and then to true every time the system is started.
-    state CheckUpgrades = sys:MySystem >> extern >> OnStartup
-      -- LastHandledUpgrade < "3.1.3" and ("3.1.3" < PDRVersion  or PDRVersion == "3.1.3")
-      state Upgrade_3_1_3 = callExternal util:IsLowerVersion( sys:UpgradeHook >> LastHandledUpgrade, "3.1.3" ) returns Boolean and 
-        (callExternal util:IsLowerVersion( "3.1.3", callExternal util:SystemParameter( "PDRVersion" ) returns String) returns Boolean or
-          ("3.1.3" == callExternal util:SystemParameter( "PDRVersion" ) returns String))
-        state SwitchKey = (filter sys:TheWorld >> PerspectivesUsers with fills me) >> HasKey
-          perspective of Upgrader
-            perspective on filter sys:TheWorld >> PerspectivesUsers with fills me
-              props (UserWithHasKey$HasKey) verbs (DeleteProperty, SetPropertyValue)
-          on entry
-            do for Upgrader
-              letA
-                therole <- filter sys:TheWorld >> PerspectivesUsers with fills me
-              in
-                UserWithHasKey$HasKey = true for therole
-                LastHandledUpgrade = callExternal util:SystemParameter( "PDRVersion" ) returns String
-                delete property HasKey from therole
 
   -- Used as model://perspectives.domains#System$RoleWithId$Id in the PDR code.
   thing RoleWithId
@@ -428,7 +410,7 @@ domain model://perspectives.domains#System@7.0
       view VolledigeNaam (FirstName, LastName)
       perspective on User
         only (Create, Fill)
-        props (LastName, FirstName, PublicKey, SpecificUserName, Password, AuthorizedDomain, BackupAutomatically, StoreDataRemotely) verbs (SetPropertyValue)
+        props (SpecificUserName, Password, AuthorizedDomain, BackupAutomatically, StoreDataRemotely) verbs (SetPropertyValue)
         props (Channel, UserName, SpecificUserName, Password, AuthorizedDomain, BackupAutomatically, StoreDataRemotely) verbs (Consult)
         action MoveDataToRemote
           callEffect cdb:MoveDataToRemote( AuthorizedDomain, UserName, Password )
@@ -442,13 +424,10 @@ domain model://perspectives.domains#System@7.0
         props (Name) verbs (Consult)
       perspective on PinnedContexts
         only (CreateAndFill, Remove, Delete)
-      perspective on RecentContexts
-        only (CreateAndFill, Remove, Delete)
-        props (LastShownOnScreen) verbs (Consult, SetPropertyValue)
       perspective on Contacts
-        props (FirstName, LastName) verbs (Consult, SetPropertyValue)
+        props (FirstName, LastName) verbs (Consult)
       perspective on ActiveContacts
-        props (FirstName, LastName) verbs (Consult, SetPropertyValue)
+        props (FirstName, LastName) verbs (Consult)
       perspective on OutgoingInvitations >> binding >> context >> Inviter
         only (Create, Fill)
       perspective on OutgoingInvitations
@@ -505,12 +484,6 @@ domain model://perspectives.domains#System@7.0
         callEffect cdb:ClearAndFillInvertedQueriesDatabase()
       perspective on SocialEnvironment
         only (CreateAndFill, Fill)
-      perspective on ItemsOnClipboard
-        only (Create, Fill, Remove, Delete)
-        props (Name) verbs (Consult)
-        props (Selected, ClipboardData) verbs (SetPropertyValue, Consult)
-      perspective on SelectedClipboardItem
-        props (ClipboardData) verbs (Consult)
       perspective on Apps
         props (Name) verbs (Consult)
       perspective on SystemDataUpgrade
@@ -534,7 +507,7 @@ domain model://perspectives.domains#System@7.0
       perspective on GlobalUpgradeHook
         only (Create, Fill)
         authoronly
-        props (LastHandledUpgrade) verbs (Consult, SetPropertyValue)
+        props (LastHandledUpgrade) verbs (Consult)
       screen
         who 
           ActiveContacts
@@ -652,27 +625,25 @@ domain model://perspectives.domains#System@7.0
         only (CreateAndFill)
       perspective on SocialEnvironment
         only (CreateAndFill, Fill)
-      perspective on ModelsInUse
-        only (Create, CreateAndFill, Fill)
-        props (InstalledPatch, InstalledBuild) verbs (SetPropertyValue)
-        props (ModelToRemove) verbs (SetPropertyValue, Consult)
 
 
     -- PDRDEPENDENCY
     user WWWUser (mandatory) filledBy (Persons + PerspectivesUsers)
       perspective on User
-        props (FirstName, LastName) verbs (Consult, SetPropertyValue)
+        props (FirstName, LastName) verbs (Consult)
       perspective on ItemsOnClipboard
-        only (Create, Fill, Remove)
+        only (Create, Fill, Remove, Delete)
         props (Name, TypeName) verbs (Consult)
-        props (Selected) verbs (SetPropertyValue, Consult)
+        props (Selected, ClipboardData) verbs (SetPropertyValue, Consult)
+      perspective on SelectedClipboardItem
+        props (ClipboardData) verbs (Consult)
       perspective on AllNotifications
         props (Message) verbs (Consult)
       perspective on PinnedContexts
         only (Remove)
       perspective on RecentContexts
-        only (Remove, Delete)
-        props (LastShownOnScreen) verbs (Consult)
+        only (CreateAndFill, Remove, Delete)
+        props (LastShownOnScreen) verbs (Consult, SetPropertyValue)
       perspective on ActualRecentContexts
 
     context OutgoingInvitations (relational) filledBy Invitation
@@ -792,7 +763,7 @@ domain model://perspectives.domains#System@7.0
     thing ItemsOnClipboard (relational)
       state IsSelected = Selected
         on entry
-          do for User
+          do for WWWUser
             letA
               -- We have to filter, because when there actually was another item that is selected, right now there are two!
               -- LET OP: ZODRA WE MODELLEN IN DE WWW GUI COMPILEREN (MET DE NIEUWE PDR) KAN DE CONSTRUCTIE MET >>= first VERVALLEN.
