@@ -53,7 +53,7 @@ import Perspectives.Warning (PerspectivesWarning(..), PropertyProvenanceReader)
 import Control.Monad.Error.Class (try)
 import Data.Array (concat, elem, fromFoldable, nub, nubEq) as A
 import Data.Either (either)
-import Data.Foldable (any)
+import Data.Foldable (all, any)
 import Foreign.Object (values)
 import Perspectives.Query.QueryTypes (Calculation(..), Domain(..), QueryFunctionDescription(..), domain, range, roleInContext2Context, roleInContext2Role)
 import Perspectives.Representation.ADT (allLeavesInADT)
@@ -384,8 +384,19 @@ propertyProvenanceWarnings = do
             pure { property, receivers, queries }
           let
             receivers = A.nub $ A.concat $ _.receivers <$> propertyReceivers
+          writerRelativeReaders <-
+            if any (\requirement -> requirement.binding && not requirement.indexed && not (A.elem requirement objectPath)) subjectPath then
+              lift $ lift $ filterA
+                (isWriterRelativeReader author context object (A.concat $ _.queries <$> propertyReceivers))
+                receivers
+            else pure []
           paths <- A.concat <$> for (A.nub (subjectPath <> objectPath)) \requirement -> do
-            missing <- missingReceivers receivers requirement
+            let
+              readersToCheck =
+                if requirement.binding && not requirement.indexed && A.elem requirement subjectPath && not (A.elem requirement objectPath) then
+                  difference receivers writerRelativeReaders
+                else receivers
+            missing <- missingReceivers readersToCheck requirement
             let
               properties = affectedProperties propertyReceivers missing
               dependency =
@@ -445,6 +456,44 @@ type PropertyProvenanceReceivers =
   , receivers :: Array RoleType
   , queries :: Array InvertedQuery
   }
+
+-- A reader reached through the inverse target relation uses the writer's own
+-- calculation in the same context, rather than proving a foreign writer's membership.
+isWriterRelativeReader :: RoleType -> ContextType -> QueryFunctionDescription -> Array InvertedQuery -> RoleType -> MP Boolean
+isWriterRelativeReader author context object queries (CR reader) = do
+  CalculatedRole { calculation, context: readerContext, perspectives } <- getCalculatedRole reader
+  representation <- getContext readerContext
+  let
+    receiverQueries = filter (\(InvertedQuery { users }) -> A.elem (CR reader) users) queries
+    ownExternal = externalRole representation
+    readsOwnExternal (InvertedQuery { perspectiveStartPosition }) =
+      maybe false
+        ( \position -> any
+            ( \(Perspective { object: readerObject, perspectiveStartPosition: sourcePosition }) ->
+                maybe false (\source -> unwrap source == unwrap position) sourcePosition
+                  && case readerObject of
+                    SQD _ (QF.DataTypeGetter ExternalRoleF) _ _ _ -> true
+                    SQD _ (QF.RolGetter (ENR role)) _ _ _ -> role == ownExternal
+                    _ -> false
+            )
+            perspectives
+        )
+        perspectiveStartPosition
+  pure $ not (null receiverQueries) && all readsOwnExternal receiverQueries && case object, calculation of
+    SQD _ (QF.RolGetter (ENR target)) _ _ _, Q query ->
+      case compositionSteps query of
+        [ SQD _ (QF.DataTypeGetter ExternalRoleF) _ _ _
+        , SQD _ (QF.FilledF boundRole boundContext) _ _ _
+        , SQD _ (QF.DataTypeGetter ContextF) _ _ _
+        , SQD _ (QF.RolGetter writer) _ _ _
+        ] -> boundRole == target && boundContext == context && writer == author
+        _ -> false
+    _, _ -> false
+  where
+  compositionSteps (BQD _ (QF.BinaryCombinator ComposeF) left right _ _ _) =
+    compositionSteps left <> compositionSteps right
+  compositionSteps step = [ step ]
+isWriterRelativeReader _ _ _ _ _ = pure false
 
 bindingWarningReaders :: Array InvertedQuery -> Array RoleType -> PhaseThree (Array PropertyProvenanceReader)
 bindingWarningReaders queries receivers = for receivers \role -> do

@@ -450,6 +450,74 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
             contains (Pattern "(perspectives on '") (show warning)
       _ -> assert "Expected a binding diagnostic" false
 
+  for_
+    [ { relation: "Meetings", unionReader: false, ordinaryReader: false, foreignObject: false, expectedAlias: false }
+    , { relation: "Meetings", unionReader: false, ordinaryReader: true, foreignObject: false, expectedAlias: false }
+    , { relation: "OtherMeetings", unionReader: false, ordinaryReader: true, foreignObject: false, expectedAlias: true }
+    , { relation: "Meetings", unionReader: true, ordinaryReader: true, foreignObject: false, expectedAlias: true }
+    , { relation: "Meetings", unionReader: false, ordinaryReader: true, foreignObject: true, expectedAlias: true }
+    ]
+    \{ relation, unionReader, ordinaryReader, foreignObject, expectedAlias } ->
+      test ("Recognizes writer-relative readers without conflating other paths: " <> relation <> ", union: " <> show unionReader <> ", ordinary reader: " <> show ordinaryReader <> ", foreign object: " <> show foreignObject) do
+        let
+          alias = "extern >> binder " <> relation <> " >> context >> Organizer"
+          calculation = if unionReader then "(" <> alias <> ") union Other" else alias
+        warnings <- sourceProvenanceWarnings $ provenanceSource $
+          [ "  user Identity"
+          , "  case Kamer"
+          , "    context Activities (relational) filledBy Activity"
+          , "    user Regisseur (relational) filledBy Identity"
+          , "  case Activity"
+          , "    user Organizer = extern >> binder Activities >> context >> Regisseur"
+          , "      perspective on Meetings"
+          , "        props (Datum) verbs (SetPropertyValue)"
+          , "    context Meetings (relational) filledBy Meeting"
+          , "    context OtherMeetings (relational) filledBy Meeting"
+          , "  case Meeting"
+          , "    external"
+          , "      property Datum (String)"
+          , "    user Organizer = " <> calculation
+          , "      perspective on extern"
+          , "        props (Datum) verbs (Consult, SetPropertyValue)"
+          ]
+            <>
+              ( if foreignObject then
+                  [ "      perspective on OtherMeeting"
+                  , "        props (Datum) verbs (Consult)"
+                  ]
+                else []
+              )
+            <>
+              [ "    context OtherMeeting (relational) filledBy Meeting"
+              , "    user Other filledBy Identity"
+              ]
+            <>
+              ( if ordinaryReader then
+                  [ "    user Reader filledBy Identity"
+                  , "      perspective on extern"
+                  , "        props (Datum) verbs (Consult)"
+                  ]
+                else []
+              )
+        let
+          relevant = filter
+            ( case _ of
+                PropertyProvenanceBindingUnverifiable author _ _ _ role _ ->
+                  author == calculated "Activity$Organizer" && role == roleType "Kamer$Activities"
+                _ -> false
+            )
+            warnings
+        assert ("Unexpected binding warnings: " <> show warnings) $ length relevant == if ordinaryReader then 1 else 0
+        for_ relevant case _ of
+          PropertyProvenanceBindingUnverifiable _ _ properties _ _ readers -> do
+            assert "The affected property must be retained" $
+              properties == [ EnumeratedPropertyType (provenanceModel <> "$Meeting$External$Datum") ]
+            assert "An ordinary reader still needs independent authority evidence" $
+              elemIndex (enumerated "Meeting$Reader") (_.role <$> readers) /= Nothing
+            assert ("Unexpected writer-relative reader classification: " <> show readers) $
+              (elemIndex (calculated "Meeting$Organizer") (_.role <$> readers) /= Nothing) == expectedAlias
+          _ -> assert "Expected a binding warning" false
+
   for_ [ "none", "instance", "binding" ] \visibility ->
     test ("Distinguishes instance visibility from binding visibility: " <> visibility) do
       warnings <- sourceProvenanceWarnings $ provenanceSource $

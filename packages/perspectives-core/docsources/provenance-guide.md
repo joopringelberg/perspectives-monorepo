@@ -49,6 +49,25 @@ some installations might already have the evidence through other relationships.
 Conversely, removing the warning does not prove that every required instance will
 be present at runtime.
 
+### When the calculated reader selects the writer
+
+A calculated reader can select the writer through the inverse of the very
+relationship used to reach the changed object. For example, Activity.Organizer
+writes Datum through its perspective on Bijeenkomsten, while the meeting's reader
+is:
+
+```arc
+user Organizer = extern >> binder Bijeenkomsten >> context >> Organizer
+```
+
+This selects the hosting activity's Organizer, not an independent reader. The
+checker excludes this reader from binding warnings concerning only the writer's
+calculation when it receives the properties through its own External role.
+Ordinary readers are still checked. A different target relationship, a union with
+other readers, a perspective on other meeting instances, or merely a matching role
+name or result type does not qualify. Object-query dependencies and indexed lookups
+are not exempted. This refinement changes diagnostics, not runtime authorization.
+
 ### Worked example: an activity's name and its organizer
 
 This example uses the
