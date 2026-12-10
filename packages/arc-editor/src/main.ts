@@ -124,6 +124,7 @@ function onLspNotification(method: string, params: any) {
   if (!model || model.isDisposed()) return;
   diagnosticsByModel.set(model.uri.toString(), params.diagnostics as LspDiagnostic[]);
   applyDiagnosticVisibility(model);
+  refreshDiagnostics();
 }
 
 function applyDiagnosticVisibility(model: monaco.editor.ITextModel) {

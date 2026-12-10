@@ -75,7 +75,7 @@ The mitigations:
   - With Onlookers hidden, mixed warnings retain their ordinary readers and their
     receiving perspective objects. Onlooker-only warnings disappear. The diagnostic
     count reports how many warnings are hidden; the controls remain accessible when
-    everything is hidden. Changes immediately update both the list and Monaco markers,
+    everything is hidden, including on the first analysis. Changes immediately update both the list and Monaco markers,
     without recompilation, and apply across sources for the lifetime of the tab.
   - These are presentation filters: full compiler warnings and saved ArcFeedback are
     unchanged. An older PDR without receiver metadata still supports the informational
