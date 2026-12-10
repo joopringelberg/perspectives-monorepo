@@ -1,6 +1,6 @@
 -- Copyright Joop Ringelberg 2026.
 
-domain model://perspectives.domains#ModelTestGroups@2.0
+domain model://perspectives.domains#ModelTestGroups@1.0
   use sys for model://perspectives.domains#System
   use mtg for model://perspectives.domains#ModelTestGroups
   use cm for model://perspectives.domains#CouchdbManagement
