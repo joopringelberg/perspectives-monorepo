@@ -92,8 +92,7 @@ export default [
       'perspectives-proxy',
       'pouchdb-browser',
       'i18next',
-      'regenerator-runtime',
-      '@chatscope/chat-ui-kit-styles/dist/default/styles.min.css'
+      'regenerator-runtime'
     ]
   },
   {
@@ -115,7 +114,6 @@ export default [
       })
     ],
     external: [
-      /\.css$/,  // Match any CSS file
-      '@chatscope/chat-ui-kit-styles/dist/default/styles.min.css'
+      /\.css$/  // Match any CSS file
     ]  }
 ];

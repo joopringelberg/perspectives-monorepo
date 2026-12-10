@@ -19,25 +19,24 @@ import {FileShareCredentials, PDRproxy, PropertyType, PStorageType, RoleInstance
 
 import React from "react";
 
-import { MainContainer, ChatContainer, MessageList, MessageInput, ConversationHeader, Avatar, VoiceCallButton, VideoCallButton, InfoButton, TypingIndicator, MessageSeparator, SendButton, AttachmentButton, AvatarGroup, ExpansionPanel, Message as MessageComponent, InputToolbox } from '@chatscope/chat-ui-kit-react';
-
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { faPaperclip } from "@fortawesome/free-solid-svg-icons/faPaperclip";
+import { faMicrophone } from "@fortawesome/free-solid-svg-icons/faMicrophone";
+import { ChatComposer, ChatMessageList } from "./chatview";
 
 import { createAvatar } from '@dicebear/core';
 import { initials } from '@dicebear/collection';
 
 import { File as MFile, Storage } from 'megajs'
-import { MicrophoneButton } from "./microphoneButton.js";
 import { file2PsharedFile } from "./PSharedFile";
 import { cuid2 } from "./cuid";
-import { OverlayTrigger, Tooltip } from "react-bootstrap";
 import i18next from "i18next";
 import PPStorage from "./ppsharedfilestorage";
 import { UnboundMarkDownWidget } from "./markdownWidget.js";
 import { UserMessagingPromise} from "./userMessaging";
 import modelDependencies, { default as ModelDependencies } from "./modelDependencies.js";
 import PerspectivesComponent from "./perspectivesComponent";
-import '@chatscope/chat-ui-kit-styles/dist/default/styles.min.css';
-import { OverlayInjectedProps } from 'react-bootstrap/esm/Overlay';
+import "./styles/chat.css";
 
 // @ts-ignore
 const ppStorageLimit = __PPSTORAGELIMIT__;
@@ -85,6 +84,7 @@ type ObjectUrl = string & { readonly brand: unique symbol };
 type Message = 
 { sender: RoleInstanceT
 , sentTime: string
+, timestamp: number
 , direction: 'incoming' | 'outgoing' | 0 | 1
 , position: 'single' | 'first' | 'normal' | 'last' | 0 | 1 | 2 | 3
 , payload: string | PSharedFilePayload };
@@ -101,9 +101,13 @@ interface MessagePayload {
   sentTime: number;
 }
 
+type RecordingInput = "mouse" | "Enter" | " ";
+
 export class ChatComponent extends PerspectivesComponent<ChatComponentProps, ChatComponentState>
 {
   sharedFileStore: { [key: string]: ObjectUrl };
+  private fileInput = React.createRef<HTMLInputElement>();
+  private recordingInput?: RecordingInput;
   constructor(props: any)
   {
     super(props);
@@ -147,7 +151,6 @@ export class ChatComponent extends PerspectivesComponent<ChatComponentProps, Cha
                     ))});
                 // Notice that password is overloaded for ppstorage.
                 component.setState({storage: new PPStorage( credentials.password ), storageType: credentials.storageType, sharedStorageId: credentials.sharedStorageId} );
-                component.initializeAudio();
                 break;
             
               // MySharedFileService.
@@ -161,7 +164,6 @@ export class ChatComponent extends PerspectivesComponent<ChatComponentProps, Cha
                       component.setState({storage, storageType: storageType_, sharedStorageId: sharedStorageId_});
                     }
                   });
-                component.initializeAudio();
                 break;
 
               default:
@@ -424,6 +426,11 @@ export class ChatComponent extends PerspectivesComponent<ChatComponentProps, Cha
   {
     const component = this;
 
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      console.warn("Audio recording is unavailable in this browser.");
+      return;
+    }
+
     // Request access to the user's microphone
     navigator.mediaDevices.getUserMedia({ audio: true })
       .then( stream => 
@@ -449,28 +456,30 @@ export class ChatComponent extends PerspectivesComponent<ChatComponentProps, Cha
               component.uploadMediaFile( audioFile );
           };
           component.setState({mediaRecorder});
-        });
+        })
+      .catch(error => console.error("Could not initialize audio recording:", error));
   }
 
-  startRecording(ev: React.MouseEvent<HTMLButtonElement>)
+  startRecording(ev: React.SyntheticEvent<HTMLButtonElement>, input: RecordingInput)
   {
-    const component = this;
     ev.stopPropagation();
     ev.preventDefault();
-    // console.log("Start recording.");
-    if (component.state.mediaRecorder){
-      component.state.mediaRecorder.start();
+    const recorder = this.state.mediaRecorder;
+    if (!this.recordingInput && this.state.storage && !this.state.limitReached && recorder?.state === "inactive") {
+      recorder.start();
+      this.recordingInput = input;
     }
   }
 
-  stopRecording(ev : React.MouseEvent<HTMLButtonElement>)
+  stopRecording(ev: React.SyntheticEvent<HTMLButtonElement>, input: RecordingInput)
   {
-    const component = this;
     ev.stopPropagation();
     ev.preventDefault();
-    // console.log("Stop recording.");
-    if (component.state.mediaRecorder){
-      component.state.mediaRecorder.stop();
+    if (this.recordingInput === input) {
+      this.recordingInput = undefined;
+      if (this.state.mediaRecorder?.state === "recording") {
+        this.state.mediaRecorder.stop();
+      }
     }
   }
 
@@ -522,7 +531,8 @@ export class ChatComponent extends PerspectivesComponent<ChatComponentProps, Cha
       const previousMessage = messages[i-1] ? JSON.parse (messages[i-1]) as Message : undefined;
       const nextMessage = messages[i+1] ? JSON.parse (messages[i+1]) as Message : undefined;
       // Make time readable
-      message.sentTime = new Date(message.sentTime).toLocaleTimeString();
+      message.timestamp = new Date(message.sentTime).getTime();
+      message.sentTime = new Date(message.timestamp).toLocaleTimeString();
       // Set direction.
       if (message.sender == component.state.me)
       {
@@ -578,45 +588,27 @@ export class ChatComponent extends PerspectivesComponent<ChatComponentProps, Cha
     }));
   }
 
-  // message types according to https://chatscope.io/storybook/react/?path=/docs/components-message--docs:
-  // type: 'html' | 'text' | 'image' | 'custom'
-  // Notice that here we work with payload.mimeType (a mime-type valued property we add to the payload structure that chatscope exclusively uses for images).
-  // payload = {type, ...}
   buildMessage( message : Message, i : number)
   {
-    const component = this;
-    if (typeof message.payload == 'string')
-    {
-      return (<MessageComponent key={i} model={message} type='text'>
-          <MessageComponent.Header sentTime={message.sentTime}/>
-          <Avatar name={message.sender} size="sm" src={component.getAvatar(message.sender) as string}/>
-        </MessageComponent>);
+    let content: React.ReactNode;
+    if (typeof message.payload === "string") {
+      content = <><time className="p-chat__time">{message.sentTime}</time>
+        <div className="p-chat__text">{message.payload}</div></>;
+    } else if (message.payload.mimeType?.startsWith("audio/")) {
+      content = <audio controls><source src={message.payload.src as string} type={message.payload.mimeType}/></audio>;
+    } else if (message.payload.mimeType?.startsWith("image/")) {
+      content = <img src={message.payload.src as string} alt={message.payload.alt} style={{width: message.payload.width}}/>;
+    } else {
+      return null;
     }
-    if (typeof message.payload == 'object')
-    {
-      // Now payload.mimeType **MUST** exist.
-      if (message.payload.mimeType.match(/^audio/))
-      {
-        return (<MessageComponent key= {i} model={{
-                  direction: message.direction,
-                  type: "custom",
-                  position: message.position,
-                }}>
-                  <Avatar name={message.sender} size="sm" src={component.getAvatar(message.sender) as string}/>
-                  <MessageComponent.CustomContent>
-                    <audio controls>
-                      <source src={message.payload.src as string} type={message.payload.mimeType}/>
-                    </audio>
-                  </MessageComponent.CustomContent>
-                </MessageComponent>)
-      }
-      else if (message.payload.mimeType.match(/^image/))
-      {
-        return (<MessageComponent key={i} model={message} type='image'>
-            <Avatar name={message.sender} size="sm" src={component.getAvatar(message.sender) as string}/>
-          </MessageComponent>);
-      }
-    }
+    const avatar = this.getAvatar(message.sender);
+    const participant = this.state.participants.find(({roleInstance}) => roleInstance === message.sender);
+    const sender = [participant?.firstname, participant?.lastname].filter(Boolean).join(" ") || message.sender;
+    return <section key={i} aria-label={`${sender}: ${message.sentTime}`}
+      className={`p-chat__message p-chat__message--${message.direction} p-chat__message--${message.position}`}>
+      {typeof avatar === "string" && <img className="p-chat__avatar" src={avatar} alt="" />}
+      <div className="p-chat__bubble">{content}</div>
+    </section>;
   }
 
   buildMessageList()
@@ -626,9 +618,9 @@ export class ChatComponent extends PerspectivesComponent<ChatComponentProps, Cha
     for (let index = 0; index < component.state.messages.length; index++) {
       const previousMessage = component.state.messages[index-1];
       const currentMessage = component.state.messages[index];
-      if (previousMessage && new Date(previousMessage.sentTime).getDate() < new Date(currentMessage.sentTime).getDate())
+      if (previousMessage && new Date(previousMessage.timestamp).toDateString() !== new Date(currentMessage.timestamp).toDateString())
       {
-        messageList.push( <MessageSeparator content={new Date(currentMessage.sentTime).toLocaleDateString()} /> )
+        messageList.push( <div className="p-chat__separator" key={`date-${index}`}>{new Date(currentMessage.timestamp).toLocaleDateString()}</div> )
       }
       messageList.push( component.buildMessage(currentMessage, messageList.length));
     }
@@ -642,88 +634,78 @@ export class ChatComponent extends PerspectivesComponent<ChatComponentProps, Cha
 
   render()
   {
-    const renderTooltip = (props : OverlayInjectedProps) => (
-      <Tooltip id="recordAudio-tooltip" {...props} show={
-        props.show}>
-        { i18next.t("chatComponent_recordAudio", {ns: "preact"}) }
-      </Tooltip> );
-  
     const component = this;
-    let audioAvailabe = !!component.state.mediaRecorder;
+    const storageAvailable = !!component.state.storage && !component.state.limitReached;
+    const audioAvailable = storageAvailable && !!component.state.mediaRecorder;
+    const recordLabel = i18next.t("chatComponent_recordAudio", {ns: "preact"});
+    const attachLabel = i18next.t("chatComponent_attach", {ns: "preact"});
     return (
-      <MainContainer responsive style={{flexDirection: 'column'}}>
-           <ChatContainer
-            style={{
-                height: '100%'
+      <div className="p-chat">
+        <div className="p-chat__header" aria-label={i18next.t("chatComponent_participants", {ns: "preact"})}>
+          {component.state.participants.map(({firstname, lastname, avatar, roleInstance}) =>
+            typeof avatar === "string" && <img key={roleInstance} className="p-chat__avatar"
+              src={avatar} alt={[firstname, lastname].filter(Boolean).join(" ")} />)}
+        </div>
+        <ChatMessageList label={i18next.t("chatComponent_messages", {ns: "preact"})}>
+          {component.buildMessageList()}
+        </ChatMessageList>
+        <ChatComposer placeholder={i18next.t("chatComponent_message", {ns: "preact"})}
+          sendLabel={i18next.t("chatComponent_send", {ns: "preact"})}
+          onSend={text => component.handleSend(text)} />
+        <div className="p-chat__tools">
+          <button type="button" className="p-chat__button" disabled={!storageAvailable}
+            aria-label={attachLabel} title={attachLabel} onClick={() => component.fileInput.current?.click()}>
+            <FontAwesomeIcon icon={faPaperclip} />
+          </button>
+          <button type="button" className="p-chat__button" disabled={!audioAvailable}
+            aria-label={recordLabel} title={recordLabel}
+            onMouseDown={ev => component.startRecording(ev, "mouse")}
+            onMouseUp={ev => component.stopRecording(ev, "mouse")}
+            onMouseLeave={ev => component.stopRecording(ev, "mouse")}
+            onKeyDown={ev => {
+              if ((ev.key === " " || ev.key === "Enter") && !ev.nativeEvent.isComposing) {
+                component.startRecording(ev, ev.key);
+              }
             }}
-            >
-            <ConversationHeader>
-                <ConversationHeader.Content>
-                  <AvatarGroup>
-                    {
-                      component.state.participants.map( ({firstname, avatar}, i) => <Avatar key={i} name={firstname} src={avatar as string} />)
-                    }
-                  </AvatarGroup>
-                </ConversationHeader.Content>
-                <ConversationHeader.Actions>
-                </ConversationHeader.Actions>
-            </ConversationHeader>
-            {/* The MessageList should have a fixed height to enable scrolling behaviour. 
-            This can be achieved by giving the entire ChatComponent a fixed height.*/}
-            <MessageList>{ component.buildMessageList()}</MessageList>
-            <MessageInput
-              placeholder="Type message here" 
-              sendButton={true}
-              attachButton={false}
-              onSend={text => component.handleSend(text)}
-              style={{ flexGrow: 1, borderTop: 0, flexShrink:"initial",  }} />
-            <InputToolbox style={{display:"flex", flexDirection:"row", borderTop: "1px dashed #d1dbe4"}}>
-              {/* <SendButton style={{fontSize:"1.2em", marginLeft:0, paddingLeft: "0.2em", paddingRight:"0.2em"}} /> */}
-                <AttachmentButton 
-                  disabled={!audioAvailabe}
-                  onClick={ () => document.getElementById('__fileupload__')!.click()} style={{fontSize:"1.2em", paddingLeft: "0.2em", paddingRight:"0.2em"}} 
-                />
-                <OverlayTrigger
-                    placement="left"
-                    delay={{ show: 250, hide: 400 }}
-                    overlay={renderTooltip}
-                  >
-                  <MicrophoneButton 
-                    disabled={!audioAvailabe}
-                    onMouseDown={ (ev : React.MouseEvent<HTMLButtonElement>) => component.startRecording(ev)}
-                    onMouseUp={ (ev : React.MouseEvent<HTMLButtonElement>) => component.stopRecording(ev)}
-                    style={{fontSize:"1.2em", paddingLeft: "0.2em", paddingRight:"0.2em"}}  
-                    />
-                </OverlayTrigger>
-            </InputToolbox>
-          </ChatContainer>
+            onKeyUp={ev => {
+              if (ev.key === " " || ev.key === "Enter") component.stopRecording(ev, ev.key);
+            }}
+            onBlur={ev => {
+              if (component.recordingInput && component.recordingInput !== "mouse") {
+                component.stopRecording(ev, component.recordingInput);
+              }
+            }}>
+            <FontAwesomeIcon icon={faMicrophone} />
+          </button>
+        </div>
           {
             (component.state.warningLevelReached && !component.state.limitReached) ? 
-            <ExpansionPanel title={i18next.t("chatComponent_instruction_title", { ns: 'preact' })} open={true}>
+            <details className="p-chat__notice" open>
+              <summary>{i18next.t("chatComponent_instruction_title", { ns: 'preact' })}</summary>
               <UnboundMarkDownWidget markdown={i18next.t("chatComponent_instruction_body1", { ns: 'preact', remainingUploads: ppStorageLimit-ppWarningLevel})} open={true}/>
-            </ExpansionPanel>
+            </details>
             : 
             null
           }
           {
             component.state.limitReached ? 
-            <ExpansionPanel title={i18next.t("chatComponent_instruction_title", { ns: 'preact' })} open={true} >
+            <details className="p-chat__notice" open>
+              <summary>{i18next.t("chatComponent_instruction_title", { ns: 'preact' })}</summary>
               <UnboundMarkDownWidget markdown={i18next.t("chatComponent_instruction_body2", { ns: 'preact' })} open={true}/>
-            </ExpansionPanel>
+            </details>
             : 
             null
           }
         <input 
             type="file" 
-            id="__fileupload__"
+            ref={component.fileInput}
             style={{display: "none"}} 
             onChange={ ev => 
             {
-              ev.target.files &&
-                component.handleFileUpload(ev.target.files)
+              if (ev.target.files) component.handleFileUpload(ev.target.files);
             }}
           />
-      </MainContainer>
+      </div>
     );
   }
 }

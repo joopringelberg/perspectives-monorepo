@@ -67,8 +67,6 @@
     "rollup-plugin-visualizer": "^5.14.0"
   },
   "dependencies": {
-    "@chatscope/chat-ui-kit-react": "^2.1.1",
-    "@chatscope/chat-ui-kit-styles": "^1.4.0",
     "@dicebear/collection": "^9.2.2",
     "@dicebear/core": "^9.2.2",
     "@fortawesome/fontawesome-svg-core": "^6.7.2",
