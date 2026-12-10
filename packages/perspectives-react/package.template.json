@@ -54,8 +54,6 @@
     "webpack-cli": "^5.1.4"
   },
   "dependencies": {
-    "@chatscope/chat-ui-kit-react": "^2.0.3",
-    "@chatscope/chat-ui-kit-styles": "^1.4.0",
     "@dicebear/collection": "^9.2.2",
     "@dicebear/core": "^9.2.2",
     "@fortawesome/react-fontawesome": "^0.2.2",

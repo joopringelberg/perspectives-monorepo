@@ -20,8 +20,7 @@
 
 import React, { Component } from "react";
 import {render} from 'react-dom';
-import styles from '@chatscope/chat-ui-kit-styles/dist/default/styles.min.css';
-import ChatComponent from "./chatcomponent";
+import { ChatComponent } from "./chatcomponent";
 
 class App extends Component
 {
