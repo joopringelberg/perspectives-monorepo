@@ -753,6 +753,12 @@ grouped in one diagnostic. The diagnostics distinguish:
   evaluation context and has receivers without a perspective on its External role.
   The authority bundle can export that context anyway; this warning concerns
   possible disclosure of installation bookkeeping, not a missing witness.
+- The predefined System containers `TheWorld` and `SocialEnvironment` (instance
+  `TheSocialEnvironment`) are exempt from these indexed-context and
+  installation-context warnings. Every installation bootstraps the same fixed
+  container identifiers and External roles, and peer traffic omits their
+  construction scaffolding. This exemption does not cover their role contents,
+  bindings or properties, or similarly named contexts in other models.
 - `CalculatedRoleAuthorityUnverifiable`: a calculated user has Create, Fill or
   CreateAndFill authority whose subject or object path depends on evidence not
   supplied to receivers of the affected roles. This check also runs when the

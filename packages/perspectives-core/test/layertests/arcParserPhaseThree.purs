@@ -10,6 +10,7 @@ import Data.Either (Either(..))
 import Data.Foldable (foldMap, for_)
 import Data.List (List(..))
 import Data.Maybe (Maybe(..))
+import Data.Newtype (unwrap)
 import Data.String (Pattern(..), contains)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
@@ -649,6 +650,45 @@ provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
           && elemIndex (enumerated "App$Reader") receivers /= Nothing
       _ -> false
 
+  for_ [ "model://perspectives.domains#System", provenanceModel ] \model ->
+    for_ [ "TheWorld", "SocialEnvironment" ] \container ->
+      test ("Checks predefined provenance containers: " <> model <> "$" <> container) do
+        warnings <- sourceProvenanceWarnings $
+          "domain " <> model <> "\n  use t for " <> model <> "\n" <> foldMap (_ <> "\n")
+            [ "  case " <> container
+            , "    indexed t:Container"
+            , "    external"
+            , "    context Targets filledBy Target"
+            , "    user Manager"
+            , "      perspective on Targets"
+            , "        props (Name) verbs (SetPropertyValue)"
+            , "  case Tools"
+            , "    user Writer"
+            , "      perspective on t:Container >> Targets"
+            , "        props (Name) verbs (SetPropertyValue)"
+            , "  case Target"
+            , "    external"
+            , "      property Name (String)"
+            , "    user Reader"
+            , "      perspective on extern"
+            , "        props (Name) verbs (Consult)"
+            ]
+        let
+          contextType = ContextType (model <> "$" <> container)
+          expected = model /= "model://perspectives.domains#System"
+        assert ("Unexpected installation-context diagnostics: " <> show warnings) $
+          anyWarning warnings
+            ( case _ of
+                PropertyProvenanceInstallationContext _ _ _ context _ -> context == contextType
+                _ -> false
+            ) == expected
+        assert ("Unexpected indexed-context diagnostics: " <> show warnings) $
+          anyWarning warnings
+            ( case _ of
+                PropertyProvenanceIndexedContext _ _ _ context _ -> context == contextType
+                _ -> false
+            ) == expected
+
   test "Checks foreign bootstrap object paths even when the calculated subject is me" do
     warnings <- sourceProvenanceWarnings $ provenanceSource
       [ "  user Identity"
@@ -756,7 +796,7 @@ sourceProvenanceWarnings source = do
           case compiled of
             Left err -> throwError $ error $ show err
             Right (Tuple corrected queries) -> do
-              Tuple checked _ <- withDomeinFile provenanceModel (DomeinFile corrected) $
+              Tuple checked _ <- withDomeinFile (unwrap corrected.id) (DomeinFile corrected) $
                 runPhaseTwo_'
                   ( do
                       void $ lift $ modify \s -> s { invertedQueries = queries }

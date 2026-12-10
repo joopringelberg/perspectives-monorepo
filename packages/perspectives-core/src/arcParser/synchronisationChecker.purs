@@ -38,6 +38,7 @@ import Perspectives.Error.Pretty (humanizePerspectivesWarning, warnModellerPrett
 import Perspectives.ErrorLogging (warnModeller)
 import Perspectives.InvertedQuery (InvertedQuery(..), QueryWithAKink(..))
 import Perspectives.InvertedQueryKey (RunTimeInvertedQueryKey(..), deserializeInvertedQueryKey)
+import Perspectives.ModelDependencies.Readable as MD
 import Perspectives.Parsing.Arc.PhaseTwoDefs (PhaseThree, withDomeinFile)
 import Perspectives.DomeinFile (DomeinFile(..))
 import Perspectives.Representation.ADT (ADT(..))
@@ -559,10 +560,15 @@ installationContextWarning author context perspective propertyReceivers = do
     Just parentType -> do
       Context { kindOfContext } <- lift $ lift $ getContext parentType
       pure $ kindOfContext == Domain
-  if null receivers || not (isJust indexedContext && topLevel) then pure []
+  if null receivers || isPredefinedProvenanceContext representation || not (isJust indexedContext && topLevel) then pure []
   else do
     missing <- missingReceivers receivers { role: externalRole representation, context, binding: false, indexed: false }
     pure $ if null missing then [] else [ PropertyProvenanceInstallationContext author perspective (affectedProperties propertyReceivers missing) context missing ]
+
+-- These containers and their External roles are bootstrapped locally with fixed identifiers.
+isPredefinedProvenanceContext :: Context -> Boolean
+isPredefinedProvenanceContext (Context { readableName }) =
+  A.elem (unwrap readableName) [ MD.theWorld, MD.socialEnvironment ]
 
 -- | Subject filler chains are bundled completely; object chains stop at storage.
 -- | An object's own binding is therefore not guaranteed just because the object is bundled.
@@ -580,7 +586,7 @@ provenanceRequirements visited inputCovered resultCovered qfd = case qfd of
     A.concat <$> for (allLeavesInADT contexts) \context -> do
       representation@(Context { indexedContext }) <- getContext context
       pure $
-        if isJust indexedContext then
+        if isJust indexedContext && not (isPredefinedProvenanceContext representation) then
           [ { role: externalRole representation, context, binding: false, indexed: true } ]
         else []
   SQD _ (QF.DataTypeGetterWithParameter GetRoleInstancesForContextFromDatabaseF _) result _ _ ->
