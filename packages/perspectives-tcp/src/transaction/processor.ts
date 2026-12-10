@@ -120,10 +120,16 @@ export async function processTransaction(
         continue;
       }
 
-      await dispatchDelta(tagged, transactionDb, options.tables, options.nameMap);
       await transactionDb.setResourceVersion(
         versionKey,
         tagged.delta.resourceVersion,
+      );
+      await dispatchDelta(
+        tagged,
+        transactionDb,
+        options.tables,
+        options.nameMap,
+        versionKey,
       );
     }
   });
@@ -198,6 +204,7 @@ async function dispatchDelta(
   db: DatabaseAdapter,
   tables: TableConfig[],
   nameMap: Record<string, string>,
+  propertyValuesKey: string,
 ): Promise<void> {
   switch (tagged.kind) {
     case 'UniverseContextDelta':
@@ -209,7 +216,7 @@ async function dispatchDelta(
     case 'RoleBindingDelta':
       return handleRoleBindingDelta(tagged.delta, db, tables);
     case 'RolePropertyDelta':
-      return handleRolePropertyDelta(tagged.delta, db, tables);
+      return handleRolePropertyDelta(tagged.delta, db, tables, propertyValuesKey);
   }
 }
 
@@ -296,6 +303,7 @@ async function handleUniverseRoleDelta(
 
     case 'RemoveRoleInstance':
     case 'RemoveUnboundExternalRoleInstance':
+    case 'RetractRoleInstance':
       logger.debug(`UniverseRoleDelta: DELETE role "${d.roleInstance}" from "${table.name}"`);
       await db.deleteRow(table.name, d.roleInstance);
       break;
@@ -454,12 +462,35 @@ async function handleRolePropertyDelta(
   delta: TaggedDelta['delta'],
   db: DatabaseAdapter,
   tables: TableConfig[],
+  propertyValuesKey: string,
 ): Promise<void> {
   if (!('property' in delta && 'id' in delta)) {
     logger.debug(`RolePropertyDelta: unexpected delta shape (fields: ${Object.keys(delta).join(', ')}) – skipping`);
     return;
   }
   const d = delta as import('../types').RolePropertyDelta;
+  const priorValues = (await db.getPropertyValues(propertyValuesKey)) ?? [];
+  let propertyValues: string[];
+  switch (d.deltaType) {
+    case 'SetProperty':
+      propertyValues = d.values;
+      break;
+    case 'AddProperty':
+      propertyValues = [...new Set([...priorValues, ...d.values])];
+      break;
+    case 'RemoveProperty':
+      propertyValues = priorValues.filter((value) => !d.values.includes(value));
+      break;
+    case 'DeleteProperty':
+      propertyValues = [];
+      break;
+    case 'UploadFile':
+      propertyValues = priorValues;
+      break;
+  }
+  if (d.deltaType !== 'UploadFile') {
+    await db.setPropertyValues(propertyValuesKey, propertyValues);
+  }
 
   // Search ALL tables for any column that is configured to store this property.
   // Due to "flattening", a property may surface in a table whose roleType differs
@@ -486,6 +517,14 @@ async function handleRolePropertyDelta(
     return;
   }
 
+  const valuesToProject = d.deltaType === 'UploadFile' ? d.values : propertyValues;
+  if (valuesToProject.length > 1) {
+    throw new Error(
+      `Cannot project multi-valued property "${d.property}" to scalar SQL columns`,
+    );
+  }
+  const rawValue = valuesToProject[0] ?? null;
+
   for (const { table, col } of matches) {
     // Determine how to identify the row to update:
     //
@@ -506,7 +545,6 @@ async function handleRolePropertyDelta(
     switch (d.deltaType) {
       case 'AddProperty':
       case 'SetProperty': {
-        const rawValue = d.values.length > 0 ? d.values[0] : null;
         const value = coerceValue(rawValue, col.type);
         logger.debug(
           `RolePropertyDelta: UPDATE ${table.name}.${col.name} for ${isFlattened ? 'filler' : 'row'} "${rowId}" → ${JSON.stringify(value)}`,
@@ -520,13 +558,11 @@ async function handleRolePropertyDelta(
       }
       case 'RemoveProperty':
       case 'DeleteProperty':
-        logger.debug(
-          `RolePropertyDelta: SET NULL ${table.name}.${col.name} for ${isFlattened ? 'filler' : 'row'} "${rowId}"`,
-        );
+        logger.debug(`RolePropertyDelta: UPDATE ${table.name}.${col.name} for ${isFlattened ? 'filler' : 'row'} "${rowId}" → ${JSON.stringify(rawValue)}`);
         if (isFlattened) {
-          await db.updateRowByFillerId(table.name, rowId, { [col.name]: null });
+          await db.updateRowByFillerId(table.name, rowId, { [col.name]: rawValue });
         } else {
-          await db.updateRow(table.name, rowId, { [col.name]: null });
+          await db.updateRow(table.name, rowId, { [col.name]: rawValue });
         }
         break;
 

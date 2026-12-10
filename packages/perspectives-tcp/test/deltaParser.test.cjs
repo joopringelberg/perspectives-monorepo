@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { parseDelta } = require('../dist/transaction/deltaParser.js');
+const pdrCheckpoint = require('./fixtures/pdr-property-checkpoint.json');
 
 const universeEpoch = 'perspectives-universe-2';
 const causalEpoch = 'perspectives-causal-1';
@@ -94,7 +95,19 @@ test('parses each declared current delta family', () => {
       contextType: 'model://example#Model@7.0',
       roleType: 'model://example#Model$Role@7.0',
       roleInstance: 'role-id',
+      authorizedRole: null,
       deltaType: 'ConstructEmptyRole',
+    },
+    {
+      ...common,
+      deltaFamily: 'UniverseRoleDelta',
+      causal,
+      id: 'context-id',
+      contextType: 'model://example#Model@7.0',
+      roleType: 'model://example#Model$Role@7.0',
+      roleInstance: 'role-id',
+      authorizedRole: 'model://example#Model$ContextRole@7.0',
+      deltaType: 'RetractRoleInstance',
     },
     {
       ...common,
@@ -104,6 +117,8 @@ test('parses each declared current delta family', () => {
       contextType: 'model://example#Model@7.0',
       roleType: 'model://example#Model$Role@7.0',
       roleInstance: 'role-id',
+      destinationContext: null,
+      destinationContextType: null,
       deltaType: 'AddRoleInstancesToContext',
     },
     {
@@ -113,6 +128,9 @@ test('parses each declared current delta family', () => {
       filled: 'role-id',
       filledType: 'model://example#Model$Role@7.0',
       filler: 'filler-id',
+      fillerType: 'model://example#Model$User@7.0',
+      oldFiller: null,
+      oldFillerType: null,
       deltaType: 'SetFirstBinding',
     },
   ];
@@ -123,6 +141,7 @@ test('parses each declared current delta family', () => {
     ),
     [
       'UniverseContextDelta',
+      'UniverseRoleDelta',
       'UniverseRoleDelta',
       'ContextDelta',
       'RoleBindingDelta',
@@ -171,15 +190,7 @@ test('rejects unknown delta families, unsupported reader requirements, and other
 });
 
 test('accepts a format 3 property checkpoint with its family marker', () => {
-  const checkpoint = propertyDelta({
-    deltaFormatVersion: 3,
-    historyCheckpoint: { beforeValues: [], winner: {} },
-  });
-
-  assert.equal(
-    parseFixture(checkpoint).kind,
-    'RolePropertyDelta',
-  );
+  assert.equal(parseFixture(pdrCheckpoint).kind, 'RolePropertyDelta');
 });
 
 test('rejects unmarked legacy deltas and malformed checkpoints', () => {
@@ -189,6 +200,36 @@ test('rejects unmarked legacy deltas and malformed checkpoints', () => {
   );
   assert.equal(
     parseFixture(propertyDelta({ deltaFormatVersion: 3 })),
+    null,
+  );
+  assert.equal(
+    parseFixture(
+      propertyDelta({
+        deltaFormatVersion: 3,
+        historyCheckpoint: { beforeValues: [], winner: {} },
+      }),
+    ),
+    null,
+  );
+  assert.equal(
+    parseFixture(propertyDelta({ deltaType: 'UnknownPropertyOperation' })),
+    null,
+  );
+  assert.equal(
+    parseFixture(propertyDelta({ values: ['valid', 42] })),
+    null,
+  );
+  assert.equal(
+    parseFixture({
+      ...propertyDelta(),
+      deltaFamily: 'ContextDelta',
+      contextInstance: 'context-id',
+      contextType: 'model://example#Model@7.0',
+      roleInstance: 'role-id',
+      destinationContext: null,
+      destinationContextType: null,
+      deltaType: 'MoveRoleInstancesToAnotherContext',
+    }),
     null,
   );
 });

@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { processTransaction } = require('../dist/transaction/processor.js');
+const pdrCheckpoint = require('./fixtures/pdr-property-checkpoint.json');
 
 const universeEpoch = 'perspectives-universe-2';
 const causalEpoch = 'perspectives-causal-1';
@@ -48,11 +49,17 @@ function transaction(deltas) {
 }
 
 function transactionalDatabase(failOnId) {
-  const state = { committed: [], resourceVersions: new Map(), rolledBack: false };
+  const state = {
+    committed: [],
+    resourceVersions: new Map(),
+    propertyValues: new Map(),
+    rolledBack: false,
+  };
   const db = {
     async transaction(work) {
       const pending = [];
       const pendingVersions = new Map();
+      const pendingPropertyValues = new Map();
       const transactionDb = {
         async getResourceVersion(resourceKey) {
           return pendingVersions.get(resourceKey) ?? state.resourceVersions.get(resourceKey) ?? null;
@@ -60,9 +67,21 @@ function transactionalDatabase(failOnId) {
         async setResourceVersion(resourceKey, version) {
           pendingVersions.set(resourceKey, version);
         },
+        async getPropertyValues(resourceKey) {
+          if (pendingPropertyValues.has(resourceKey)) {
+            return pendingPropertyValues.get(resourceKey);
+          }
+          return state.propertyValues.get(resourceKey) ?? null;
+        },
+        async setPropertyValues(resourceKey, values) {
+          pendingPropertyValues.set(resourceKey, [...values]);
+        },
         async updateRow(table, id, data) {
           if (id === failOnId) throw new Error('simulated SQL failure');
           pending.push({ table, id, data });
+        },
+        async deleteRow(table, id) {
+          pending.push({ table, id, operation: 'delete' });
         },
       };
       try {
@@ -70,6 +89,9 @@ function transactionalDatabase(failOnId) {
         state.committed.push(...pending);
         for (const [resourceKey, version] of pendingVersions) {
           state.resourceVersions.set(resourceKey, version);
+        }
+        for (const [resourceKey, values] of pendingPropertyValues) {
+          state.propertyValues.set(resourceKey, values);
         }
         return result;
       } catch (error) {
@@ -173,4 +195,96 @@ test('propagates SQL errors so the complete message can be rolled back', async (
   assert.equal(state.rolledBack, true);
   assert.deepEqual(state.committed, []);
   assert.equal(state.resourceVersions.size, 0);
+});
+
+test('projects checkpoint state and applies later remove and add operations', async () => {
+  const { db, state } = transactionalDatabase();
+  const key = JSON.stringify([universeEpoch, 'role-1$name']);
+
+  await processTransaction(transaction([pdrCheckpoint]), db, options);
+  assert.deepEqual(state.propertyValues.get(key), ['value-1']);
+  assert.deepEqual(state.committed[0].data, { name: 'value-1' });
+
+  await processTransaction(
+    transaction([
+      propertyDelta('role-1', 2, {
+        deltaType: 'RemoveProperty',
+        values: ['value-1'],
+      }),
+    ]),
+    db,
+    options,
+  );
+  assert.deepEqual(state.propertyValues.get(key), []);
+  assert.deepEqual(state.committed[1].data, { name: null });
+
+  await processTransaction(
+    transaction([
+      propertyDelta('role-1', 3, {
+        deltaType: 'AddProperty',
+        values: ['after-checkpoint'],
+      }),
+    ]),
+    db,
+    options,
+  );
+  assert.deepEqual(state.propertyValues.get(key), ['after-checkpoint']);
+  assert.deepEqual(state.committed[2].data, { name: 'after-checkpoint' });
+});
+
+test('rejects a multi-valued property mapped to one SQL column atomically', async () => {
+  const { db, state } = transactionalDatabase();
+
+  await assert.rejects(
+    processTransaction(
+      transaction([
+        propertyDelta('role-1', 1, {
+          deltaType: 'SetProperty',
+          values: ['first', 'second'],
+        }),
+      ]),
+      db,
+      options,
+    ),
+    /Cannot project multi-valued property/,
+  );
+
+  assert.equal(state.rolledBack, true);
+  assert.deepEqual(state.committed, []);
+  assert.equal(state.resourceVersions.size, 0);
+  assert.equal(state.propertyValues.size, 0);
+});
+
+test('projects RetractRoleInstance as a role deletion', async () => {
+  const { db, state } = transactionalDatabase();
+  const retract = {
+    deltaFormatVersion: 5,
+    minReaderVersion: 5,
+    deltaFamily: 'UniverseRoleDelta',
+    universeEpoch,
+    causal: {
+      epoch: causalEpoch,
+      dot: {
+        actor: JSON.stringify(['author', 'installation']),
+        counter: 1,
+      },
+      context: [],
+    },
+    subject: 'model://example#Model$User',
+    subjectKind: 'ENR',
+    resourceKey: 'role-1',
+    resourceVersion: 1,
+    id: 'context-1',
+    contextType: 'model://example#Model',
+    roleType,
+    roleInstance: 'role-1',
+    authorizedRole: 'model://example#Model$ContextRole',
+    deltaType: 'RetractRoleInstance',
+  };
+
+  await processTransaction(transaction([retract]), db, options);
+
+  assert.deepEqual(state.committed, [
+    { table: 'roles', id: 'role-1', operation: 'delete' },
+  ]);
 });

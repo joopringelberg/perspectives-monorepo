@@ -101,7 +101,8 @@ export type UniverseRoleDeltaType =
   | 'ConstructExternalRole'
   | 'RemoveRoleInstance'
   | 'RemoveUnboundExternalRoleInstance'
-  | 'RemoveExternalRoleInstance';
+  | 'RemoveExternalRoleInstance'
+  | 'RetractRoleInstance';
 
 export interface UniverseRoleDelta extends DeltaRecord {
   /** Context instance that owns the role */
@@ -182,7 +183,7 @@ export interface RolePropertyDelta extends DeltaRecord {
   roleType: string;
   /** Fully-qualified type URI of the property */
   property: string;
-  /** New values (empty for RemoveProperty / DeleteProperty) */
+  /** Values to set/add/remove; DeleteProperty ignores this array. */
   values: string[];
   /** Signed instance-level authorization witness; retained but not enforced by the TCP. */
   provenance?: PropertyProvenance | null;

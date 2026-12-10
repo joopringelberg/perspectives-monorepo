@@ -34,6 +34,27 @@ function isRecord(value: unknown): value is AnyRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function nonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+function requiredNullableString(value: unknown): boolean {
+  return value === null || typeof value === 'string';
+}
+
+function stringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function validSignedDeltaShape(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    nonEmptyString(value['author']) &&
+    typeof value['encryptedDelta'] === 'string' &&
+    requiredNullableString(value['signature'])
+  );
+}
+
 function validActor(actor: unknown): boolean {
   if (typeof actor !== 'string') return false;
   try {
@@ -75,6 +96,158 @@ function validClock(value: unknown): value is Array<{ actor: string; counter: nu
   });
 }
 
+function deltaShapeError(obj: AnyRecord): string | null {
+  switch (obj['deltaFamily']) {
+    case 'UniverseContextDelta':
+      return nonEmptyString(obj['id']) &&
+        nonEmptyString(obj['contextType']) &&
+        obj['deltaType'] === 'ConstructEmptyContext'
+        ? null
+        : 'invalid UniverseContextDelta fields or operation';
+    case 'UniverseRoleDelta':
+      if (
+        !nonEmptyString(obj['id']) ||
+        !nonEmptyString(obj['contextType']) ||
+        !nonEmptyString(obj['roleType']) ||
+        !nonEmptyString(obj['roleInstance']) ||
+        !requiredNullableString(obj['authorizedRole']) ||
+        ![
+          'ConstructEmptyRole',
+          'ConstructExternalRole',
+          'RemoveRoleInstance',
+          'RemoveUnboundExternalRoleInstance',
+          'RemoveExternalRoleInstance',
+          'RetractRoleInstance',
+        ].includes(obj['deltaType'] as string)
+      ) {
+        return 'invalid UniverseRoleDelta fields or operation';
+      }
+      if (
+        [
+          'ConstructExternalRole',
+          'RemoveUnboundExternalRoleInstance',
+          'RemoveExternalRoleInstance',
+          'RetractRoleInstance',
+        ].includes(obj['deltaType'] as string) &&
+        !nonEmptyString(obj['authorizedRole'])
+      ) {
+        return 'UniverseRoleDelta operation requires authorizedRole';
+      }
+      return null;
+    case 'ContextDelta':
+      if (
+        !nonEmptyString(obj['contextInstance']) ||
+        !nonEmptyString(obj['contextType']) ||
+        !nonEmptyString(obj['roleType']) ||
+        !nonEmptyString(obj['roleInstance']) ||
+        !requiredNullableString(obj['destinationContext']) ||
+        !requiredNullableString(obj['destinationContextType'])
+      ) {
+        return 'invalid ContextDelta fields';
+      }
+      if (
+        ![
+          'AddRoleInstancesToContext',
+          'AddExternalRole',
+          'MoveRoleInstancesToAnotherContext',
+        ].includes(obj['deltaType'] as string)
+      ) {
+        return 'unsupported ContextDelta operation';
+      }
+      if (
+        obj['deltaType'] === 'MoveRoleInstancesToAnotherContext' &&
+        (!nonEmptyString(obj['destinationContext']) ||
+          !nonEmptyString(obj['destinationContextType']))
+      ) {
+        return 'MoveRoleInstancesToAnotherContext requires a destination context';
+      }
+      return null;
+    case 'RoleBindingDelta':
+      if (
+        !nonEmptyString(obj['filled']) ||
+        !nonEmptyString(obj['filledType']) ||
+        !requiredNullableString(obj['filler']) ||
+        !requiredNullableString(obj['fillerType']) ||
+        !requiredNullableString(obj['oldFiller']) ||
+        !requiredNullableString(obj['oldFillerType'])
+      ) {
+        return 'invalid RoleBindingDelta fields';
+      }
+      if (
+        !['SetFirstBinding', 'RemoveBinding', 'ReplaceBinding'].includes(
+          obj['deltaType'] as string,
+        )
+      ) {
+        return 'unsupported RoleBindingDelta operation';
+      }
+      if (
+        obj['deltaType'] !== 'RemoveBinding' &&
+        (!nonEmptyString(obj['filler']) || !nonEmptyString(obj['fillerType']))
+      ) {
+        return 'binding operation requires a filler and filler type';
+      }
+      if (
+        obj['deltaType'] === 'ReplaceBinding' &&
+        (!nonEmptyString(obj['oldFiller']) ||
+          !nonEmptyString(obj['oldFillerType']))
+      ) {
+        return 'ReplaceBinding requires the previous filler and filler type';
+      }
+      return null;
+    case 'RolePropertyDelta':
+      if (
+        !nonEmptyString(obj['id']) ||
+        !nonEmptyString(obj['roleType']) ||
+        !nonEmptyString(obj['property']) ||
+        !stringArray(obj['values'])
+      ) {
+        return 'invalid RolePropertyDelta fields';
+      }
+      if (
+        ![
+          'AddProperty',
+          'RemoveProperty',
+          'DeleteProperty',
+          'SetProperty',
+          'UploadFile',
+        ].includes(obj['deltaType'] as string)
+      ) {
+        return 'unsupported RolePropertyDelta operation';
+      }
+      if (obj['provenance'] !== null && obj['provenance'] !== undefined) {
+        const provenance = obj['provenance'];
+        if (
+          !isRecord(provenance) ||
+          !nonEmptyString(provenance['subjectInstance']) ||
+          !nonEmptyString(provenance['subjectInstanceType']) ||
+          !nonEmptyString(provenance['evaluationContext']) ||
+          !nonEmptyString(provenance['evaluationContextType']) ||
+          !nonEmptyString(provenance['objectInstance']) ||
+          !nonEmptyString(provenance['objectInstanceType'])
+        ) {
+          return 'invalid property provenance shape';
+        }
+      }
+      if (obj['historyCheckpoint'] !== undefined) {
+        const checkpoint = obj['historyCheckpoint'];
+        if (
+          !isRecord(checkpoint) ||
+          !stringArray(checkpoint['beforeValues']) ||
+          !validSignedDeltaShape(checkpoint['winner']) ||
+          !(
+            checkpoint['causalContext'] === null ||
+            validClock(checkpoint['causalContext'])
+          )
+        ) {
+          return 'invalid property checkpoint shape';
+        }
+      }
+      return null;
+    default:
+      return `unknown delta family "${String(obj['deltaFamily'])}"`;
+  }
+}
+
 function modernDeltaError(
   obj: AnyRecord,
   expectedUniverseEpoch: string,
@@ -94,6 +267,9 @@ function modernDeltaError(
   }
   if (format === 3 && (!isCheckpoint || family !== 'RolePropertyDelta' || obj['deltaType'] !== 'SetProperty')) {
     return 'format 3 is only supported for property checkpoints';
+  }
+  if (format !== 3 && obj['historyCheckpoint'] !== undefined) {
+    return 'property checkpoint marker requires format 3';
   }
   if (readerVersion !== undefined && !Number.isInteger(readerVersion)) {
     return 'invalid minReaderVersion';
@@ -119,6 +295,8 @@ function modernDeltaError(
   ) {
     return 'missing or invalid versioned delta metadata';
   }
+  const shapeError = deltaShapeError(obj);
+  if (shapeError) return shapeError;
   if (family !== 'UniverseContextDelta') {
     const causal = obj['causal'];
     if (

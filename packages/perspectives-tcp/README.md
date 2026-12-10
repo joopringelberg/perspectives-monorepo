@@ -6,9 +6,10 @@ The TCP is a Node.js server application that receives Perspectives transactions 
 
 > **Compatibility:** The TCP can now decrypt current encrypted transaction
 > envelopes and validate supported delta metadata. It applies supported
-> projections atomically per message, but checkpoint authenticity, ordering,
-> duplicate/version tracking, and restart recovery are not implemented. This is
-> not a claim of PDR-equivalent replication.
+> projections atomically per message, tracks resource versions, and applies
+> property checkpoints and subsequent property operations to its best-effort
+> projection. It does not authenticate supplied checkpoint evidence or provide
+> PDR-equivalent replication.
 
 ## Modern transaction migration
 
@@ -58,9 +59,10 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
   markers, resource versions, and role causal metadata. The TCP checks supported
   families, reader versions and epoch markers, and removes type-version suffixes
   before matching configured tables; for ordinary deltas it also checks that
-  the causal actor identifier matches the declared author field. It recognizes
-  format-3 property checkpoints, but checkpoint projection semantics and
-  subsequent updates still need PDR-generated fixture coverage. The TCP trusts
+  the causal actor identifier matches the declared author field. It validates
+  required family fields, operation variants and checkpoint structure, without
+  authenticating supplied evidence. Format-3 property checkpoints establish
+  the supplied property state, which later add/remove operations update. The TCP trusts
   the supplied transaction state rather than relying on independent
   verification of delta signatures, checkpoint certificates/winners, or
   property authorization evidence. The optional `verifySignatures` setting can
@@ -81,7 +83,9 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
   started or while it was unavailable. The SQL output represents received
   claims, not independently authorized or complete Universe state.
 * The TCP keeps an internal `perspectives_tcp_resource_versions` table and
-  tracks the highest projected version per universe epoch and resource key.
+  tracks the highest projected version and known property values per universe
+  epoch and resource key. Startup adds the nullable `property_values` column to
+  an existing versions table.
   Message processing is serialized within one process. Run only one TCP
   consumer against a given projection database; this local serialization is
   not a distributed lock. Version filtering prevents straightforward duplicate
@@ -113,12 +117,13 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
    AES-GCM/RSA-OAEP envelope, checks matching outer/inner metadata and epochs,
    and ignores encrypted history requests. Retaining previous private keys
    supports in-flight messages during operator-managed rotation.
-2. **Validate protocol structure (partially implemented).** The parser requires
+2. **Validate protocol structure (implemented for supported families).** The parser requires
    current format/family markers, supported reader versions, matching universe
-   and causal epochs, resource metadata and a structurally valid causal stamp.
-   Complete family-specific field/operation checks and reject malformed or
-   unsupported messages rather than silently misinterpreting them. This is
-   structural validation, not independent verification of supplied claims.
+   and causal epochs, resource metadata, a structurally valid causal stamp,
+   required family fields and supported operations. Checkpoint markers are
+   checked structurally, but supplied winner/signature evidence is not
+   independently verified. Unsupported or malformed data is rejected rather
+   than silently misinterpreted.
 3. **Apply the trust contract (documented).** The TCP intentionally accepts
    publisher claims and does not authenticate publisher identity or enforce
    PDR property authorization. Correct projection does not depend on
@@ -127,12 +132,14 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
    treat SQL rows as unverified claims.
 4. **Build the best-effort projection (partially implemented).** The TCP maps
    configured delta operations into SQL, persists the highest projected
-   resource version, skips duplicates/stale versions, and applies each message
-   atomically. Message handling is serialized within one TCP process. This
-   does not provide distributed locking, PDR conflict resolution, or complete
-   gap detection. Relative add/remove operations and late conflict winners
-   need more than simple last-write-wins SQL updates. Do not claim PDR
-   convergence, full history, or repair of data not delivered.
+   resource version and current property value sets, skips duplicates/stale
+   versions, and applies each message atomically. A format-3 checkpoint replaces
+   the known property state; subsequent add/remove/delete operations update
+   that state. Configured SQL columns are scalar: a multi-valued property that
+   matches a column is rejected instead of being silently truncated. Message
+   handling is serialized within one TCP process. This does not provide
+   distributed locking, PDR conflict resolution, or complete gap detection. Do
+   not claim PDR convergence, full history, or repair of data not delivered.
 5. **Make failures observable (partially implemented).** SQL failures roll
    back the message's database transaction and propagate to AMQP rejection
    without requeue. Configure `rabbitmq.deadLetterExchange` to retain rejected
@@ -142,9 +149,10 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
 6. **Test projection against the PDR (partially implemented).** The built-in Node tests
    cover envelope decryption, epoch checks, rotation fallback, history-request
    handling, basic delta parsing, SQL rollback, and duplicate/stale resource
-   versions. Add PDR-generated fixtures for all delta families and checkpoints
-   to verify that checkpoint contents establish the intended property state
-   and later property operations update it correctly. Also test
+   versions. A fixture generated by the PDR's property-history compaction
+   verifies that supplied checkpoint state is projected and subsequent
+   remove/add operations update it correctly. Add fixtures for other
+   delta-family variants and test
    missing-version handling and restart/redelivery behavior. Checkpoint tests
    verify projection semantics, not certificates or winner authenticity.
    Compare only the documented best-effort projection, not full replica state.
@@ -329,8 +337,8 @@ perspectives-tcp --schema --config ./stadskamer.json
 | `ContextDelta (MoveRoleInstancesToAnotherContext)` | UPDATE `context_id` |
 | `RoleBindingDelta (SetFirstBinding / ReplaceBinding)` | UPDATE `filler_id` |
 | `RoleBindingDelta (RemoveBinding)` | SET `filler_id = NULL` |
-| `RolePropertyDelta (AddProperty / SetProperty)` | UPDATE column |
-| `RolePropertyDelta (RemoveProperty / DeleteProperty)` | SET column to NULL |
+| `RolePropertyDelta (AddProperty / SetProperty)` | Update tracked state; project its scalar value |
+| `RolePropertyDelta (RemoveProperty / DeleteProperty)` | Remove from tracked state; project remaining scalar value or NULL |
 | `RolePropertyDelta (UploadFile)` | UPDATE column with file path/URL |
 
 ---
