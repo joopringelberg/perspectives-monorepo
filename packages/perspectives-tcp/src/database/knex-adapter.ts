@@ -10,6 +10,7 @@ import {
   DatabaseConfig,
   TableConfig,
   ColumnConfig,
+  TCP_PROCESSED_MESSAGES_TABLE,
   TCP_RESOURCE_VERSIONS_TABLE,
 } from '../config';
 import { DatabaseAdapter, primaryKeyColumn } from './adapter';
@@ -133,6 +134,21 @@ export class KnexAdapter implements DatabaseAdapter {
       .update({ property_values: JSON.stringify(values) });
   }
 
+  async hasProcessedMessage(messageId: string): Promise<boolean> {
+    validateMessageId(messageId);
+    const row = await this.db(TCP_PROCESSED_MESSAGES_TABLE)
+      .where({ message_id: messageId })
+      .first();
+    return !!row;
+  }
+
+  async markMessageProcessed(messageId: string): Promise<void> {
+    validateMessageId(messageId);
+    await this.db(TCP_PROCESSED_MESSAGES_TABLE).insert({
+      message_id: messageId,
+    });
+  }
+
   // -------------------------------------------------------------------------
   // Schema
   // -------------------------------------------------------------------------
@@ -173,6 +189,11 @@ export class KnexAdapter implements DatabaseAdapter {
     } else if (!(await this.db.schema.hasColumn(TCP_RESOURCE_VERSIONS_TABLE, 'property_values'))) {
       await this.db.schema.alterTable(TCP_RESOURCE_VERSIONS_TABLE, (table) => {
         table.text('property_values').nullable();
+      });
+    }
+    if (!(await this.db.schema.hasTable(TCP_PROCESSED_MESSAGES_TABLE))) {
+      await this.db.schema.createTable(TCP_PROCESSED_MESSAGES_TABLE, (table) => {
+        table.string('message_id', 64).primary();
       });
     }
 
@@ -334,6 +355,12 @@ export class KnexAdapter implements DatabaseAdapter {
 
 function hashResourceKey(resourceKey: string): string {
   return createHash('sha256').update(resourceKey, 'utf8').digest('hex');
+}
+
+function validateMessageId(messageId: string): void {
+  if (!/^[a-f0-9]{64}$/.test(messageId)) {
+    throw new Error('Invalid TCP processed-message identifier');
+  }
 }
 
 function isUniqueConstraintError(err: unknown): boolean {

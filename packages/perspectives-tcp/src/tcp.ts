@@ -13,6 +13,9 @@ import { processTransaction } from './transaction/processor';
 import { KeyObject } from 'crypto';
 import { loadTransportPrivateKeys, decryptTransactionMessage } from './transport';
 import { logger } from './logger';
+import { PermanentMessageError } from './errors';
+import { messageIdFor } from './message-id';
+import { TransactionForPeer } from './types';
 
 // ---------------------------------------------------------------------------
 // TCP – main orchestrator
@@ -104,13 +107,22 @@ export class TCP {
   }
 
   private async processMessage(rawJson: string): Promise<void> {
-    const transaction = decryptTransactionMessage(
-      rawJson,
-      this.config.transport.recipientId,
-      this.config.transport.universeEpoch,
-      this.config.transport.causalEpoch,
-      this.transportPrivateKeys,
-    );
+    let transaction: TransactionForPeer | null;
+    try {
+      transaction = decryptTransactionMessage(
+        rawJson,
+        this.config.transport.recipientId,
+        this.config.transport.universeEpoch,
+        this.config.transport.causalEpoch,
+        this.transportPrivateKeys,
+      );
+    } catch (error) {
+      throw new PermanentMessageError(
+        `Could not decrypt or validate encrypted transaction: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
     if (!transaction) {
       logger.debug('Ignoring encrypted history request addressed to the TCP');
       return;
@@ -122,6 +134,6 @@ export class TCP {
       nameMap: this.config.schema.nameMap ?? {},
       universeEpoch: this.config.transport.universeEpoch,
       causalEpoch: this.config.transport.causalEpoch,
-    });
+    }, messageIdFor(rawJson));
   }
 }

@@ -8,6 +8,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 export const TCP_RESOURCE_VERSIONS_TABLE = 'perspectives_tcp_resource_versions';
+export const TCP_PROCESSED_MESSAGES_TABLE = 'perspectives_tcp_processed_messages';
 
 // ---------------------------------------------------------------------------
 // Column configuration
@@ -137,6 +138,10 @@ export interface RabbitMQConfig {
   deadLetterExchange?: string;
   /** Optional routing key used when publishing rejected messages to the dead-letter exchange. */
   deadLetterRoutingKey?: string;
+  /** Total local processing attempts before terminal rejection. Default: 3. */
+  maxProcessingAttempts?: number;
+  /** Base delay between retry attempts; doubled for each attempt. Default: 1000 ms. */
+  processingRetryDelayMs?: number;
   /**
    * How many unacknowledged messages the broker will send at once.
    * Defaults to 10.
@@ -257,6 +262,22 @@ export function validateConfig(config: TCPConfig): void {
     );
   }
   if (
+    config.rabbitmq.maxProcessingAttempts !== undefined &&
+    (!Number.isInteger(config.rabbitmq.maxProcessingAttempts) ||
+      config.rabbitmq.maxProcessingAttempts < 1 ||
+      config.rabbitmq.maxProcessingAttempts > 10)
+  ) {
+    throw new Error('config.rabbitmq.maxProcessingAttempts must be an integer from 1 to 10');
+  }
+  if (
+    config.rabbitmq.processingRetryDelayMs !== undefined &&
+    (!Number.isInteger(config.rabbitmq.processingRetryDelayMs) ||
+      config.rabbitmq.processingRetryDelayMs < 0 ||
+      config.rabbitmq.processingRetryDelayMs > 30000)
+  ) {
+    throw new Error('config.rabbitmq.processingRetryDelayMs must be an integer from 0 to 30000');
+  }
+  if (
     typeof config.transport?.recipientId !== 'string' ||
     config.transport.recipientId.trim() === ''
   ) {
@@ -293,11 +314,11 @@ export function validateConfig(config: TCPConfig): void {
     config.schema.tables.some(
       (table) =>
         typeof table.name === 'string' &&
-        table.name.toLowerCase() === TCP_RESOURCE_VERSIONS_TABLE,
+        [TCP_RESOURCE_VERSIONS_TABLE, TCP_PROCESSED_MESSAGES_TABLE].includes(
+          table.name.toLowerCase(),
+        ),
     )
   ) {
-    throw new Error(
-      `schema.tables cannot use reserved table "${TCP_RESOURCE_VERSIONS_TABLE}"`,
-    );
+    throw new Error('schema.tables cannot use a reserved table name for TCP state');
   }
 }

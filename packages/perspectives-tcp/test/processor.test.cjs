@@ -53,6 +53,8 @@ function transactionalDatabase(failOnId) {
     committed: [],
     resourceVersions: new Map(),
     propertyValues: new Map(),
+    processedMessages: new Set(),
+    failOnId,
     rolledBack: false,
   };
   const db = {
@@ -60,6 +62,7 @@ function transactionalDatabase(failOnId) {
       const pending = [];
       const pendingVersions = new Map();
       const pendingPropertyValues = new Map();
+      const pendingProcessedMessages = new Set();
       const transactionDb = {
         async getResourceVersion(resourceKey) {
           return pendingVersions.get(resourceKey) ?? state.resourceVersions.get(resourceKey) ?? null;
@@ -76,8 +79,15 @@ function transactionalDatabase(failOnId) {
         async setPropertyValues(resourceKey, values) {
           pendingPropertyValues.set(resourceKey, [...values]);
         },
+        async hasProcessedMessage(messageId) {
+          return pendingProcessedMessages.has(messageId) ||
+            state.processedMessages.has(messageId);
+        },
+        async markMessageProcessed(messageId) {
+          pendingProcessedMessages.add(messageId);
+        },
         async updateRow(table, id, data) {
-          if (id === failOnId) throw new Error('simulated SQL failure');
+          if (id === state.failOnId) throw new Error('simulated SQL failure');
           pending.push({ table, id, data });
         },
         async deleteRow(table, id) {
@@ -92,6 +102,9 @@ function transactionalDatabase(failOnId) {
         }
         for (const [resourceKey, values] of pendingPropertyValues) {
           state.propertyValues.set(resourceKey, values);
+        }
+        for (const messageId of pendingProcessedMessages) {
+          state.processedMessages.add(messageId);
         }
         return result;
       } catch (error) {
@@ -287,4 +300,38 @@ test('projects RetractRoleInstance as a role deletion', async () => {
   assert.deepEqual(state.committed, [
     { table: 'roles', id: 'role-1', operation: 'delete' },
   ]);
+});
+
+test('redelivery after commit is idempotent across processor restart', async () => {
+  const { db, state } = transactionalDatabase();
+  const delivery = transaction([propertyDelta('role-1', 1)]);
+  const messageId = 'a'.repeat(64);
+
+  await processTransaction(delivery, db, options, messageId);
+  const committedProjection = structuredClone(state.committed);
+  const committedVersion = new Map(state.resourceVersions);
+
+  await processTransaction(delivery, db, options, messageId);
+
+  assert.deepEqual(state.committed, committedProjection);
+  assert.deepEqual(state.resourceVersions, committedVersion);
+  assert.equal(state.processedMessages.size, 1);
+});
+
+test('a failed SQL transaction does not mark its message processed and can retry', async () => {
+  const { db, state } = transactionalDatabase('role-1');
+  const delivery = transaction([propertyDelta('role-1', 1)]);
+  const messageId = 'b'.repeat(64);
+
+  await assert.rejects(
+    processTransaction(delivery, db, options, messageId),
+    /simulated SQL failure/,
+  );
+  assert.equal(state.processedMessages.size, 0);
+
+  state.failOnId = null;
+  await processTransaction(delivery, db, options, messageId);
+
+  assert.equal(state.processedMessages.size, 1);
+  assert.equal(state.committed.length, 1);
 });

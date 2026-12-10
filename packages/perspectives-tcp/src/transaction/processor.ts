@@ -11,6 +11,7 @@ import { DatabaseAdapter, columnForProperty } from '../database/adapter';
 import { parseDelta } from './deltaParser';
 import { logger } from '../logger';
 import { stableToTwoSegmentName } from '../utils/naming';
+import { PermanentMessageError } from '../errors';
 
 // ---------------------------------------------------------------------------
 // Value coercion
@@ -73,6 +74,7 @@ export async function processTransaction(
   transaction: TransactionForPeer,
   db: DatabaseAdapter,
   options: ProcessorOptions,
+  messageId?: string,
 ): Promise<void> {
   const { deltas, publicKeys, author, timeStamp } = transaction;
 
@@ -81,12 +83,29 @@ export async function processTransaction(
   );
 
   await db.transaction(async (transactionDb) => {
+    if (
+      messageId &&
+      (await transactionDb.hasProcessedMessage(messageId))
+    ) {
+      logger.info(`Skipping previously committed message ${messageId}`);
+      return;
+    }
+
     for (let i = 0; i < deltas.length; i++) {
       const signedDelta = deltas[i];
+      if (
+        !signedDelta ||
+        typeof signedDelta.author !== 'string' ||
+        typeof signedDelta.encryptedDelta !== 'string' ||
+        (signedDelta.signature !== null &&
+          typeof signedDelta.signature !== 'string')
+      ) {
+        throw new PermanentMessageError(`Malformed signed delta at index ${i}`);
+      }
       if (options.verifySignatures) {
         const valid = await verifySignature(signedDelta, publicKeys);
         if (!valid) {
-          throw new Error(
+          throw new PermanentMessageError(
             `Signature verification failed for delta by "${signedDelta.author}"`,
           );
         }
@@ -99,7 +118,7 @@ export async function processTransaction(
         signedDelta.author,
       );
       if (!tagged) {
-        throw new Error(`Could not parse current-format delta from author "${signedDelta.author}"`);
+        throw new PermanentMessageError(`Could not parse current-format delta from author "${signedDelta.author}"`);
       }
 
       logger.debug(`  delta[${i}]: ${tagged.kind} from "${signedDelta.author}"`);
@@ -131,6 +150,9 @@ export async function processTransaction(
         options.nameMap,
         versionKey,
       );
+    }
+    if (messageId) {
+      await transactionDb.markMessageProcessed(messageId);
     }
   });
 }
@@ -519,7 +541,7 @@ async function handleRolePropertyDelta(
 
   const valuesToProject = d.deltaType === 'UploadFile' ? d.values : propertyValues;
   if (valuesToProject.length > 1) {
-    throw new Error(
+    throw new PermanentMessageError(
       `Cannot project multi-valued property "${d.property}" to scalar SQL columns`,
     );
   }

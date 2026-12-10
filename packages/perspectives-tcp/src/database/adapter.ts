@@ -37,6 +37,12 @@ export interface DatabaseAdapter {
   /** Persist PDR property values in the current database transaction. */
   setPropertyValues(resourceKey: string, values: string[]): Promise<void>;
 
+  /** Whether this exact broker message body has already committed. */
+  hasProcessedMessage(messageId: string): Promise<boolean>;
+
+  /** Record a committed broker message in the current database transaction. */
+  markMessageProcessed(messageId: string): Promise<void>;
+
   /**
    * Apply the schema (create tables if absent).
    * Called once at startup.
