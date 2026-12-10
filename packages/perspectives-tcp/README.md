@@ -59,8 +59,15 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
   families, reader versions and epoch markers, and removes type-version suffixes
   before matching configured tables; for ordinary deltas it also checks that
   the causal actor identifier matches the declared author field. It recognizes
-  format-3 property checkpoints as property updates, but does not verify their
-  certificate/winner or implement PDR ordering and history replay. See
+  format-3 property checkpoints, but checkpoint projection semantics and
+  subsequent updates still need PDR-generated fixture coverage. The TCP trusts
+  the supplied transaction state rather than relying on independent
+  verification of delta signatures, checkpoint certificates/winners, or
+  property authorization evidence. The optional `verifySignatures` setting can
+  check supplied signatures, but does not establish publisher identity or
+  change this trust contract. Structural and protocol validation remains
+  necessary so malformed or unsupported data is rejected rather than
+  misinterpreted. See
   [versioned deltas](../perspectives-core/src/core/sync/versionedDelta.purs)
   and [the receiver algorithm](../perspectives-core/docsources/delta-ordering.md#42-processing-sequence).
 * [`processTransaction`](src/transaction/processor.ts) rejects malformed or
@@ -91,14 +98,13 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
   provenance is inside the signed delta, and the same records may be needed by
   PDR peers.
 * Ignoring provenance is not a substitute for transport protection,
-  authentication, or access control. The current optional signature verifier
-  accepts missing signatures, keys and unconvertible keys; even a valid
-  signature against a key supplied in the message does not establish who owns
-  that key. Under the agreed gullible-receiver contract, the TCP does not
-  authenticate publisher identities; restrict broker access and treat SQL rows
-  as unverified claims. Do not present the existing `verifySignatures` option
-  as a security boundary. Protect the TCP private key, broker, reporting
-  database and logs.
+  publisher authentication, or access control. Under the agreed
+  gullible-receiver contract, the TCP accepts supplied publisher claims and
+  does not establish publisher identity; transport encryption only protects
+  delivery to the intended recipient. Restrict broker access and treat SQL
+  rows as unverified claims. The optional `verifySignatures` setting is not an
+  identity or authorization boundary. Protect the TCP private key, broker,
+  reporting database and logs.
 
 ### Implementation status and remaining work
 
@@ -107,17 +113,18 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
    AES-GCM/RSA-OAEP envelope, checks matching outer/inner metadata and epochs,
    and ignores encrypted history requests. Retaining previous private keys
    supports in-flight messages during operator-managed rotation.
-2. **Validate delta metadata (partially implemented).** The parser requires current format/family
-   markers, supported reader versions, matching universe and causal epochs,
-   resource metadata and a structurally valid causal stamp. It recognizes
-   format-3 property checkpoints, but does not verify checkpoint certificates
-   or winners and does not enforce all family-specific payload constraints.
-   Validate those before treating the projection as operationally reliable.
-3. **Authentication policy (documented).** The TCP intentionally accepts
+2. **Validate protocol structure (partially implemented).** The parser requires
+   current format/family markers, supported reader versions, matching universe
+   and causal epochs, resource metadata and a structurally valid causal stamp.
+   Complete family-specific field/operation checks and reject malformed or
+   unsupported messages rather than silently misinterpreting them. This is
+   structural validation, not independent verification of supplied claims.
+3. **Apply the trust contract (documented).** The TCP intentionally accepts
    publisher claims and does not authenticate publisher identity or enforce
-   PDR property authorization. The optional `verifySignatures` setting is not a
-   trust boundary: embedded keys do not establish ownership. Restrict broker
-   access and treat SQL rows as unverified claims.
+   PDR property authorization. Correct projection does not depend on
+   independent verification of delta signatures, checkpoint certificates or
+   winners, or property authorization evidence. Restrict broker access and
+   treat SQL rows as unverified claims.
 4. **Build the best-effort projection (partially implemented).** The TCP maps
    configured delta operations into SQL, persists the highest projected
    resource version, skips duplicates/stale versions, and applies each message
@@ -132,12 +139,15 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
    messages. Message delivery and SQL persistence are not a distributed
    transaction, so crash windows and poison-message operations still need
    explicit handling.
-6. **Test against the PDR (partially implemented).** The built-in Node tests
+6. **Test projection against the PDR (partially implemented).** The built-in Node tests
    cover envelope decryption, epoch checks, rotation fallback, history-request
    handling, basic delta parsing, SQL rollback, and duplicate/stale resource
-   versions. Add PDR fixtures for all delta families, validated checkpoints,
-   missing-version handling, and restart/recovery behavior. Compare only the
-   documented best-effort projection, not full replica state.
+   versions. Add PDR-generated fixtures for all delta families and checkpoints
+   to verify that checkpoint contents establish the intended property state
+   and later property operations update it correctly. Also test
+   missing-version handling and restart/redelivery behavior. Checkpoint tests
+   verify projection semantics, not certificates or winner authenticity.
+   Compare only the documented best-effort projection, not full replica state.
 
 ---
 
