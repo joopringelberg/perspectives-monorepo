@@ -7,6 +7,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
+export const TCP_RESOURCE_VERSIONS_TABLE = 'perspectives_tcp_resource_versions';
+
 // ---------------------------------------------------------------------------
 // Column configuration
 // ---------------------------------------------------------------------------
@@ -131,6 +133,10 @@ export interface RabbitMQConfig {
    * Defaults to `cuid` when omitted.
    */
   routingKey?: string;
+  /** Dead-letter exchange for messages rejected without requeue after processing failure. */
+  deadLetterExchange?: string;
+  /** Optional routing key used when publishing rejected messages to the dead-letter exchange. */
+  deadLetterRoutingKey?: string;
   /**
    * How many unacknowledged messages the broker will send at once.
    * Defaults to 10.
@@ -144,18 +150,37 @@ export interface RabbitMQConfig {
 }
 
 // ---------------------------------------------------------------------------
+// Transport configuration
+// ---------------------------------------------------------------------------
+
+export interface TransportConfig {
+  /** Unschemed Onlooker/User identifier used in the wrapped content-key entry. */
+  recipientId: string;
+  /** Current PDR universe and causal epochs; update when the PDR cuts over. */
+  universeEpoch: string;
+  causalEpoch: string;
+  /**
+   * Paths to RSA-OAEP private JWK files. Keep older keys configured while
+   * messages encrypted to the previous public key may still be in flight.
+   */
+  privateKeyFiles: string[];
+}
+
+// ---------------------------------------------------------------------------
 // Top-level TCP configuration
 // ---------------------------------------------------------------------------
 
 export interface TCPConfig {
   /**
-   * CUID that identifies this TCP instance in the Perspectives Universe.
-   * Other Perspectives peers will address transactions to this CUID.
+   * CUID used for this TCP's broker queue and routing key.
    */
   cuid: string;
 
   /** RabbitMQ broker settings */
   rabbitmq: RabbitMQConfig;
+
+  /** Onlooker identity and private keys for decrypting peer transactions. */
+  transport: TransportConfig;
 
   /** Relational database settings */
   database: DatabaseConfig;
@@ -203,7 +228,13 @@ export interface TCPConfig {
 export function loadConfig(filePath: string): TCPConfig {
   const resolved = path.resolve(filePath);
   const raw = fs.readFileSync(resolved, 'utf-8');
-  return JSON.parse(raw) as TCPConfig;
+  const config = JSON.parse(raw) as TCPConfig;
+  if (Array.isArray(config.transport?.privateKeyFiles)) {
+    config.transport.privateKeyFiles = config.transport.privateKeyFiles.map((file) =>
+      path.resolve(path.dirname(resolved), file),
+    );
+  }
+  return config;
 }
 
 /**
@@ -217,6 +248,38 @@ export function validateConfig(config: TCPConfig): void {
   if (!config.rabbitmq?.url) {
     throw new Error('config.rabbitmq.url is required');
   }
+  if (
+    config.rabbitmq.deadLetterRoutingKey &&
+    !config.rabbitmq.deadLetterExchange
+  ) {
+    throw new Error(
+      'config.rabbitmq.deadLetterRoutingKey requires deadLetterExchange',
+    );
+  }
+  if (
+    typeof config.transport?.recipientId !== 'string' ||
+    config.transport.recipientId.trim() === ''
+  ) {
+    throw new Error('config.transport.recipientId must be a non-empty unschemed identifier');
+  }
+  if (config.transport.recipientId.includes('#')) {
+    throw new Error('config.transport.recipientId must not include a storage scheme');
+  }
+  if (
+    typeof config.transport.universeEpoch !== 'string' ||
+    config.transport.universeEpoch.trim() === '' ||
+    typeof config.transport.causalEpoch !== 'string' ||
+    config.transport.causalEpoch.trim() === ''
+  ) {
+    throw new Error('config.transport.universeEpoch and causalEpoch are required');
+  }
+  if (
+    !Array.isArray(config.transport.privateKeyFiles) ||
+    config.transport.privateKeyFiles.length === 0 ||
+    config.transport.privateKeyFiles.some((file) => typeof file !== 'string' || file.trim() === '')
+  ) {
+    throw new Error('config.transport.privateKeyFiles must contain at least one path');
+  }
   if (!config.database?.client) {
     throw new Error('config.database.client is required');
   }
@@ -225,5 +288,16 @@ export function validateConfig(config: TCPConfig): void {
   }
   if (!Array.isArray(config.schema?.tables)) {
     throw new Error('config.schema.tables must be an array');
+  }
+  if (
+    config.schema.tables.some(
+      (table) =>
+        typeof table.name === 'string' &&
+        table.name.toLowerCase() === TCP_RESOURCE_VERSIONS_TABLE,
+    )
+  ) {
+    throw new Error(
+      `schema.tables cannot use reserved table "${TCP_RESOURCE_VERSIONS_TABLE}"`,
+    );
   }
 }

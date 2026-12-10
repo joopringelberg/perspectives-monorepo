@@ -1,0 +1,38 @@
+{
+  "deltaFormatVersion": 3,
+  "minReaderVersion": 5,
+  "deltaFamily": "RolePropertyDelta",
+  "universeEpoch": "perspectives-universe-2",
+  "causal": {
+    "epoch": "perspectives-causal-1",
+    "dot": {
+      "actor": "[\"author\",\"installation\"]",
+      "counter": 1
+    },
+    "context": []
+  },
+  "subject": "model://example#Model$User@7.0",
+  "subjectKind": "ENR",
+  "resourceKey": "role-1$name",
+  "resourceVersion": 1,
+  "id": "role-1",
+  "roleType": "model://example#Model$Role@7.0",
+  "property": "model://example#Model$Role$Name@7.0",
+  "values": ["value-1"],
+  "deltaType": "SetProperty",
+  "provenance": null,
+  "historyCheckpoint": {
+    "winner": {
+      "signature": "fixture-signature",
+      "encryptedDelta": "{\"deltaFormatVersion\":5,\"minReaderVersion\":5,\"deltaFamily\":\"RolePropertyDelta\",\"universeEpoch\":\"perspectives-universe-2\",\"causal\":{\"epoch\":\"perspectives-causal-1\",\"dot\":{\"actor\":\"[\\\"author\\\",\\\"installation\\\"]\",\"counter\":1},\"context\":[]},\"subject\":\"model://example#Model$User@7.0\",\"subjectKind\":\"ENR\",\"resourceKey\":\"role-1$name\",\"resourceVersion\":1,\"id\":\"role-1\",\"roleType\":\"model://example#Model$Role@7.0\",\"property\":\"model://example#Model$Role$Name@7.0\",\"values\":[\"value-1\"],\"deltaType\":\"SetProperty\",\"provenance\":null}",
+      "author": "author"
+    },
+    "causalContext": [
+      {
+        "counter": 1,
+        "actor": "[\"author\",\"installation\"]"
+      }
+    ],
+    "beforeValues": []
+  }
+}

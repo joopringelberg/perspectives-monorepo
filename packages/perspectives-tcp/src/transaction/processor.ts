@@ -57,6 +57,10 @@ export interface ProcessorOptions {
   tables: TableConfig[];
   /** Stable-ID → readable-name map; used to derive human-readable type names at runtime */
   nameMap: Record<string, string>;
+  /** Expected current PDR universe epoch; deltas from another epoch are rejected. */
+  universeEpoch: string;
+  /** Expected current PDR causal epoch. */
+  causalEpoch: string;
 }
 
 /**
@@ -76,35 +80,59 @@ export async function processTransaction(
     `Processing transaction from "${author}" at ${timeStamp} (${deltas.length} deltas)`,
   );
 
-  for (let i = 0; i < deltas.length; i++) {
-    const signedDelta = deltas[i];
-    if (options.verifySignatures) {
-      const valid = await verifySignature(signedDelta, publicKeys);
-      if (!valid) {
-        logger.warn(
-          `Signature verification failed for delta by "${signedDelta.author}" – skipping`,
+  await db.transaction(async (transactionDb) => {
+    for (let i = 0; i < deltas.length; i++) {
+      const signedDelta = deltas[i];
+      if (options.verifySignatures) {
+        const valid = await verifySignature(signedDelta, publicKeys);
+        if (!valid) {
+          throw new Error(
+            `Signature verification failed for delta by "${signedDelta.author}"`,
+          );
+        }
+      }
+
+      const tagged = parseDelta(
+        signedDelta.encryptedDelta,
+        options.universeEpoch,
+        options.causalEpoch,
+        signedDelta.author,
+      );
+      if (!tagged) {
+        throw new Error(`Could not parse current-format delta from author "${signedDelta.author}"`);
+      }
+
+      logger.debug(`  delta[${i}]: ${tagged.kind} from "${signedDelta.author}"`);
+      const versionKey = JSON.stringify([
+        options.universeEpoch,
+        tagged.delta.resourceKey,
+      ]);
+      const currentVersion = await transactionDb.getResourceVersion(
+        versionKey,
+      );
+      if (
+        currentVersion !== null &&
+        tagged.delta.resourceVersion <= currentVersion
+      ) {
+        logger.debug(
+          `Skipping already projected resource version ${tagged.delta.resourceVersion} for "${tagged.delta.resourceKey}" (current=${currentVersion})`,
         );
         continue;
       }
-    }
 
-    const tagged = parseDelta(signedDelta.encryptedDelta);
-    if (!tagged) {
-      logger.warn(
-        `Could not parse delta from author "${signedDelta.author}" – skipping`,
+      await transactionDb.setResourceVersion(
+        versionKey,
+        tagged.delta.resourceVersion,
       );
-      continue;
+      await dispatchDelta(
+        tagged,
+        transactionDb,
+        options.tables,
+        options.nameMap,
+        versionKey,
+      );
     }
-
-    logger.debug(`  delta[${i}]: ${tagged.kind} from "${signedDelta.author}"`);
-
-    try {
-      await dispatchDelta(tagged, db, options.tables, options.nameMap);
-    } catch (err) {
-      logger.error(`Error processing ${tagged.kind} delta:`, err);
-      // Continue with remaining deltas rather than aborting the transaction
-    }
-  }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -176,6 +204,7 @@ async function dispatchDelta(
   db: DatabaseAdapter,
   tables: TableConfig[],
   nameMap: Record<string, string>,
+  propertyValuesKey: string,
 ): Promise<void> {
   switch (tagged.kind) {
     case 'UniverseContextDelta':
@@ -187,7 +216,7 @@ async function dispatchDelta(
     case 'RoleBindingDelta':
       return handleRoleBindingDelta(tagged.delta, db, tables);
     case 'RolePropertyDelta':
-      return handleRolePropertyDelta(tagged.delta, db, tables);
+      return handleRolePropertyDelta(tagged.delta, db, tables, propertyValuesKey);
   }
 }
 
@@ -274,6 +303,7 @@ async function handleUniverseRoleDelta(
 
     case 'RemoveRoleInstance':
     case 'RemoveUnboundExternalRoleInstance':
+    case 'RetractRoleInstance':
       logger.debug(`UniverseRoleDelta: DELETE role "${d.roleInstance}" from "${table.name}"`);
       await db.deleteRow(table.name, d.roleInstance);
       break;
@@ -432,12 +462,35 @@ async function handleRolePropertyDelta(
   delta: TaggedDelta['delta'],
   db: DatabaseAdapter,
   tables: TableConfig[],
+  propertyValuesKey: string,
 ): Promise<void> {
   if (!('property' in delta && 'id' in delta)) {
     logger.debug(`RolePropertyDelta: unexpected delta shape (fields: ${Object.keys(delta).join(', ')}) – skipping`);
     return;
   }
   const d = delta as import('../types').RolePropertyDelta;
+  const priorValues = (await db.getPropertyValues(propertyValuesKey)) ?? [];
+  let propertyValues: string[];
+  switch (d.deltaType) {
+    case 'SetProperty':
+      propertyValues = d.values;
+      break;
+    case 'AddProperty':
+      propertyValues = [...new Set([...priorValues, ...d.values])];
+      break;
+    case 'RemoveProperty':
+      propertyValues = priorValues.filter((value) => !d.values.includes(value));
+      break;
+    case 'DeleteProperty':
+      propertyValues = [];
+      break;
+    case 'UploadFile':
+      propertyValues = priorValues;
+      break;
+  }
+  if (d.deltaType !== 'UploadFile') {
+    await db.setPropertyValues(propertyValuesKey, propertyValues);
+  }
 
   // Search ALL tables for any column that is configured to store this property.
   // Due to "flattening", a property may surface in a table whose roleType differs
@@ -464,6 +517,14 @@ async function handleRolePropertyDelta(
     return;
   }
 
+  const valuesToProject = d.deltaType === 'UploadFile' ? d.values : propertyValues;
+  if (valuesToProject.length > 1) {
+    throw new Error(
+      `Cannot project multi-valued property "${d.property}" to scalar SQL columns`,
+    );
+  }
+  const rawValue = valuesToProject[0] ?? null;
+
   for (const { table, col } of matches) {
     // Determine how to identify the row to update:
     //
@@ -484,7 +545,6 @@ async function handleRolePropertyDelta(
     switch (d.deltaType) {
       case 'AddProperty':
       case 'SetProperty': {
-        const rawValue = d.values.length > 0 ? d.values[0] : null;
         const value = coerceValue(rawValue, col.type);
         logger.debug(
           `RolePropertyDelta: UPDATE ${table.name}.${col.name} for ${isFlattened ? 'filler' : 'row'} "${rowId}" → ${JSON.stringify(value)}`,
@@ -498,13 +558,11 @@ async function handleRolePropertyDelta(
       }
       case 'RemoveProperty':
       case 'DeleteProperty':
-        logger.debug(
-          `RolePropertyDelta: SET NULL ${table.name}.${col.name} for ${isFlattened ? 'filler' : 'row'} "${rowId}"`,
-        );
+        logger.debug(`RolePropertyDelta: UPDATE ${table.name}.${col.name} for ${isFlattened ? 'filler' : 'row'} "${rowId}" → ${JSON.stringify(rawValue)}`);
         if (isFlattened) {
-          await db.updateRowByFillerId(table.name, rowId, { [col.name]: null });
+          await db.updateRowByFillerId(table.name, rowId, { [col.name]: rawValue });
         } else {
-          await db.updateRow(table.name, rowId, { [col.name]: null });
+          await db.updateRow(table.name, rowId, { [col.name]: rawValue });
         }
         break;
 

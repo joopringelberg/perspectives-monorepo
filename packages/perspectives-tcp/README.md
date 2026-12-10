@@ -4,6 +4,159 @@
 
 The TCP is a Node.js server application that receives Perspectives transactions over RabbitMQ (AMQP) and stores the data in a relational database. The resulting database can be queried with any standard reporting tool (Power BI, Metabase, Grafana, etc.).
 
+> **Compatibility:** The TCP can now decrypt current encrypted transaction
+> envelopes and validate supported delta metadata. It applies supported
+> projections atomically per message, tracks resource versions, and applies
+> property checkpoints and subsequent property operations to its best-effort
+> projection. It does not authenticate supplied checkpoint evidence or provide
+> PDR-equivalent replication.
+
+## Modern transaction migration
+
+### History
+
+Before this migration work, the latest package change in the monorepo history
+was
+[`ec78d505`](https://github.com/joopringelberg/perspectives-monorepo/commit/ec78d50551669f7819ca8a0afbfc118350ffb5dd)
+on 2026-09-04 (UTC); it added `transportKey` to the TCP's public-key type,
+but did not implement decryption. The latest processor change was
+[`869ebbaf`](https://github.com/joopringelberg/perspectives-monorepo/commit/869ebbaf38)
+on 2026-04-07, excluding view-only filler-chain columns from property updates.
+The later [`b8b48afe`](https://github.com/joopringelberg/perspectives-monorepo/commit/b8b48afec35b516b44ee77846e77521bff8c5f4d)
+on that date added SQL schema migration.
+
+Since then, the PDR introduced encrypted AMQP payloads
+([`21f62845`](https://github.com/joopringelberg/perspectives-monorepo/commit/21f62845f6)),
+delta versioning ([`656d6b61`](https://github.com/joopringelberg/perspectives-monorepo/commit/656d6b6105)),
+signed property checkpoints ([`87d5451f`](https://github.com/joopringelberg/perspectives-monorepo/commit/87d5451faf)),
+and format 5, provenance and universe epochs
+([`69f74c05`](https://github.com/joopringelberg/perspectives-monorepo/commit/69f74c05db3f0899812e50322efa21329eabcb12)).
+Subsequent work added signed reader/transaction metadata, stricter replay and
+property authority bundles. The current protocol and receiver rules are
+described in [delta ordering](../perspectives-core/docsources/delta-ordering.md).
+
+### Compatibility and trust boundary
+
+* The PDR sends an `EncryptedTransactionForPeer`, not the plaintext
+  `TransactionForPeer` assumed by [`tcp.ts`](src/tcp.ts). It encrypts the
+  serialized transaction using AES-GCM and wraps the content key for each
+  recipient using RSA-OAEP. A recipient without a transport public key is
+  omitted from delivery ([sender](../perspectives-core/src/core/sync/deltas.purs),
+  [crypto](../perspectives-core/src/core/authentication/authenticate.js)).
+  Each TCP has a distinct Onlooker/User transport identity. Configure its
+  unschemed identifier as `transport.recipientId`; the responsible operator
+  must make the matching transport public key visible to senders through the
+  applicable model perspectives. A queue CUID alone is not sufficient.
+* The TCP reads the corresponding private RSA JWK from `transport.privateKeyFiles`.
+  Paths are resolved relative to the config file. Keep the file owner-readable
+  only and out of version control. The operator provisions the matching public
+  JWK on the Onlooker identity. During rotation, add the new private-key file
+  while retaining old keys until messages encrypted to the old public key are
+  no longer in flight. Configure the active `universeEpoch` and `causalEpoch`;
+  messages from other epochs are rejected.
+* The decrypted envelope includes `universeEpoch` and `causalEpoch`. Ordinary
+  deltas use format 5 with an explicit `deltaFamily`, signed universe and reader
+  markers, resource versions, and role causal metadata. The TCP checks supported
+  families, reader versions and epoch markers, and removes type-version suffixes
+  before matching configured tables; for ordinary deltas it also checks that
+  the causal actor identifier matches the declared author field. It validates
+  required family fields, operation variants and checkpoint structure, without
+  authenticating supplied evidence. Format-3 property checkpoints establish
+  the supplied property state, which later add/remove operations update. The TCP trusts
+  the supplied transaction state rather than relying on independent
+  verification of delta signatures, checkpoint certificates/winners, or
+  property authorization evidence. The optional `verifySignatures` setting can
+  check supplied signatures, but does not establish publisher identity or
+  change this trust contract. Structural and protocol validation remains
+  necessary so malformed or unsupported data is rejected rather than
+  misinterpreted. See
+  [versioned deltas](../perspectives-core/src/core/sync/versionedDelta.purs)
+  and [the receiver algorithm](../perspectives-core/docsources/delta-ordering.md#42-processing-sequence).
+* [`processTransaction`](src/transaction/processor.ts) rejects malformed or
+  unsupported deltas. SQL writes for a delivered message are applied in one
+  database transaction; a failure rolls the projection back and nacks the
+  AMQP message without requeue. Set `rabbitmq.deadLetterExchange` to retain
+  rejected messages (and optionally set `deadLetterRoutingKey`). This does not
+  make message delivery and SQL persistence distributed-transaction atomic.
+* The TCP is deliberately a **best-effort projection** of received data, not a
+  PDR replica: it does not request history or reconstruct data missed before it
+  started or while it was unavailable. The SQL output represents received
+  claims, not independently authorized or complete Universe state.
+* The TCP keeps an internal `perspectives_tcp_resource_versions` table and
+  tracks the highest projected version and known property values per universe
+  epoch and resource key. Startup adds the nullable `property_values` column to
+  an existing versions table.
+  Message processing is serialized within one process. Run only one TCP
+  consumer against a given projection database; this local serialization is
+  not a distributed lock. Version filtering prevents straightforward duplicate
+  and stale redelivery, but does not implement PDR conflict resolution, detect
+  every missing version, or recover messages that never reached the TCP.
+* The TCP accepts the data publishers send; it does not enforce PDR property
+  authorization. It may therefore ignore **property authorization provenance**
+  and authority evidence for reporting. In a PDR, the signed witness and associated
+  construction/binding evidence participate in authorization
+  ([authorization](../perspectives-core/src/core/typeChecking/authorization.purs),
+  [evidence collection](../perspectives-core/src/core/sync/deltas.purs)).
+  Sender-side filtering still determines what the TCP receives. The TCP must
+  not remove or rewrite provenance or authority evidence in sender output:
+  provenance is inside the signed delta, and the same records may be needed by
+  PDR peers.
+* Ignoring provenance is not a substitute for transport protection,
+  publisher authentication, or access control. Under the agreed
+  gullible-receiver contract, the TCP accepts supplied publisher claims and
+  does not establish publisher identity; transport encryption only protects
+  delivery to the intended recipient. Restrict broker access and treat SQL
+  rows as unverified claims. The optional `verifySignatures` setting is not an
+  identity or authorization boundary. Protect the TCP private key, broker,
+  reporting database and logs.
+
+### Implementation status and remaining work
+
+1. **Provision and decrypt (implemented).** Configure the Onlooker identifier,
+   expected epochs and one or more RSA private JWK files. The TCP decrypts the
+   AES-GCM/RSA-OAEP envelope, checks matching outer/inner metadata and epochs,
+   and ignores encrypted history requests. Retaining previous private keys
+   supports in-flight messages during operator-managed rotation.
+2. **Validate protocol structure (implemented for supported families).** The parser requires
+   current format/family markers, supported reader versions, matching universe
+   and causal epochs, resource metadata, a structurally valid causal stamp,
+   required family fields and supported operations. Checkpoint markers are
+   checked structurally, but supplied winner/signature evidence is not
+   independently verified. Unsupported or malformed data is rejected rather
+   than silently misinterpreted.
+3. **Apply the trust contract (documented).** The TCP intentionally accepts
+   publisher claims and does not authenticate publisher identity or enforce
+   PDR property authorization. Correct projection does not depend on
+   independent verification of delta signatures, checkpoint certificates or
+   winners, or property authorization evidence. Restrict broker access and
+   treat SQL rows as unverified claims.
+4. **Build the best-effort projection (partially implemented).** The TCP maps
+   configured delta operations into SQL, persists the highest projected
+   resource version and current property value sets, skips duplicates/stale
+   versions, and applies each message atomically. A format-3 checkpoint replaces
+   the known property state; subsequent add/remove/delete operations update
+   that state. Configured SQL columns are scalar: a multi-valued property that
+   matches a column is rejected instead of being silently truncated. Message
+   handling is serialized within one TCP process. This does not provide
+   distributed locking, PDR conflict resolution, or complete gap detection. Do
+   not claim PDR convergence, full history, or repair of data not delivered.
+5. **Make failures observable (partially implemented).** SQL failures roll
+   back the message's database transaction and propagate to AMQP rejection
+   without requeue. Configure `rabbitmq.deadLetterExchange` to retain rejected
+   messages. Message delivery and SQL persistence are not a distributed
+   transaction, so crash windows and poison-message operations still need
+   explicit handling.
+6. **Test projection against the PDR (partially implemented).** The built-in Node tests
+   cover envelope decryption, epoch checks, rotation fallback, history-request
+   handling, basic delta parsing, SQL rollback, and duplicate/stale resource
+   versions. A fixture generated by the PDR's property-history compaction
+   verifies that supplied checkpoint state is projected and subsequent
+   remove/add operations update it correctly. Add fixtures for other
+   delta-family variants and test
+   missing-version handling and restart/redelivery behavior. Checkpoint tests
+   verify projection semantics, not certificates or winner authenticity.
+   Compare only the documented best-effort projection, not full replica state.
+
 ---
 
 ## Architecture
@@ -11,7 +164,7 @@ The TCP is a Node.js server application that receives Perspectives transactions 
 ```
 Perspectives peers
       │
-      │  TransactionForPeer (JSON / AMQP)
+      │  EncryptedTransactionForPeer (JSON / AMQP)
       ▼
  RabbitMQ broker  ──────────────────────────────►  Dead Letter Exchange
       │                                             (rejected messages)
@@ -88,6 +241,12 @@ Copy `config.example.json` to `config.json` and edit it:
 ```jsonc
 {
   "cuid": "YOUR_TCP_CUID",           // queue in RabbitMQ that the TCP reads from
+  "transport": {
+    "recipientId": "YOUR_ONLOOKER_USER_GUID",
+    "universeEpoch": "perspectives-universe-2",
+    "causalEpoch": "perspectives-causal-1",
+    "privateKeyFiles": ["./keys/tcp-transport-private.jwk"]
+  },
 
   "rabbitmq": {
     "url": "amqp://user:pass@host:5672/mycontexts",
@@ -113,11 +272,17 @@ Copy `config.example.json` to `config.json` and edit it:
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `cuid` | ✓ | CUID that identifies the secret queue this TCP reads from. It is NOT the identifier that peers use to send messages to; the mapping between the two is set up by BrokerServices. |
+| `cuid` | ✓ | CUID used for the broker queue and routing key. |
+| `transport.recipientId` | ✓ | Unshemed Onlooker/User GUID used to find the wrapped content key. |
+| `transport.universeEpoch` | ✓ | Expected current PDR universe epoch; messages with another epoch are rejected. |
+| `transport.causalEpoch` | ✓ | Expected current PDR causal epoch; messages with another epoch are rejected. |
+| `transport.privateKeyFiles` | ✓ | Owner-only JSON RSA private JWK file paths. Keep previous files during key rotation. |
 | `rabbitmq.url` | ✓ | AMQP connection URL (`amqp[s]://user:pass@host:port/vhost`) |
 | `rabbitmq.exchange` | | Topic exchange name. Default: `amq.topic` |
 | `rabbitmq.queue` | | Queue name. Default: `cuid` |
 | `rabbitmq.routingKey` | | Routing key. Default: `cuid` |
+| `rabbitmq.deadLetterExchange` | | Exchange for messages rejected without requeue; the exchange must already exist. Existing queues must be migrated to matching dead-letter arguments before enabling this option. |
+| `rabbitmq.deadLetterRoutingKey` | | Optional routing key for dead-lettered messages; requires `deadLetterExchange`. |
 | `rabbitmq.prefetch` | | Consumer prefetch count. Default: `10` |
 | `rabbitmq.reconnectDelayMs` | | Reconnect delay in ms. Default: `5000` |
 | `database.client` | ✓ | Knex client name (see table above) |
@@ -172,8 +337,8 @@ perspectives-tcp --schema --config ./stadskamer.json
 | `ContextDelta (MoveRoleInstancesToAnotherContext)` | UPDATE `context_id` |
 | `RoleBindingDelta (SetFirstBinding / ReplaceBinding)` | UPDATE `filler_id` |
 | `RoleBindingDelta (RemoveBinding)` | SET `filler_id = NULL` |
-| `RolePropertyDelta (AddProperty / SetProperty)` | UPDATE column |
-| `RolePropertyDelta (RemoveProperty / DeleteProperty)` | SET column to NULL |
+| `RolePropertyDelta (AddProperty / SetProperty)` | Update tracked state; project its scalar value |
+| `RolePropertyDelta (RemoveProperty / DeleteProperty)` | Remove from tracked state; project remaining scalar value or NULL |
 | `RolePropertyDelta (UploadFile)` | UPDATE column with file path/URL |
 
 ---

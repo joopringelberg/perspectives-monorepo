@@ -19,6 +19,10 @@
 // ---------------------------------------------------------------------------
 
 export interface TransactionForPeer {
+  /** Perspectives Universe epoch; current peers require an exact match. */
+  universeEpoch: string;
+  /** Causal ordering epoch for this transaction. */
+  causalEpoch: string;
   /** The PerspectivesUser who authored this transaction */
   author: string;
   /** The PerspectivesSystem context instance of the author */
@@ -61,6 +65,13 @@ export interface PublicKeyInfo {
 export interface DeltaRecord {
   /** The user role that authored this delta */
   subject: string;
+  /** Type family discriminator carried by current deltas. */
+  deltaFamily: DeltaKind;
+  /** Delta wire format and minimum compatible reader version. */
+  deltaFormatVersion: number;
+  minReaderVersion: number;
+  /** Perspectives Universe in which this delta was signed. */
+  universeEpoch: string;
   /** Resource identifier used for deterministic ordering */
   resourceKey: string;
   /** Monotonically increasing version counter for the resource */
@@ -90,7 +101,8 @@ export type UniverseRoleDeltaType =
   | 'ConstructExternalRole'
   | 'RemoveRoleInstance'
   | 'RemoveUnboundExternalRoleInstance'
-  | 'RemoveExternalRoleInstance';
+  | 'RemoveExternalRoleInstance'
+  | 'RetractRoleInstance';
 
 export interface UniverseRoleDelta extends DeltaRecord {
   /** Context instance that owns the role */
@@ -171,9 +183,22 @@ export interface RolePropertyDelta extends DeltaRecord {
   roleType: string;
   /** Fully-qualified type URI of the property */
   property: string;
-  /** New values (empty for RemoveProperty / DeleteProperty) */
+  /** Values to set/add/remove; DeleteProperty ignores this array. */
   values: string[];
+  /** Signed instance-level authorization witness; retained but not enforced by the TCP. */
+  provenance?: PropertyProvenance | null;
+  /** Compacted property history marker; projection does not authenticate it. */
+  historyCheckpoint?: Record<string, unknown>;
   deltaType: RolePropertyDeltaType;
+}
+
+export interface PropertyProvenance {
+  subjectInstance: string;
+  subjectInstanceType: string;
+  evaluationContext: string;
+  evaluationContextType: string;
+  objectInstance: string;
+  objectInstanceType: string;
 }
 
 // ---------------------------------------------------------------------------

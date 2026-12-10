@@ -4,8 +4,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // END LICENSE
 
+import { createHash } from 'crypto';
 import knex, { Knex } from 'knex';
-import { DatabaseConfig, TableConfig, ColumnConfig } from '../config';
+import {
+  DatabaseConfig,
+  TableConfig,
+  ColumnConfig,
+  TCP_RESOURCE_VERSIONS_TABLE,
+} from '../config';
 import { DatabaseAdapter, primaryKeyColumn } from './adapter';
 import { logger } from '../logger';
 
@@ -23,14 +29,108 @@ import { logger } from '../logger';
  */
 export class KnexAdapter implements DatabaseAdapter {
   private db: Knex;
+  private config: DatabaseConfig;
 
-  constructor(config: DatabaseConfig) {
-    this.db = knex({
-      client: config.client,
-      connection: config.connection,
-      searchPath: config.searchPath,
-      useNullAsDefault: true, // required for SQLite
-    } as Knex.Config);
+  constructor(config: DatabaseConfig, transaction?: Knex.Transaction) {
+    this.config = config;
+    this.db =
+      transaction ??
+      knex({
+        client: config.client,
+        connection: config.connection,
+        searchPath: config.searchPath,
+        useNullAsDefault: true, // required for SQLite
+      } as Knex.Config);
+  }
+
+  async transaction<T>(
+    work: (transaction: DatabaseAdapter) => Promise<T>,
+  ): Promise<T> {
+    return this.db.transaction(async (trx) =>
+      work(new KnexAdapter(this.config, trx)),
+    );
+  }
+
+  async getResourceVersion(resourceKey: string): Promise<number | null> {
+    const hash = hashResourceKey(resourceKey);
+    const row = await this.db(TCP_RESOURCE_VERSIONS_TABLE)
+      .where({ resource_key_hash: hash })
+      .first();
+    if (!row) return null;
+    if (row.resource_key !== resourceKey) {
+      throw new Error('Resource-key hash collision in TCP projection state');
+    }
+    const version = Number(row.resource_version);
+    if (!Number.isSafeInteger(version) || version < 0) {
+      throw new Error('Invalid resource version in TCP projection state');
+    }
+    return version;
+  }
+
+  async setResourceVersion(resourceKey: string, version: number): Promise<void> {
+    if (!Number.isSafeInteger(version) || version < 0) {
+      throw new Error('Cannot persist an invalid TCP resource version');
+    }
+    const hash = hashResourceKey(resourceKey);
+    const existing = await this.db(TCP_RESOURCE_VERSIONS_TABLE)
+      .where({ resource_key_hash: hash })
+      .first();
+    if (existing) {
+      if (existing.resource_key !== resourceKey) {
+        throw new Error('Resource-key hash collision in TCP projection state');
+      }
+      if (Number(existing.resource_version) < version) {
+        await this.db(TCP_RESOURCE_VERSIONS_TABLE)
+          .where({ resource_key_hash: hash })
+          .update({ resource_version: version });
+      }
+      return;
+    }
+    await this.db(TCP_RESOURCE_VERSIONS_TABLE).insert({
+      resource_key_hash: hash,
+      resource_key: resourceKey,
+      resource_version: version,
+    });
+  }
+
+  async getPropertyValues(resourceKey: string): Promise<string[] | null> {
+    const hash = hashResourceKey(resourceKey);
+    const row = await this.db(TCP_RESOURCE_VERSIONS_TABLE)
+      .where({ resource_key_hash: hash })
+      .first();
+    if (!row) return null;
+    if (row.resource_key !== resourceKey) {
+      throw new Error('Resource-key hash collision in TCP projection state');
+    }
+    if (row.property_values === null || row.property_values === undefined) {
+      return null;
+    }
+    let values: unknown;
+    try {
+      values = JSON.parse(row.property_values as string) as unknown;
+    } catch {
+      throw new Error('Invalid property values in TCP projection state');
+    }
+    if (!Array.isArray(values) || !values.every((value) => typeof value === 'string')) {
+      throw new Error('Invalid property values in TCP projection state');
+    }
+    return values;
+  }
+
+  async setPropertyValues(resourceKey: string, values: string[]): Promise<void> {
+    if (!values.every((value) => typeof value === 'string')) {
+      throw new Error('Cannot persist invalid TCP property values');
+    }
+    const hash = hashResourceKey(resourceKey);
+    const existing = await this.db(TCP_RESOURCE_VERSIONS_TABLE)
+      .where({ resource_key_hash: hash })
+      .first();
+    if (!existing || existing.resource_key !== resourceKey) {
+      throw new Error('Missing or conflicting resource version for TCP property state');
+    }
+    await this.db(TCP_RESOURCE_VERSIONS_TABLE)
+      .where({ resource_key_hash: hash })
+      .update({ property_values: JSON.stringify(values) });
   }
 
   // -------------------------------------------------------------------------
@@ -61,6 +161,19 @@ export class KnexAdapter implements DatabaseAdapter {
           }
         }
       }
+    }
+
+    if (!(await this.db.schema.hasTable(TCP_RESOURCE_VERSIONS_TABLE))) {
+      await this.db.schema.createTable(TCP_RESOURCE_VERSIONS_TABLE, (table) => {
+        table.string('resource_key_hash', 64).primary();
+        table.text('resource_key').notNullable();
+        table.integer('resource_version').notNullable();
+        table.text('property_values').nullable();
+      });
+    } else if (!(await this.db.schema.hasColumn(TCP_RESOURCE_VERSIONS_TABLE, 'property_values'))) {
+      await this.db.schema.alterTable(TCP_RESOURCE_VERSIONS_TABLE, (table) => {
+        table.text('property_values').nullable();
+      });
     }
 
     // Pass 2: add foreign key constraints now that all tables exist
@@ -218,6 +331,10 @@ export class KnexAdapter implements DatabaseAdapter {
 // ---------------------------------------------------------------------------
 // Helper – detect unique-constraint errors across database backends
 // ---------------------------------------------------------------------------
+
+function hashResourceKey(resourceKey: string): string {
+  return createHash('sha256').update(resourceKey, 'utf8').digest('hex');
+}
 
 function isUniqueConstraintError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;

@@ -70,7 +70,14 @@ export class AMQPClient {
   // -------------------------------------------------------------------------
 
   private async connect(): Promise<void> {
-    const { url, exchange = 'amq.topic', prefetch = 10, reconnectDelayMs = 5000 } = this.config;
+    const {
+      url,
+      exchange = 'amq.topic',
+      prefetch = 10,
+      reconnectDelayMs = 5000,
+      deadLetterExchange,
+      deadLetterRoutingKey,
+    } = this.config;
     const queueName = this.config.queue ?? this.cuid;
     const routingKey = this.config.routingKey ?? this.cuid;
 
@@ -98,8 +105,20 @@ export class AMQPClient {
         this.channel = ch;
         await ch.prefetch(prefetch);
 
-        // Assert a durable queue named after the TCP's CUID
-        await ch.assertQueue(queueName, { durable: true });
+        // Assert a durable queue named after the TCP's CUID. Existing queues
+        // must already have matching dead-letter arguments when configured.
+        const queueOptions = deadLetterExchange
+          ? {
+              durable: true,
+              arguments: {
+                'x-dead-letter-exchange': deadLetterExchange,
+                ...(deadLetterRoutingKey
+                  ? { 'x-dead-letter-routing-key': deadLetterRoutingKey }
+                  : {}),
+              },
+            }
+          : { durable: true };
+        await ch.assertQueue(queueName, queueOptions);
 
         // Bind to the topic exchange (the RabbitMQ STOMP plugin routes Perspectives
         // transactions to `amq.topic` with the recipient's CUID as routing key)
