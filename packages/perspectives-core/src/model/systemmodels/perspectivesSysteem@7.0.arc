@@ -1124,7 +1124,7 @@ domain model://perspectives.domains#System@7.0
       
       property Name = binder Manifests >> LocalModelName >>= first
         readableName
-      property Description (mandatory, String)
+      property Description (String)
       property IsLibrary (mandatory, Boolean)
       property IsSystemModel (Boolean)
       -- The value of this property will be set automatically by the Couchdb:VersionedModelManifest$Author.
@@ -1146,7 +1146,7 @@ domain model://perspectives.domains#System@7.0
     external
       property ModelName (functional) = binder Versions >> context >> extern >> binder Manifests >> LocalModelName
       property ShouldNotBeRemoved (functional) = binder Versions >> context >> extern >> ModelManifest$External$IsSystemModel
-      property Description (mandatory, String)
+      property Description (String)
         minLength = 81
       -- Notice that we have to register the DomeinFileName on the context role in the collection (ModelManifest$Versions),
       -- to serve in the pattern that creates a DNS URI, so it can be a public resource.
