@@ -17,7 +17,7 @@ import Decacheable (decache)
 import Effect (Effect)
 import Effect.Aff.AVar (new)
 import Effect.Aff.Class (liftAff)
-import Perspectives.Persistence.API (deleteDatabase, getDocument, withDatabase)
+import Perspectives.Persistence.API (deleteDatabase, documentsInDatabase, getDocument, withDatabase)
 import Foreign.Object (insert)
 import Perspectives.Checking.PropertyProvenance (findPropertyProvenance)
 import Perspectives.CoreTypes ((##=))
@@ -181,6 +181,14 @@ theSuite = suite "Public versioned manifest creation" do
           liftAff $ equal 1 $ length $ filter isKeyWrite expanded
           values <- identity ##= getProperty prepared.property
           liftAff $ equal prepared.values values
+          beforeReplay <- documentsInDatabase name false
+          for_ [ 1, 2 ] \_ -> do
+            runSterileTransaction $ expandDeltas prepared.packet database >>= executeDeltas
+            saveMarkedResources
+          afterReplay <- documentsInDatabase name false
+          liftAff $ equal
+            (map (\row -> { id: row.id, revision: row.value.rev }) beforeReplay.rows)
+            (map (\row -> { id: row.id, revision: row.value.rev }) afterReplay.rows)
           deleteDatabase name
   where
   signed = SignedDelta { author: PerspectivesUser "alice", encryptedDelta: "", signature: Nothing }

@@ -31,7 +31,7 @@
 -- | The two binding-changing functions recompute the special `isMe` property (a Boolean value indicating whether the role represents the user).
 -- | The context-changing functions recompute the special `me` role (it is the role instance that represents the user).
 -- | IMPORTANT: the functions that change the context never save nor cache the role instances that are involved in the
--- | change.
+-- | change, except to persist newly constructed roles on adding their membership.
 
 module Perspectives.Assignment.Update where
 
@@ -63,6 +63,7 @@ import Perspectives.Checking.PropertyProvenance (findPropertyProvenance, verbsFo
 import Perspectives.CollectAffectedContexts (aisInPropertyDelta, usersWithPerspectiveOnRoleInstance)
 import Perspectives.ContextAndRole (addRol_property, changeContext_me, changeContext_preferredUserRoleType, context_pspType, context_rolInContext, deleteRol_property, modifyContext_rolInContext, popContext_state, popRol_state, pushContext_state, pushRol_state, removeRol_property, rol_context, rol_pspType, setRol_property)
 import Perspectives.CoreTypes (class Persistent, InformedAssumption(..), LogLevel(..), LogTopic(..), MonadPerspectives, MonadPerspectivesTransaction, Updater, (###=), (##=), (##>), (##>>))
+import Perspectives.Couchdb.Revision (rev)
 import Perspectives.Deltas (addCorrelationIdentifiersToTransactie, addDelta)
 import Perspectives.DependencyTracking.Array.Trans (runArrayT)
 import Perspectives.DependencyTracking.Dependency (findContextStateRequests, findMeRequests, findPropertyRequests, findRoleRequests, findRoleStateRequests)
@@ -125,8 +126,8 @@ setPreferredUserRoleType contextId userRoleTypes = (lift $ try $ getPerspectCont
 type RoleUpdater = ContextInstance -> EnumeratedRoleType -> (Updater (Array RoleInstance))
 
 -- | Modifies the context instance by adding the given role instance.
--- | If the rolInstance is part of the context before the operation, this is a no-op without any effects.
--- | PERSISTENCE of the context instance and of the role instance (a ContextDelta is added and saved).
+-- | Existing linked membership is a no-op, except to persist a newly constructed role.
+-- | PERSISTENCE of changed context membership and newly constructed roles.
 -- | SYNCHRONISATION by ContextDelta and UniverseRoleDelta.
 -- | RULE TRIGGERING
 -- | QUERY UPDATES
@@ -139,15 +140,14 @@ addRoleInstanceToContext contextId rolName (Tuple roleId receivedDelta) = do
       \(pe :: PerspectContext) -> do
         unlinked <- lift $ isUnlinked_ rolName
         (lift $ try $ getPerspectRol roleId) >>= handlePerspectRolError "addRoleInstancesToContext2"
-          \(role :: PerspectRol) ->
+          \(role :: PerspectRol) -> do
+            when (isNothing $ rev role) $ void $ lift $ saveEntiteit_ roleId role
             -- Do not add a roleinstance a second time.
             -- For linked roles, check if the role is already in the context.
             -- For unlinked roles, always process (idempotent operations).
-            if unlinked then do
-              void $ lift $ saveEntiteit_ roleId role
-              f role pe unlinked
+            if unlinked then f role pe unlinked
             else (lift $ context_rolInContext pe rolName) >>= \(Tuple _ roles) ->
-              if isJust $ elemIndex roleId roles then void $ lift $ saveEntiteit_ roleId role
+              if isJust $ elemIndex roleId roles then pure unit
               else f role pe unlinked
 
   where

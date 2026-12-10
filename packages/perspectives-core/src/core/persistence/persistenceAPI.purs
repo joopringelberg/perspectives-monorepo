@@ -226,7 +226,10 @@ withDatabaseConnector dbName fun = do
         pure db
       Just db -> pure db
 
--- | Ensure that a remote database exists. For local/IndexedDB, this is a no-op.
+foreign import ensureDatabaseInfoImpl :: PouchdbDatabase -> EffectFnAff Foreign
+
+-- | Check a remote database once per connector, rechecking after an HTTP 404.
+-- | For local/IndexedDB, this is a no-op.
 ensureDatabaseExists :: forall f. DatabaseName -> MonadPouchdb f Unit
 ensureDatabaseExists dbName = do
   let isUrl = startsWithDatabaseEndpoint dbName
@@ -245,7 +248,7 @@ ensureDatabaseExists dbName = do
       Just db -> do
         infoOk <- catchError
           do
-            _ <- liftAff $ fromEffectFnAff $ databaseInfoImpl db
+            _ <- liftAff $ fromEffectFnAff $ ensureDatabaseInfoImpl db
             pure true
           \e -> do
             ({ status } :: PouchError) <- parsePouchError "databaseInfo" dbUrl e
@@ -256,7 +259,7 @@ ensureDatabaseExists dbName = do
         else do
           -- Try to create and then re-probe once.
           createRemoteDatabaseIfMissing dbUrl
-          _ <- liftAff $ fromEffectFnAff $ databaseInfoImpl db
+          _ <- liftAff $ fromEffectFnAff $ ensureDatabaseInfoImpl db
           pure unit
 
 -----------------------------------------------------------

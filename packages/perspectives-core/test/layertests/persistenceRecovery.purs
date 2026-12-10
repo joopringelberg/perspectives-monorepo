@@ -22,7 +22,7 @@ import Decacheable (decache)
 import Effect (Effect)
 import Effect.Aff (Aff, Milliseconds(..), bracket, delay, error, forkAff, killFiber, message, try)
 import Effect.Aff.Class (liftAff)
-import Effect.Aff.Compat (fromEffectFnAff)
+import Effect.Aff.Compat (EffectFnAff, fromEffectFnAff)
 import Effect.Class (liftEffect)
 import Foreign.Object (insert, lookup, singleton)
 import Main (forkReferentialIntegrityFixer)
@@ -35,11 +35,11 @@ import Perspectives.InstanceRepresentation (PerspectContext(..), PerspectRol(..)
 import Perspectives.Instances.CreateRole (constructEmptyRole)
 import Perspectives.ModelDependencies (sysUser)
 import Perspectives.Parsing.Arc.PhaseThree (trueCondition)
-import Perspectives.Persistence.API (addDocument, addDocumentImpl, deleteDatabase, getDocumentWithConflictsImpl, withDatabase, withForce)
+import Perspectives.Persistence.API (addDocument, addDocumentImpl, databaseInfo, deleteDatabase, getDocument, getDocumentWithConflictsImpl, withDatabase, withDatabaseConnector, withForce)
 import Perspectives.Persistence.DeltaStore (getDeltasForResource, storeDeltaFromSignedDelta)
 import Perspectives.Persistence.RunEffectAff (runEffectFnAff3)
 import Perspectives.Persistence.Types (PouchdbDatabase, runMonadPouchdb, withoutResourceRepair)
-import Perspectives.Persistent (entitiesDatabaseName, forceSaveRole, getPerspectContext, getPerspectRol, removeEntiteit, saveEntiteit_, saveMarkedResources)
+import Perspectives.Persistent (entitiesDatabaseName, forceSaveRole, getPerspectContext, getPerspectRol, removeEntiteit, saveEntiteit_, saveMarkedPublicResources, saveMarkedResources)
 import Perspectives.PerspectivesState (getMissingResource)
 import Perspectives.Query.QueryTypes (Calculation(..), Domain(..), RoleInContext(..))
 import Perspectives.ReferentialIntegrity (fixReferences)
@@ -56,6 +56,7 @@ import Perspectives.RunMonadPerspectivesTransaction (computeStateEvaluations, ru
 import Perspectives.RunPerspectives (runPerspectivesWithState, runPerspectivesWithoutCouchdb)
 import Perspectives.ScheduledAssignment (StateEvaluation(..))
 import Perspectives.Sync.InvertedQueryResult (InvertedQueryResult(..))
+import Perspectives.Sync.Transaction (Transaction(..))
 import Perspectives.StrippedDelta (stripResourceSchemes)
 import Perspectives.Sync.VersionedDelta (signVersionedDelta)
 import Perspectives.TypesForDeltas (ContextDelta(..), ContextDeltaType(..), UniverseRoleDelta(..), UniverseRoleDeltaType(..))
@@ -68,41 +69,222 @@ import Test.Unit.Main (runTest)
 
 foreign import recoveringDatabase :: Effect { database :: PouchdbDatabase, allowWrites :: Effect Unit }
 
+foreign import remoteDatabase
+  :: EffectFnAff
+       { url :: String
+       , counts :: Effect { checks :: Int, creates :: Int, reads :: Int, writes :: Int }
+       , removeDatabase :: Effect Unit
+       , close :: EffectFnAff Unit
+       }
+
 main :: Effect Unit
 main = runTest theSuite
 
 theSuite :: TestSuite
 theSuite = suite "Persistence recovery" do
-  for_ [ false, true ] \unlinked ->
-    test ("adding a role to a public context only schedules a context save when linked: unlinked=" <> show unlinked) $
-      Verification.withSigningFixture true \_ -> do
+  for_ [ "persisted", "pending", "new", "absent" ] \mode ->
+    test ("repeated publication cache invalidation makes no HTTP requests: " <> mode) $
+      bracket (fromEffectFnAff remoteDatabase) (\server -> fromEffectFnAff server.close) \server ->
+        runPerspectivesWithoutCouchdb ("publication-decache-" <> mode) do
+          let
+            database = server.url <> "regression/"
+            contextId = ContextInstance $ "pub:" <> publicDatabase <> "#context"
+            roleId = RoleInstance $ "pub:" <> publicDatabase <> "#role"
+            context = PerspectContext defaultContextRecord { _id = "context", id = contextId }
+            role = PerspectRol defaultRolRecord { _id = "role", id = roleId, context = contextId }
+          withDatabaseConnector database \db ->
+            modify \s -> s { databases = insert publicDatabase db s.databases }
+          when (mode == "persisted" || mode == "pending") do
+            void $ saveEntiteit_ contextId context
+            void $ saveEntiteit_ roleId role
+            saveMarkedResources
+          when (mode == "pending") do
+            void $ saveEntiteit_ contextId context
+            void $ saveEntiteit_ roleId role
+          when (mode == "new") do
+            void $ cacheEntity contextId context
+            void $ cacheEntity roleId role
+          before <- liftEffect server.counts
+          for_ [ 1, 2, 3, 4, 5 ] \_ -> do
+            decache contextId
+            decache roleId
+          after <- liftEffect server.counts
+          cachedContext <- tryReadEntiteitFromCache contextId
+          cachedRole <- tryReadEntiteitFromCache roleId
+          pending <- gets _.entitiesToBeStored
+          liftAff do
+            equal before after
+            equal (mode == "pending" || mode == "new") (isJust cachedContext)
+            equal (mode == "pending" || mode == "new") (isJust cachedRole)
+            equal (mode == "pending") $ elem (Ctxt contextId) pending
+            equal (mode == "pending") $ elem (Rle roleId) pending
+
+  test "publication refetches peer-updated contexts and roles only when next accessed" $
+    bracket (fromEffectFnAff remoteDatabase) (\server -> fromEffectFnAff server.close) \server ->
+      runPerspectivesWithoutCouchdb "publication-decache-refresh" do
         let
-          publicContextId = ContextInstance "pub:cw_membership_regression#service"
-          newRoleId = RoleInstance "def:#new-membership"
-        original <- lift do
-          EnumeratedRole roleType <- getEnumeratedRole Binding.visibleType
-          void $ cacheInDomeinFile Binding.visibleType $ EnumeratedRole roleType { unlinked = unlinked }
-          PerspectContext context <- getPerspectContext Binding.contextId
-          let publicContext = PerspectContext context { id = publicContextId, _id = "service" }
-          void $ cacheEntity publicContextId publicContext
-          pure publicContext
-        void $ constructEmptyRole publicContextId Binding.visibleType 0 newRoleId
-        lift $ modify \state -> state { entitiesToBeStored = [] }
-        addRoleInstanceToContext publicContextId Binding.visibleType (Tuple newRoleId Nothing)
-        pending <- lift $ gets _.entitiesToBeStored
-        actual <- lift $ getPerspectContext publicContextId
-        history <- lift $ getDeltasForResource (unwrap newRoleId)
+          database = server.url <> "regression/"
+          contextId = ContextInstance $ "pub:" <> publicDatabase <> "#context"
+          roleId = RoleInstance $ "pub:" <> publicDatabase <> "#role"
+          context = PerspectContext defaultContextRecord { _id = "context", id = contextId }
+          role = PerspectRol defaultRolRecord { _id = "role", id = roleId, context = contextId }
+        withDatabaseConnector database \db ->
+          modify \s -> s { databases = insert publicDatabase db s.databases }
+        void $ saveEntiteit_ contextId context
+        void $ saveEntiteit_ roleId role
+        saveMarkedResources
+        PerspectContext storedContext <- getPerspectContext contextId
+        PerspectRol storedRole <- getPerspectRol roleId
+        contextRevision <- addDocument database (PerspectContext storedContext { displayName = "Changed by peer" }) "context"
+        roleRevision <- addDocument database (PerspectRol storedRole { occurrence = 42 }) "role"
+        before <- liftEffect server.counts
+        decache contextId
+        decache roleId
+        afterInvalidation <- liftEffect server.counts
+        freshContext <- getPerspectContext contextId
+        freshRole <- getPerspectRol roleId
+        _ <- getPerspectContext contextId
+        _ <- getPerspectRol roleId
+        afterReads <- liftEffect server.counts
         liftAff do
-          equal (not unlinked) $ elem (Ctxt publicContextId) pending
-          equal 2 $ length history
-          equal (not unlinked) $ elem newRoleId
-            $ fromMaybe []
-            $ lookup (unwrap Binding.visibleType) (unwrap actual).rolInContext
-          if unlinked then do
-            equal (unwrap original).rolInContext (unwrap actual).rolInContext
-            equal (unwrap original).me (unwrap actual).me
-            assert "The unlinked role must still be scheduled for persistence" $ elem (Rle newRoleId) pending
-          else pure unit
+          equal before afterInvalidation
+          equal (before.reads + 2) afterReads.reads
+          equal contextRevision (rev freshContext)
+          equal roleRevision (rev freshRole)
+          equal "Changed by peer" (unwrap freshContext).displayName
+          equal 42 (unwrap freshRole).occurrence
+
+  for_ [ false, true ] \prefixed -> do
+    test ("checks remote existence once across concurrent opens, reads and writes: prefixed=" <> show prefixed) $
+      bracket (fromEffectFnAff remoteDatabase) (\server -> fromEffectFnAff server.close) \server ->
+        runMonadPouchdb "test" "test" (PerspectivesUser "test") "test" (if prefixed then Just server.url else Nothing) do
+          let database = if prefixed then "regression" else server.url <> "regression/"
+          withDatabaseConnector database (const $ pure unit)
+          void $ parTraverse (\_ -> withDatabase database $ const $ pure unit) [ 1, 2, 3 ]
+          first <- addDocument database role "manifest"
+          readBack <- getDocument database "manifest"
+          second <- addDocument database (changeRevision first role) "manifest"
+          saved <- getDocument database "manifest"
+          counts <- liftEffect server.counts
+          liftAff do
+            equal first (rev (readBack :: PerspectRol))
+            equal (Just "2-saved") second
+            equal second (rev (saved :: PerspectRol))
+            equal { checks: 1, creates: 0, reads: 2, writes: 2 } counts
+          info <- databaseInfo database
+          afterInfo <- liftEffect server.counts
+          liftAff do
+            equal 1 info.doc_count
+            equal 2 afterInfo.checks
+
+    test ("recreates a deleted remote database and clears stale revisions: prefixed=" <> show prefixed) $
+      bracket (fromEffectFnAff remoteDatabase) (\server -> fromEffectFnAff server.close) \server ->
+        runMonadPouchdb "test" "test" (PerspectivesUser "test") "test" (if prefixed then Just server.url else Nothing) do
+          let database = if prefixed then "regression" else server.url <> "regression/"
+          first <- addDocument database role "manifest"
+          liftEffect server.removeDatabase
+          recreated <- addDocument database (changeRevision first role) "manifest"
+          saved <- getDocument database "manifest"
+          counts <- liftEffect server.counts
+          liftAff do
+            equal (Just "1-saved") recreated
+            equal recreated (rev (saved :: PerspectRol))
+            equal roleId (unwrap saved).id
+            equal 1 counts.creates
+            equal 3 counts.writes
+
+  for_ [ false, true ] \unlinked ->
+    test ("replaying persisted public membership produces no PUTs: unlinked=" <> show unlinked) $
+      bracket (fromEffectFnAff remoteDatabase) (\server -> fromEffectFnAff server.close) \server ->
+        Verification.withSigningFixture true \_ -> do
+          let
+            publicContextId = ContextInstance $ "pub:" <> publicDatabase <> "#context"
+            publicRoleId = RoleInstance $ "pub:" <> publicDatabase <> "#role"
+          lift do
+            withDatabaseConnector (server.url <> "regression/") \db ->
+              modify \s -> s { databases = insert publicDatabase db s.databases }
+            EnumeratedRole roleType <- getEnumeratedRole Binding.visibleType
+            void $ cacheInDomeinFile Binding.visibleType $ EnumeratedRole roleType { unlinked = unlinked }
+            PerspectContext context <- getPerspectContext Binding.contextId
+            PerspectRol role <- getPerspectRol Binding.visibleId
+            void $ saveEntiteit_ publicContextId $ PerspectContext context
+              { id = publicContextId
+              , _id = "context"
+              , rolInContext = singleton (unwrap Binding.visibleType) (if unlinked then [] else [ publicRoleId ])
+              }
+            void $ saveEntiteit_ publicRoleId $ PerspectRol role
+              { id = publicRoleId, _id = "role", context = publicContextId, isMe = false }
+            saveMarkedPublicResources
+          modify \(Transaction transaction) -> Transaction transaction { isExecutingIncomingDeltas = true }
+          before <- lift $ liftEffect server.counts
+          for_ [ 1, 2, 3 ] \_ -> do
+            addRoleInstanceToContext publicContextId Binding.visibleType $
+              Tuple publicRoleId (Just $ Binding.signed $ unwrap $ Binding.membershipDelta Binding.visibleId)
+            lift saveMarkedPublicResources
+          after <- lift $ liftEffect server.counts
+          pending <- lift $ gets _.entitiesToBeStored
+          liftAff do
+            equal 2 before.writes
+            equal before.writes after.writes
+            assert "Unchanged membership must not queue a context save" $ not $ elem (Ctxt publicContextId) pending
+            assert "Unchanged membership must not queue a role save" $ not $ elem (Rle publicRoleId) pending
+          changed <- lift do
+            PerspectRol current <- getPerspectRol publicRoleId
+            saveEntiteit_ publicRoleId $ PerspectRol current { occurrence = current.occurrence + 1 }
+          addRoleInstanceToContext publicContextId Binding.visibleType $
+            Tuple publicRoleId (Just $ Binding.signed $ unwrap $ Binding.membershipDelta Binding.visibleId)
+          stillPending <- lift $ gets _.entitiesToBeStored
+          liftAff $ assert "Membership replay must preserve a pending role change" $ elem (Rle publicRoleId) stillPending
+          lift saveMarkedPublicResources
+          saved <- lift $ getDocument publicDatabase "role"
+          afterChange <- lift $ liftEffect server.counts
+          liftAff do
+            equal (before.writes + 1) afterChange.writes
+            equal (unwrap changed).occurrence (unwrap (saved :: PerspectRol)).occurrence
+
+  for_
+    [ { unlinked: false, existingMembership: false }
+    , { unlinked: true, existingMembership: false }
+    , { unlinked: false, existingMembership: true }
+    ]
+    \{ unlinked, existingMembership } ->
+      test ("persists a new role without rewriting unchanged public membership: unlinked=" <> show unlinked <> ", existing=" <> show existingMembership) $
+        Verification.withSigningFixture true \_ -> do
+          let
+            publicContextId = ContextInstance "pub:cw_membership_regression#service"
+            newRoleId = RoleInstance "def:#new-membership"
+          original <- lift do
+            EnumeratedRole roleType <- getEnumeratedRole Binding.visibleType
+            void $ cacheInDomeinFile Binding.visibleType $ EnumeratedRole roleType { unlinked = unlinked }
+            PerspectContext context <- getPerspectContext Binding.contextId
+            let
+              publicContext = PerspectContext context
+                { id = publicContextId
+                , _id = "service"
+                , rolInContext =
+                    if existingMembership then singleton (unwrap Binding.visibleType) [ newRoleId ]
+                    else context.rolInContext
+                }
+            void $ cacheEntity publicContextId publicContext
+            pure publicContext
+          void $ constructEmptyRole publicContextId Binding.visibleType 0 newRoleId
+          lift $ modify \state -> state { entitiesToBeStored = [] }
+          addRoleInstanceToContext publicContextId Binding.visibleType (Tuple newRoleId Nothing)
+          pending <- lift $ gets _.entitiesToBeStored
+          actual <- lift $ getPerspectContext publicContextId
+          history <- lift $ getDeltasForResource (unwrap newRoleId)
+          liftAff do
+            equal (not unlinked && not existingMembership) $ elem (Ctxt publicContextId) pending
+            equal (if existingMembership then 1 else 2) $ length history
+            equal (not unlinked) $ elem newRoleId
+              $ fromMaybe []
+              $ lookup (unwrap Binding.visibleType) (unwrap actual).rolInContext
+            assert "A newly constructed role must be scheduled for persistence" $ elem (Rle newRoleId) pending
+            if unlinked then do
+              equal (unwrap original).rolInContext (unwrap actual).rolInContext
+              equal (unwrap original).me (unwrap actual).me
+              assert "The unlinked role must still be scheduled for persistence" $ elem (Rle newRoleId) pending
+            else pure unit
 
   test "restores a role from retained construction history and emits its navigation warning" $ withinRepairTimeout $
     Verification.withSigningFixture true \_ -> do

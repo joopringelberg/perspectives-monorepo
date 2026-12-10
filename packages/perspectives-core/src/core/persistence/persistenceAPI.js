@@ -15,6 +15,10 @@
 
 // And yet this works as well. Shoot me.
 import PouchDB from "pouchdb-browser";
+// Resolved from output/Perspectives.Persistence.API/foreign.js after compilation.
+import { ensureDatabaseInfoImpl, withDatabaseInfoCache } from "../../src/core/persistence/databaseInfo.js";
+
+export { ensureDatabaseInfoImpl };
 
 function convertPouchError( originalE )
 {
@@ -86,26 +90,28 @@ export function basicAuthenticationHeader(username)
 
 export function createDatabaseImpl( databaseName )
 {
-  return new PouchDB( 
+  return withDatabaseInfoCache(fetch => new PouchDB(
     databaseName
     // NOTE. We have to decide in coding time whether to include the browser or the Node version.
     // Node doesn't know fetch.
     // Outcomment when running Node!
-    , {fetch: captureFetch, skip_setup: true}
-    );
+    , {fetch, skip_setup: true}
+    ), captureFetch);
 }
 
 export function createRemoteDatabaseImpl( databaseName, couchdbUrl )
 {
-  var P = PouchDB.defaults(
+  return withDatabaseInfoCache(fetch => {
+    var P = PouchDB.defaults(
     { prefix: couchdbUrl
     // NOTE. We have to decide in coding time whether to include the browser or the Node version.
     // Node doesn't know fetch.
     // Outcomment when running Node!
-    , fetch: captureFetch
+    , fetch
     , skip_setup: true
     });
-  return new P(databaseName);
+    return new P(databaseName);
+  }, captureFetch);
 }
 
 export function deleteDatabaseImpl ( database ) {

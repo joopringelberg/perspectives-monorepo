@@ -241,18 +241,34 @@ step 2 and refuses non-local routing. It does not write an output snapshot.
 Database-info requests preserve HTTP errors (notably 401 and 404) rather than
 decoding CouchDB error bodies as database metadata. Database-creation PUT requests
 also preserve authentication failures so login and retry can run. Cached
-connectors recheck existence after cleanup has deleted the physical database.
+connectors share and cache a successful existence check instead of probing the
+database root before every document operation. Any HTTP 404 invalidates that
+connector's check, so the next operation rechecks existence and can recreate a
+database deleted during cleanup. Failed checks are not cached, and explicit
+database-info requests always fetch current metadata. Replacing a connector
+(including after credential changes) starts with an unchecked connector.
 Stale document revisions are
 updated against the current winning revision, without forced writes that create
 revision branches. Failed background saves are logged and remain queued for a
 later persistence pass; they are not silently discarded.
 
 Publication refresh also evicts previously persisted instances whose remote
-documents disappeared during cleanup. Otherwise a cached public context can
+documents disappeared during cleanup. Invalidation uses the cached revision as
+evidence of prior persistence, without fetching the remote document. Repeated
+delta references to an already evicted resource therefore make no network
+requests; the resource is fetched only when replay actually needs it.
+Otherwise a cached public context can
 suppress its creation delta even though CouchDB no longer contains it. Pending
 saves and genuinely new, unpersisted instances remain cached. This is important
 for versioned manifests: publishing their external properties does not itself
 rewrite their context document.
+
+Membership replay does not queue unchanged, previously persisted roles for
+saving. Existing linked memberships are no-ops; unlinked memberships still run
+their synchronization and query processing without rewriting the role. Newly
+constructed roles (without a revision) are queued for persistence in both cases,
+including reconstruction when a context already contains the role identifier.
+Changes already queued for saving remain queued.
 
 Persistence recovery regressions run with `pnpm run test:layer2`; the HTTP-status
 helper tests run with `node --test test/databaseInfo.test.mjs`. The separate

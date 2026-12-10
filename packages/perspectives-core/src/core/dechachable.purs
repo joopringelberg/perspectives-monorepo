@@ -27,16 +27,12 @@ import Prelude
 import Control.Monad.AvarMonadAsk (gets)
 import Data.Array (elemIndex)
 import Data.Maybe (Maybe(..), isJust)
-import Data.Newtype (unwrap, wrap)
-import Persistence.Attachment (class Attachment)
 import Perspectives.CoreTypes (class Persistent, MonadPerspectives, ResourceToBeStored, removeInternally, resourceIdToBeStored)
 import Perspectives.Couchdb.Revision (rev)
 import Perspectives.DomeinFile (DomeinFile)
 import Perspectives.InstanceRepresentation (PerspectContext, PerspectRol)
-import Perspectives.Persistence.API (tryGetDocument)
 import Perspectives.Representation.InstanceIdentifiers (ContextInstance, RoleInstance)
 import Perspectives.Representation.Class.Cacheable (tryReadEntiteitFromCache)
-import Perspectives.ResourceIdentifiers (resourceIdentifier2DocLocator)
 import Perspectives.SideCar.PhantomTypedNewtypes (ModelUri, Stable)
 
 class Persistent v i <= Decacheable v i | i -> v, v -> i where
@@ -51,16 +47,14 @@ instance Decacheable PerspectContext ContextInstance where
 instance Decacheable PerspectRol RoleInstance where
   decache dfid = decache_ dfid
 
-decache_ :: forall v i. Attachment v => Decacheable v i => i -> MonadPerspectives Unit
+decache_ :: forall v i. Decacheable v i => i -> MonadPerspectives Unit
 decache_ id = do
-  stored <- entityIsInDatabase id
   pending <- isWaitingToBeSaved (resourceIdToBeStored id)
   if pending then pure unit
-  else if stored then void $ removeInternally id
   else do
     cached <- tryReadEntiteitFromCache id
-    -- A revision without a stored document is stale after database deletion.
-    -- Preserve genuinely new instances, which have not yet been persisted.
+    -- The cached revision proves prior persistence, even after database deletion.
+    -- No remote probe is needed; revisionless instances are still being constructed.
     case cached of
       Just entity | isJust (rev entity) -> void $ removeInternally id
       _ -> pure unit
@@ -69,9 +63,3 @@ isWaitingToBeSaved :: ResourceToBeStored -> MonadPerspectives Boolean
 isWaitingToBeSaved r = do
   (toBeSaved :: Array ResourceToBeStored) <- gets _.entitiesToBeStored
   pure $ isJust $ elemIndex r toBeSaved
-
-entityIsInDatabase :: forall a i. Attachment a => Persistent a i => i -> MonadPerspectives Boolean
-entityIsInDatabase id = do
-  { database, documentName } <- resourceIdentifier2DocLocator (unwrap id)
-  (mdoc :: Maybe a) <- tryGetDocument database documentName
-  pure $ isJust mdoc

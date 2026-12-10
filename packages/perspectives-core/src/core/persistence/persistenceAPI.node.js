@@ -22,6 +22,9 @@ import PouchDBHttpAdapter from "pouchdb-adapter-http";
 import PouchDBMapReduce from "pouchdb-mapreduce";
 import { createRequire } from "module";
 import { dirname } from "path";
+import { ensureDatabaseInfoImpl, withDatabaseInfoCache } from "./databaseInfo.js";
+
+export { ensureDatabaseInfoImpl };
 
 PouchDB.plugin(PouchDBMemoryAdapter);
 PouchDB.plugin(PouchDBHttpAdapter);
@@ -124,25 +127,31 @@ export function createDatabaseImpl( databaseName, username, password )
 {
   if (databaseName.startsWith('http://') || databaseName.startsWith('https://'))
   {
-    var options = { fetch: retryingFetch, skip_setup: true };
+    var options = { skip_setup: true };
     if (username != null && password != null)
     {
       options.auth = { username: username, password: password };
     }
-    return new PouchDB( databaseName, options );
+    return withDatabaseInfoCache(
+      fetch => new PouchDB(databaseName, { ...options, fetch }),
+      retryingFetch
+    );
   }
   return new PouchDB( databaseName, { adapter: 'memory' } );
 }
 
 export function createRemoteDatabaseImpl( databaseName, couchdbUrl, username, password )
 {
-  var options = { prefix: couchdbUrl, fetch: retryingFetch, skip_setup: true };
+  var options = { prefix: couchdbUrl, skip_setup: true };
   if (username != null && password != null)
   {
     options.auth = { username: username, password: password };
   }
   var P = PouchDB.defaults(options);
-  return new P(databaseName);
+  return withDatabaseInfoCache(
+    fetch => new P(databaseName, { fetch }),
+    retryingFetch
+  );
 }
 
 export function deleteDatabaseImpl ( database ) {
