@@ -157,6 +157,120 @@ described in [delta ordering](../perspectives-core/docsources/delta-ordering.md)
    verify projection semantics, not certificates or winner authenticity.
    Compare only the documented best-effort projection, not full replica state.
 
+### What the best-effort projection does not provide (item 4)
+
+The existing projection, version tracking, property-state handling and
+per-message SQL transaction are useful guarantees, but they have limits:
+
+1. **No backfill or history repair.** The TCP never requests missing history
+   from peers. Data that predates its subscription, or otherwise never reaches
+   its queue, is not reconstructed. Downtime alone does not necessarily lose
+   messages: an existing durable queue can retain messages for later delivery,
+   subject to broker durability, retention and publisher settings.
+2. **No complete gap detection.** In
+   [`processTransaction`](src/transaction/processor.ts), the version filter
+   skips versions less than or equal to the highest projected resource
+   version. If version 7 arrives before versions 5 and 6, it does not report
+   those missing versions. If version 6 arrives afterwards, it is skipped
+   even though its changes were never applied. Version tracking is not proof
+   of complete history.
+3. **No PDR conflict resolution.** The TCP does not perform PDR causal merging
+   or checkpoint-winner selection. It accepts supplied checkpoint state and
+   filters operations by resource version. Concurrent or out-of-order
+   deliveries are therefore not guaranteed to converge to the PDR's state.
+4. **No distributed locking.** Serialization protects one TCP process only.
+   Multiple consumers writing to the same projection database can race
+   between reading and updating resource versions. Only one consumer may
+   write to a given projection database.
+5. **Scalar columns only.** A multi-valued property matching a configured
+   column rejects the entire message rather than being truncated. Supporting
+   such properties would require an explicit representation, such as a
+   separate property-values table.
+6. **Received claims, not independently verified state.** Checkpoint evidence
+   and property authorization are not independently authenticated. This is
+   the intentional trust contract described above, not a promise that SQL
+   rows represent authoritative Universe state.
+
+These limitations distinguish the reporting projection from a PDR replica.
+History repair, convergence and independent authorization must not be inferred
+from successful SQL projection.
+
+### Failure recovery: crash windows and poison messages (item 5)
+
+The current [`AMQPClient`](src/amqp/client.ts) first awaits message processing
+(including SQL commit), then acknowledges the message to RabbitMQ:
+
+```text
+process message and commit SQL
+acknowledge delivery to RabbitMQ
+```
+
+Those operations are not one atomic transaction. If the process crashes or the
+connection drops after SQL commit but before the broker receives the
+acknowledgement, RabbitMQ can redeliver an already-committed message. Resource
+versions are intended to suppress duplicate projection, and their updates
+share the SQL transaction with projection writes. This is an existing
+mitigation, but restart/redelivery tests are still needed to verify the
+end-to-end guarantee. If failure occurs before SQL commit, the database
+transaction must roll back and redelivery must be able to apply the message.
+Similarly, a crash before a rejection reaches RabbitMQ can cause a failing
+message to be delivered again.
+
+A **poison message** is one that will keep failing without intervention, for
+example malformed data, an unsupported operation, or a multi-valued property
+mapped to a scalar column. The current error path rejects every failed
+message without requeue to avoid an endless retry loop. This leaves real
+operational gaps:
+
+* **Transient and permanent failures are treated alike.** A temporary database
+  outage rejects a valid message just as a malformed payload does. There is
+  no bounded retry/backoff policy distinguishing these cases.
+* **Retention is optional.** Without a working dead-letter route (configured
+  here or by broker policy), a rejected message can be discarded. The error
+  is logged, but a log is not a retained payload that can be recovered.
+  Configuring an exchange alone is not enough: it needs appropriate queue
+  bindings and retention.
+* **No dedicated operational monitoring.** Error logging exists, but there
+  are no built-in metrics or alerts for dead-letter accumulation, repeated
+  failures or recovery progress.
+* **No built-in replay workflow.** After correcting a schema, configuration
+  or implementation problem, operators have no TCP tooling to inspect and
+  safely replay retained messages. Later projected resource versions may
+  cause replayed older operations to be skipped, so simply resending them is
+  not necessarily a repair.
+
+**Next work package:** address these failure-recovery issues together with
+restart/redelivery and dead-letter tests. This should establish verified
+idempotency across the SQL-commit/AMQP-ack boundary, distinguish retryable
+failures from permanent rejection, and define observable retention and safe
+recovery procedures. The existing rollback, rejection and optional
+dead-letter configuration are foundations, not a complete recovery design.
+
+### Test extensions and their scope (item 6)
+
+The current tests provide useful coverage, including a PDR-generated property
+checkpoint fixture. Further coverage should include:
+
+1. **Other PDR-generated delta-family fixtures:** binding replacement/removal,
+   context moves, role removal variants and external-role construction.
+   Real producer output helps detect protocol drift that hand-written
+   fixtures alone may miss.
+2. **Missing-version and out-of-order delivery:** document the current
+   behavior when version 7 precedes version 6, and test any future gap
+   detection or recovery policy explicitly.
+3. **Restart and redelivery, included in the failure-recovery work:** simulate
+   a commit followed by a lost acknowledgement, restart against persisted
+   state, and verify that redelivery leaves the projection unchanged. Also
+   cover failure before commit and connection loss during acknowledgement.
+4. **Rejection and dead-letter recovery, included in the same work:** verify
+   permanent failures do not loop indefinitely, transient failures follow
+   the chosen retry policy, rejected payloads are retained through a working
+   dead-letter route, and recovery/replay behaves as documented.
+
+These tests must validate the documented best-effort projection and recovery
+contract, not claim equivalence with full PDR replication. Checkpoint
+projection tests do not establish certificate or winner authenticity.
+
 ---
 
 ## Architecture
