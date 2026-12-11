@@ -4,6 +4,7 @@ packages:
   - packages/mycontexts
   - packages/perspectives-apitypes
   - packages/perspectives-core
+  - packages/perspectives-mcp
   - packages/perspectives-highlightjs
   - packages/perspectives-pageworker
   - packages/perspectives-proxy

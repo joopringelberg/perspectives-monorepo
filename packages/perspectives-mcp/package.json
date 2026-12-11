@@ -1,0 +1,29 @@
+{
+  "name": "perspectives-mcp-server",
+  "version": "0.1.0",
+  "description": "Standalone MCP server for ARC modelling with the Perspectives Distributed Runtime",
+  "license": "GPL-3.0-or-later",
+  "author": "Joop Ringelberg",
+  "type": "module",
+  "bin": {
+    "perspectives-mcp": "scripts/mcp-server.mjs"
+  },
+  "files": [
+    "dist/",
+    "scripts/mcp-server.mjs",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm --dir ../perspectives-core run build:mcp",
+    "prepack": "pnpm run build",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "pouchdb-adapter-http": "^9.0.0",
+    "zod": "4.6.7"
+  }
+}
