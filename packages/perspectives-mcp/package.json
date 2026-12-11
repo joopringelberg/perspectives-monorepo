@@ -23,7 +23,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "eventsource": "^2.0.2",
+    "pouchdb-adapter-http": "^9.0.0",
     "zod": "4.6.7"
   }
 }

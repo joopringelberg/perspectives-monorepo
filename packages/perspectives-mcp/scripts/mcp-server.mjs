@@ -4,9 +4,10 @@
 
 import { randomUUID } from "node:crypto";
 import console from "node:console";
+import { realpathSync } from "node:fs";
 import process from "node:process";
 import { Writable } from "node:stream";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -109,6 +110,6 @@ export async function runStdio() {
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   runStdio().catch((error) => { console.error(error); process.exitCode = 1; });
 }
