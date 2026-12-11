@@ -54,26 +54,29 @@ the submitted model. Diagnostics use LSP positions (zero-based); warning positio
 may be unavailable. A failed dependency load is reported as a compiler diagnostic,
 not as evidence that the source is valid.
 
-From the monorepo root, install dependencies and build the Node runtime:
+To build a distributable npm package from the monorepo root:
 
 ```sh
 pnpm install
-pnpm --filter perspectives-core run build:mcp
+pnpm --dir packages/perspectives-mcp pack
 ```
 
-In VS Code, add the following to the workspace's `.vscode/mcp.json`:
+Install the resulting tarball globally on the colleague's machine, then
+configure VS Code to run the installed `perspectives-mcp` command:
 
 ```json
 {
   "servers": {
     "perspectives-pdr": {
       "type": "stdio",
-      "command": "node",
-      "args": ["${workspaceFolder}/packages/perspectives-core/scripts/mcp-server.mjs"]
+      "command": "perspectives-mcp"
     }
   }
 }
 ```
+
+See [`packages/perspectives-mcp/README.md`](../perspectives-mcp/README.md) for
+packaging and installation instructions.
 
 The first tool call starts a separate, isolated PDR using the Node regression-test
 provisioning. It generates fresh signing and transport keypairs and uses in-memory

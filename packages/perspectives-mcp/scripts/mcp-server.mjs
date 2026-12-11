@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // SPDX-FileCopyrightText: 2026 Joop Ringelberg
 // SPDX-License-Identifier: GPL-3.0-or-later
 
