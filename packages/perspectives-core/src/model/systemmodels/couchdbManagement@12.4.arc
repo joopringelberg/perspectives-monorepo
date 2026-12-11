@@ -1414,9 +1414,10 @@ domain model://perspectives.domains#CouchdbManagement@12.4
             row
               markdown <## Translate your model
                         * Adhere to the convention of using English in the model, and use the translation file to translate the model into your own language.
-                        * The `Yaml translation file` is a YAML file that contains all the model's readable names and descriptions.
+                        * The `Yaml translation file` is a YAML file that contains all the model's readable names, descriptions and enumeration values.
                         It is generated automatically when you compile the model.
                         You can download it, edit it in a text editor, and upload it again.
+                        * Translate enumeration values under the property's `enumeration` block without changing their original values.
                         * Take care to preserve the indentation (only use 'soft tabs'. A tab should be two spaces).
                         * To upload your augmented translation, select the `Yaml translation file` control and press enter. Then upload your file.
                       >

@@ -61,8 +61,8 @@ import Perspectives.DomeinCache (AttachmentFiles)
 import Perspectives.Extern.Parsing (combineUploadAttachments)
 import Perspectives.CoreTypes (TranslationTable(..), Translations(..))
 import Perspectives.DomeinFile (DomeinFile(..), DomeinFileRecord)
-import Perspectives.ModelTranslation (augmentModelTranslation, generateFirstTranslation, generateTranslationTable, parseTranslation_pass1, qualifyModelTranslation, translateTypeString, translationOf, writeTranslationYaml)
-import Perspectives.ModelTranslation.Representation (ActionsPerStateTranslation(..), ActionsTranslation(..), ContextTranslation(..), ContextsTranslation(..), MarkdownsTranslation(..), ModelTranslation(..), NotificationsTranslation(..), PropertiesTranslation(..), RoleTranslation(..), RolesTranslation(..), TitlesTranslation(..))
+import Perspectives.ModelTranslation (augmentModelTranslation, enumerationTranslationKey, generateFirstTranslation, generateTranslationTable, parseTranslation_pass1, qualifyModelTranslation, translateTypeString, translationOf, translationOfEnumeration, writeTranslationYaml)
+import Perspectives.ModelTranslation.Representation (ActionsPerStateTranslation(..), ActionsTranslation(..), ContextTranslation(..), ContextsTranslation(..), EnumerationTranslations(..), MarkdownsTranslation(..), ModelTranslation(..), NotificationsTranslation(..), PropertiesTranslation(..), PropertyTranslation(..), RoleTranslation(..), RolesTranslation(..), TitlesTranslation(..))
 import Perspectives.Parsing.Arc (domain) as ARC
 import Perspectives.Parsing.Arc.IndentParser (runIndentParser)
 import Perspectives.Parsing.Arc.PhaseThree (phaseThree)
@@ -157,6 +157,11 @@ structuralYaml =
             Nickname:
               translations:
                 nl: Bijnaam
+              enumeration:
+                "n/a":
+                  translations:
+                    orig: "n/a"
+                    nl: Niet beschikbaar
           actions:
             model://example.org#TestTranslation$Outer$Manager:
               MakeThing:
@@ -187,6 +192,11 @@ structuralYaml =
                 Label:
                   translations:
                     nl: Etiket
+                  enumeration:
+                    "n/a":
+                      translations:
+                        orig: "n/a"
+                        nl: Onbekend
   roles:
     Admin:
       translations:
@@ -227,7 +237,11 @@ trickyModel withTranslations = ModelTranslation
   , contexts: Nothing
   , roles: Just $ RolesTranslation $ singleton (q "Admin") $ RoleTranslation
       { translations: tr [ Tuple "nl" "Beheerder: hoofd", Tuple "en" "# not a comment" ]
-      , properties: PropertiesTranslation $ singleton (q "Admin$Nickname") (tr [ Tuple "nl" "Bijnaam: kort" ])
+      , properties: PropertiesTranslation $ singleton (q "Admin$Nickname") $ PropertyTranslation
+          { translations: tr [ Tuple "nl" "Bijnaam: kort" ]
+          , enumeration: EnumerationTranslations $ fromFoldable $
+              trickyTexts <#> \value -> Tuple value (tr [ Tuple "nl" ("Enum " <> value) ])
+          }
       , actions: ActionsPerStateTranslation empty
       , notifications: NotificationsTranslation $ fromFoldable (trickyTexts <#> \t -> Tuple t (tr [ Tuple "nl" ("NL " <> t) ]))
       , markdowns: MarkdownsTranslation $ fromFoldable (trickyMarkdowns <#> \t -> Tuple t (tr [ Tuple "nl" t ]))
@@ -260,6 +274,8 @@ testModelSource =
     context Inners (relational) filledBy Inner
     user Manager
       property Nickname (String)
+      property Weekday (String)
+        enumeration = ("Monday", "Tuesday")
       perspective on Things
         only (Create)
         props (Label) verbs (Consult)
@@ -326,6 +342,8 @@ theSuite = suite "Perspectives.ModelTranslation" do
           , Tuple "Outer filled" "Buiten gevuld"
           , Tuple (q "Outer$Manager") "Beheerder"
           , Tuple (q "Outer$Manager$Nickname") "Bijnaam"
+          , Tuple (enumerationTranslationKey (q "Outer$Manager$Nickname") "n/a") "Niet beschikbaar"
+          , Tuple (enumerationTranslationKey (q "Outer$Inner$Item$Label") "n/a") "Onbekend"
           , Tuple (q "Outer$Manager$MakeThing") "Maak ding"
           , Tuple "Outer screen" "Buitenscherm"
           , Tuple (q "Outer$Things") "Dingen"
@@ -353,6 +371,7 @@ theSuite = suite "Perspectives.ModelTranslation" do
       equal (Just "# not a comment") (lookupTranslation (q "Admin") "en" table)
       equal (Just "Bijnaam: kort") (lookupTranslation (q "Admin$Nickname") "nl" table)
       for_ trickyTexts \t -> do
+        equal (Just ("Enum " <> t)) (lookupTranslation (enumerationTranslationKey (q "Admin$Nickname") t) "nl" table)
         equal (Just t) (lookupTranslation t "orig" table)
         equal (Just ("NL " <> t)) (lookupTranslation t "nl" table)
         equal (Just ("Title " <> t)) (lookupTranslation ("Title " <> t) "orig" table)
@@ -473,6 +492,44 @@ theSuite = suite "Perspectives.ModelTranslation" do
           [ q "Outer$Manager$ClearName", q "Outer$Manager$ContextLevel", q "Outer$Manager$MakeThing" ]
           (sort $ actionNames manager)
 
+    test "Enumeration values are generated and survive a YAML round trip" do
+      mt <- firstTranslationOfTestModel
+      case managerOf mt of
+        Nothing -> assert "Expected the Manager role" false
+        Just (RoleTranslation { properties: PropertiesTranslation props }) ->
+          case lookup (q "Outer$Manager$Weekday") props of
+            Nothing -> assert "Expected the Weekday property translation" false
+            Just (PropertyTranslation { enumeration: EnumerationTranslations values }) ->
+              equal [ "Monday", "Tuesday" ] (sort $ keys values)
+      table <- roundTrip mt
+      for_ [ "Monday", "Tuesday" ] \value -> do
+        let key = enumerationTranslationKey (q "Outer$Manager$Weekday") value
+        equal (Just value) (lookupTranslation key "orig" table)
+        equal (Just "MISSING nl") (lookupTranslation key "nl" table)
+
+    test "Existing enumeration translations survive model translation augmentation" do
+      existing <- yamlToTable
+        """model://example.org#TestTranslation:
+  version: "1.0"
+  contexts:
+    Outer:
+      users:
+        Manager:
+          properties:
+            Weekday:
+              translations: {}
+              enumeration:
+                Monday:
+                  translations:
+                    orig: Monday
+                    nl: Maandag
+"""
+      mt <- firstTranslationOfTestModel
+      augmented <- roundTrip (augmentModelTranslation existing mt)
+      equal
+        (Just "Maandag")
+        (lookupTranslation (enumerationTranslationKey (q "Outer$Manager$Weekday") "Monday") "nl" augmented)
+
     test "Context notifications on entry and on exit are both listed" do
       mt <- firstTranslationOfTestModel
       case outerOf mt of
@@ -545,6 +602,7 @@ theSuite = suite "Perspectives.ModelTranslation" do
           [ Tuple (q "Outer") (Translations $ fromFoldable [ Tuple "nl" "Buiten", Tuple "en" "Outer" ])
           , Tuple (q "Outer$Things") (Translations $ fromFoldable [ Tuple "nl" "MISSING nl" ])
           , Tuple (q "Outer$Report") (Translations $ fromFoldable [ Tuple "en" "Report MISSING items" ])
+          , Tuple (enumerationTranslationKey (q "Outer$Manager$Weekday") "Monday") (Translations $ fromFoldable [ Tuple "nl" "Maandag", Tuple "en" "Monday" ])
           ]
       results <- runP do
         setTranslationTable ns table
@@ -554,10 +612,12 @@ theSuite = suite "Perspectives.ModelTranslation" do
         c <- translationOf ns (q "Outer$Unknown")
         d <- translateTypeString (q "Outer$External")
         e <- translateTypeString "model://other.org#Other$Thing"
+        h <- translationOfEnumeration (q "Outer$Manager$Weekday") "Monday"
+        i <- translationOfEnumeration (q "Outer$Manager$Weekday") "Tuesday"
         setCurrentLanguage "en"
         f <- translationOf ns (q "Outer$Report")
         g <- translationOf ns (q "Outer$Inner")
-        pure [ a, b, c, d, e, f, g ]
+        pure [ a, b, c, d, e, f, g, h, i ]
       equal
         [ "Buiten"
         , q "Outer$Things"
@@ -566,6 +626,8 @@ theSuite = suite "Perspectives.ModelTranslation" do
         , "model://other.org#Other$Thing"
         , "Report MISSING items"
         , q "Outer$Inner"
+        , "Maandag"
+        , "Tuesday"
         ]
         results
 

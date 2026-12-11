@@ -99,6 +99,7 @@ type PropertyFacets =
   , pattern :: Maybe { regex :: String, label :: String }
   , whiteSpace :: Maybe String
   , enumeration :: Maybe (Array String)
+  , enumerationLabels :: Maybe (Array String)
   , maxInclusive :: Maybe String
   , maxExclusive :: Maybe String
   , minInclusive :: Maybe String
