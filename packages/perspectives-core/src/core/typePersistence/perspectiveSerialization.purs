@@ -49,6 +49,7 @@ import Perspectives.Instances.Combinators (closure_)
 import Perspectives.Instances.Me (isMe)
 import Perspectives.Instances.ObjectGetters (binding, binding_, context, contextType, contextType_, getActiveRoleStates, getActiveStates, roleType_)
 import Perspectives.Instances.Values (parseNumber)
+import Perspectives.ModelTranslation (translationOfEnumeration)
 import Perspectives.ModelDependencies (perspectivesUsersCancelled, roleWithId)
 import Perspectives.Names (findIndexedContextName)
 import Perspectives.Parsing.Arc.AST (PropertyFacet(..))
@@ -420,53 +421,66 @@ makeSerialisedProperty pt = do
     isCalculated <- PROP.isCalculated propType
     range <- PROP.range propType
     displayName <- translateType pt
+    let propertyId = unwrap $ identifier propType
+    constrainingFacets <- serialisePropertyFacets propertyId $ PROP.constrainingFacets propType
     pure
-      { id: unwrap $ identifier propType
+      { id: propertyId
       , displayName
       , isFunctional
       , isMandatory
       , isCalculated
       , range: show range
-      , constrainingFacets: serialisePropertyFacets $ PROP.constrainingFacets propType
+      , constrainingFacets
       }
 
-  serialisePropertyFacets :: Array PropertyFacet -> PropertyFacets
-  serialisePropertyFacets facets = foldl
-    ( \pr facet -> case facet of
-        MinLength x -> pr { minLength = Just x }
-        MaxLength x -> pr { maxLength = Just x }
-        Pattern s label -> pr { pattern = Just $ { regex: show s, label } }
-        WhiteSpace r -> pr { whiteSpace = Just $ show r }
-        Enumeration items -> pr { enumeration = Just items }
-        MaxInclusive s -> pr { maxInclusive = Just s }
-        MinInclusive s -> pr { minInclusive = Just s }
-        MaxExclusive s -> pr { maxExclusive = Just s }
-        MinExclusive s -> pr { minExclusive = Just s }
-        TotalDigits i -> pr { totalDigits = Just i }
-        FractionDigits i -> pr { fractionDigits = Just i }
-        MessageProperty -> pr { isMessageProperty = true }
-        MediaProperty -> pr { isMediaProperty = true }
-        ReadableNameProperty -> pr { isReadableNameProperty = true }
-        SettingProperty -> pr { isSettingProperty = true }
+  serialisePropertyFacets :: String -> Array PropertyFacet -> MonadPerspectives PropertyFacets
+  serialisePropertyFacets propertyId facets = do
+    let
+      enumerationValues = foldl
+        ( \values facet -> case facet of
+            Enumeration items -> items
+            _ -> values
+        )
+        []
+        facets
+    enumerationLabels <- traverse (translationOfEnumeration propertyId) enumerationValues
+    pure $ foldl
+      ( \pr facet -> case facet of
+          MinLength x -> pr { minLength = Just x }
+          MaxLength x -> pr { maxLength = Just x }
+          Pattern s label -> pr { pattern = Just $ { regex: show s, label } }
+          WhiteSpace r -> pr { whiteSpace = Just $ show r }
+          Enumeration items -> pr { enumeration = Just items }
+          MaxInclusive s -> pr { maxInclusive = Just s }
+          MinInclusive s -> pr { minInclusive = Just s }
+          MaxExclusive s -> pr { maxExclusive = Just s }
+          MinExclusive s -> pr { minExclusive = Just s }
+          TotalDigits i -> pr { totalDigits = Just i }
+          FractionDigits i -> pr { fractionDigits = Just i }
+          MessageProperty -> pr { isMessageProperty = true }
+          MediaProperty -> pr { isMediaProperty = true }
+          ReadableNameProperty -> pr { isReadableNameProperty = true }
+          SettingProperty -> pr { isSettingProperty = true }
 
-    )
-    { minLength: Nothing
-    , maxLength: Nothing
-    , pattern: Nothing
-    , whiteSpace: Nothing
-    , enumeration: Nothing
-    , maxInclusive: Nothing
-    , maxExclusive: Nothing
-    , minInclusive: Nothing
-    , minExclusive: Nothing
-    , totalDigits: Nothing
-    , fractionDigits: Nothing
-    , isMessageProperty: false
-    , isMediaProperty: false
-    , isReadableNameProperty: false
-    , isSettingProperty: false
-    }
-    facets
+      )
+      { minLength: Nothing
+      , maxLength: Nothing
+      , pattern: Nothing
+      , whiteSpace: Nothing
+      , enumeration: Nothing
+      , enumerationLabels: if null enumerationValues then Nothing else Just enumerationLabels
+      , maxInclusive: Nothing
+      , maxExclusive: Nothing
+      , minInclusive: Nothing
+      , minExclusive: Nothing
+      , totalDigits: Nothing
+      , fractionDigits: Nothing
+      , isMessageProperty: false
+      , isMediaProperty: false
+      , isReadableNameProperty: false
+      , isSettingProperty: false
+      }
+      facets
 
 -----------------------------------------------------------------------------------------
 -- INSTANCES

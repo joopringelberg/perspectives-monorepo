@@ -1,6 +1,6 @@
 # Model Translation
 
-This chapter describes how the PDR translates the names and texts of a model (type names, action names, notifications, screen titles and markdown) into the language of the end user. It covers the data structures, the YAML file that a modeller edits, how that file is turned into a lookup table, and how the table is used at runtime.
+This chapter describes how the PDR translates the names and texts of a model (type names, action names, enumeration values, notifications, screen titles and markdown) into the language of the end user. It covers the data structures, the YAML file that a modeller edits, how that file is turned into a lookup table, and how the table is used at runtime.
 
 Source modules:
 
@@ -24,11 +24,12 @@ By convention a model is written in English. Before a string from the model is s
 }
 ```
 
-There are two kinds of keys:
+There are three kinds of keys:
 
 | Key | Used for |
 |---|---|
 | Fully qualified (Stable) type identifier | contexts, roles (enumerated and calculated), properties (enumerated and calculated), actions, indexed context names. The external role of a context is translated as the context itself. |
+| Composite enumeration key | Enumeration labels, derived from the property's Stable identifier and original value, so equal literals on different properties can have different translations. |
 | The original text | notifications, screen titles, and constant markdown texts. These entries also hold the original text under the key `orig`. |
 
 The table is stored as the attachment `translationtable.json` of the DomeinFile document of each model version (next to `storedQueries.json` and `stableIdMapping.json`).
@@ -53,6 +54,16 @@ model://perspectives.domains#xyfxpg3lzq:
               translations:
                 en: "User name"
                 nl: "Gebruikersnaam"
+            Weekday:
+              translations:
+                en: "Weekday"
+                nl: "Weekdag"
+              enumeration:
+                Monday:
+                  translations:
+                    orig: "Monday"
+                    en: "Monday"
+                    nl: "Maandag"
 ```
 
 ---
@@ -70,7 +81,9 @@ ContextTranslation { translations, external :: RoleTranslation, users, things, c
                      contexts :: ContextsTranslation, notifications, indexedName :: Maybe IndexedContextNameTranslation }
 RolesTranslation     Object RoleTranslation               -- key: role name
 RoleTranslation    { translations, properties, actions :: ActionsPerStateTranslation, notifications, markdowns, titles }
-PropertiesTranslation      Object Translations            -- key: property name
+PropertiesTranslation      Object PropertyTranslation     -- key: property name
+PropertyTranslation      { translations :: Translations, enumeration :: EnumerationTranslations }
+EnumerationTranslations   Object Translations             -- key: original enumeration value
 ActionsPerStateTranslation Object ActionsTranslation      -- key: state identifier
 ActionsTranslation         Object Translations            -- key: action name
 NotificationsTranslation / MarkdownsTranslation / TitlesTranslation
@@ -101,6 +114,7 @@ The **namespace** of a `ModelTranslation` is the Stable model URI (`model://pers
 | `users` / `things` / `contextroles: R` in context `C` | `<C>$R` |
 | `roles: R` (top level: roles of the domain context) | `<namespace>$R` |
 | `properties: P` of role `R` | `<R>$P` |
+| `properties: P: enumeration: V` | `<P>` is qualified as above; `V` remains the original literal |
 | `external: properties: P` of context `C` | `<C>$External$P` |
 | `actions: <state>: A` of role `R` | `<R>$A` (the state key is kept in full) |
 | `indexedName: name: N` | `N` (already fully qualified) |
@@ -174,7 +188,8 @@ The model is traversed as follows:
 - **Top-level contexts** (contexts whose namespace is the model namespace, excluding the domain context itself) are listed under `contexts`. A context's nested contexts are listed inside it (`translateContext` follows `nestedContexts`, restricted to contexts that are lexically embedded).
 - **Roles of the domain context** are listed under `roles`. The external role of the domain is excluded.
 - The roles of a context are listed under `users`, `things` and `contextroles`. Roles that a context merely acquires from an aspect are not listed, because they are translated in their own model.
-- For each role: its properties, its actions, the notifications of its states, and the markdown texts and titles of the screen it defines.
+- For each role: its properties and enumeration values, its actions, the notifications of its states, and the markdown texts and titles of the screen it defines.
+  - **Enumeration values** come from each property's `enumeration` facet. Their translations are nested under that property in YAML and flattened into the translation table using both the property identifier and the original value.
   - **Actions** come from the role itself (context actions) and from each of its perspectives. They are grouped by state. The actions of all sources in the same state are merged (see the `Semigroup ActionsPerStateTranslation` instance).
   - **Notifications** come from the states of the role (`Orole`/`Srole`), or of the context (`Cnt`), both `notifyOnEntry` and `notifyOnExit`. A sentence that occurs more than once yields a single entry.
   - **Markdown and titles** are collected from the screen whose `ScreenKey` is the lexical context and the role (`collectMarkdowns`, `collectTitles`). Only constant markdown (`MarkDownConstantDef`) is collected.
@@ -221,6 +236,7 @@ Pass 2 (`parseTranslation_pass2`) qualifies all names with the *readable* namesp
 ### 4.2 Lookup
 
 - `translationOf domain text` looks up `text` in the table of `domain` for the current language (`PerspectivesState.currentLanguage`). It returns `text` unchanged if there is no table, no entry, no translation for that language, or if the translation is a `MISSING <lang>` placeholder.
+- `translationOfEnumeration propertyId value` looks up an enumeration label using both the property's Stable identifier and the original value. The serialized property keeps its original enumeration values for storage and supplies separate translated labels to the GUI.
 - `translateTypeString typeName` derives the domain from the type name. For an external role it translates the context type.
 - The class `HumanReadableType` (`humanReadableType.purs`) translates types for the client. If there is no translation, it falls back to the readable local name.
 
@@ -238,6 +254,7 @@ Call sites:
 
 - The domain context itself, its external role, and notifications on the states of the domain context have no place in the YAML file and are therefore not translated.
 - Views and states are not translated (their `readableName` is shown).
+- Existing YAML files without an `enumeration` block remain valid; enumeration labels fall back to their original literals until translated.
 - The same original text (a notification, title or markdown) has a single translation per model, wherever it occurs.
 - `GenerateTranslationTable` uploads the table to the repository only. A running PDR uses the new table after the model has been updated (or the session restarted).
 - Tables produced before markdown normalisation was introduced may contain translations with a single leading space on every continuation line. They still work. When such a translation is written to YAML again, the space is shown as an escaped `\ `.

@@ -58,10 +58,20 @@ newtype TitlesTranslation = TitlesTranslation (Object Translations)
 derive newtype instance WriteForeign TitlesTranslation
 derive newtype instance ReadForeign TitlesTranslation
 
--- The translations of many properties.
--- The keys are the property names; the values are their translations.
-newtype PropertiesTranslation = PropertiesTranslation (Object Translations)
+-- The keys are the property names; each property may also translate its enumeration values.
+newtype PropertiesTranslation = PropertiesTranslation (Object PropertyTranslation)
 
+newtype PropertyTranslation = PropertyTranslation
+  { translations :: Translations
+  , enumeration :: EnumerationTranslations
+  }
+
+newtype EnumerationTranslations = EnumerationTranslations (Object Translations)
+
+derive newtype instance WriteForeign PropertyTranslation
+derive newtype instance ReadForeign PropertyTranslation
+derive newtype instance WriteForeign EnumerationTranslations
+derive newtype instance ReadForeign EnumerationTranslations
 derive newtype instance WriteForeign PropertiesTranslation
 derive newtype instance ReadForeign PropertiesTranslation
 
