@@ -1,0 +1,99 @@
+model://perspectives.domains#n4p1mgpaw0:
+  version: "1.0"
+  contexts:
+    ModelTestGroupApp:
+      translations:
+        nl: "Model Test Groep"
+        en: "Model Test Group"
+      indexedName:
+        name: model://perspectives.domains#ModelTestGroups$MyTestGroupApp
+        translations:
+          nl: "Mijn model test groepen"
+          en: "My model test groups"
+      users:
+        Manager:
+          translations:
+            nl: "Beheerder"
+            en: "Manager"
+          actions:
+            model://perspectives.domains#ModelTestGroups$ModelTestGroupApp:
+              CreateModelTestGroup:
+                translations:
+                  nl: "Maak model test groep"
+                  en: "Create model test group"
+      contextroles:
+        IncomingModelTestGroups:
+          translations:
+            nl: "Binnenkomende model test groepen"
+            en: "Incoming model test groups"
+        ModelTestGroups:
+          translations:
+            nl: "Model test groepen"
+            en: "Model test groups"
+    ModelTestGroup:
+      translations:
+        nl: "Model test groep"
+        en: "Model test group"
+      users:
+        Participants:
+          translations:
+            nl: "Deelnemers"
+            en: "Participants"
+          properties:
+            UpdateModel:
+              translations:
+                nl: "Model bijwerken"
+                en: "Update model"
+          markdowns:
+            0:
+              translations:
+                orig: "### The developer can update your installation\n
+                  By participating in this model group, you grant the developer the right\n
+                  to update the model in your installation at his discretion."
+                nl: "### De ontwikkelaar kan je installatie bijwerken\n
+                  Door deel te nemen aan deze modelgroep geef je de ontwikkelaar het recht\n
+                  om het model in jouw installatie naar eigen inzicht bij te werken."
+                en: "### The developer can update your installation\n
+                  By participating in this model group, you grant the developer the right\n
+                  to update the model in your installation at their discretion."
+        Developer:
+          translations:
+            nl: "Ontwikkelaar"
+            en: "Developer"
+          actions:
+            model://perspectives.domains#ModelTestGroups$ModelTestGroup$Developer:
+              UpdateParticipantsModel:
+                translations:
+                  nl: "Deelnemersmodel bijwerken"
+                  en: "Update participants' model"
+              ResetParticipantState:
+                translations:
+                  nl: "Deelnemersstatus resetten"
+                  en: "Reset participant state"
+              CreateModel:
+                translations:
+                  nl: "Model aanmaken"
+                  en: "Create model"
+          markdowns:
+            0:
+              translations:
+                orig: "### Manage your model test group\n
+                  * Add participants on the left.\n
+                  * [[action: CreateModel|Create a model role first]]\n
+                  * Then copy a **public instance** of a Versions instance in a ModelManifest and fill the new Model role with it.\n
+                  Update the model in your participants installation with the context action [[action: UpdateParticipantsModel| Update model]]."
+                nl: "### Beheer je model test groep\n
+                  * Voeg links deelnemers toe.\n
+                  * [[action: CreateModel|Maak eerst een modelrol aan]]\n
+                  * Kopieer vervolgens een **openbare instantie** van een Versions-instantie in een ModelManifest en vul daarmee de nieuwe Model-rol.\n
+                  Werk het model in de installatie van je deelnemers bij met de contextactie [[action: UpdateParticipantsModel| Model bijwerken]]."
+                en: "### Manage your model test group\n
+                  * Add participants on the left.\n
+                  * [[action: CreateModel|Create a model role first]]\n
+                  * Then copy a **public instance** of a Versions instance into a ModelManifest and fill the new Model role with it.\n
+                  Update the model in your participants' installation using the context action [[action: UpdateParticipantsModel| Update model]]."
+      things:
+        Model:
+          translations:
+            nl: "Model"
+            en: "Model"
