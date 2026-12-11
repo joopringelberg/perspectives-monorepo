@@ -1198,15 +1198,16 @@ domain model://perspectives.domains#CouchdbManagement@12.4
         on entry
           do for Author
             ArcFeedback = "Parsing and compiling the Arc source file for " + VersionedModelURI + "..."
-          do for Author once settled
-            -- If BasedOnVersion is not set, the PDR will generate new CUIDs.
-            ArcFeedback = callExternal p:ParseAndCompileArc( VersionedModelURI, ArcSource, context >> BasedOnVersion >> VersionedModelURI ) returns String
+            MustUpload = false
 
             once settled
-              -- Even though we set LastChangeDT, state ProcessArc is not exited.
-              LastChangeDT = callExternal sensor:ReadSensor( "clock", "now" ) returns DateTime
-              MustUpload = true
-              GenerateYaml = false for context >> Translation
+              -- If BasedOnVersion is not set, the PDR will generate new CUIDs.
+              ArcFeedback = callExternal p:ParseAndCompileArc( VersionedModelURI, ArcSource, context >> BasedOnVersion >> VersionedModelURI ) returns String
+
+              once settled
+                LastChangeDT = callExternal sensor:ReadSensor( "clock", "now" ) returns DateTime
+                MustUpload = true
+                GenerateYaml = false for context >> Translation
 
       state AfterSuccesfulParse = (ArcFeedback matches regexp "^OK") and MustUpload and (IsTheOnlyVersion or (exists context >> BasedOnVersion))
         -- NOTE. This state triggers GenerateYaml.
