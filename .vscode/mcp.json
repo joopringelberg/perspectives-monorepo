@@ -1,5 +1,14 @@
 {
-  "servers": {
-  },
-  "inputs": []
+	"servers": {
+		"perspectives-pdr": {
+			"type": "stdio",
+			"command": "node",
+			"args": [
+				"${workspaceFolder:perspectives-monorepo}/packages/perspectives-core/scripts/mcp-server.mjs"
+			]
+		}
+	},
+	"inputs": [
+
+	]
 }
