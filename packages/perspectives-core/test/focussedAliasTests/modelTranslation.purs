@@ -57,7 +57,8 @@ import Effect.Exception (error, message)
 import Foreign (Foreign, unsafeFromForeign, unsafeToForeign)
 import Foreign.Object (empty, fromFoldable, keys, lookup, singleton, union, values)
 import Data.MediaType (MediaType(..))
-import Perspectives.DomeinCache (AttachmentFiles)
+import Perspectives.Cuid2 (cuid2)
+import Perspectives.DomeinCache (AttachmentFiles, fetchTranslations)
 import Perspectives.Extern.Parsing (combineUploadAttachments)
 import Perspectives.CoreTypes (TranslationTable(..), Translations(..))
 import Perspectives.DomeinFile (DomeinFile(..), DomeinFileRecord)
@@ -68,8 +69,11 @@ import Perspectives.Parsing.Arc.IndentParser (runIndentParser)
 import Perspectives.Parsing.Arc.PhaseThree (phaseThree)
 import Perspectives.Parsing.Arc.PhaseTwo (traverseDomain)
 import Perspectives.Parsing.Arc.PhaseTwoDefs (runPhaseTwo', toStableDomeinFile)
-import Perspectives.PerspectivesState (setCurrentLanguage, setTranslationTable)
-import Perspectives.SideCar.PhantomTypedNewtypes (Readable)
+import Perspectives.Persistence.API (addAttachment, addDocument_, createDatabase, deleteDatabase, toFile)
+import Perspectives.PerspectivesState (removeTranslationTable, setCurrentLanguage, setTranslationTable)
+import Perspectives.ResourceIdentifiers (resourceIdentifier2DocLocator)
+import Perspectives.RunPerspectives (runPerspectivesWithoutCouchdb)
+import Perspectives.SideCar.PhantomTypedNewtypes (ModelUri(..), Readable)
 import Simple.JSON (readJSON, writeJSON)
 import Test.Perspectives.Utils (runP)
 import Test.Unit (TestF, suite, test)
@@ -269,8 +273,12 @@ testModelSource =
           "Leaving # now"
     external
       property Name (String)
+      property Weekday (String)
+        enumeration = ("Maandag", "Dinsdag")
     thing Things (relational)
       property Label (String)
+      property Gemeente (String)
+        enumeration = ("Doetinchem", "Berkelland")
     context Inners (relational) filledBy Inner
     user Manager
       property Nickname (String)
@@ -507,6 +515,15 @@ theSuite = suite "Perspectives.ModelTranslation" do
         equal (Just value) (lookupTranslation key "orig" table)
         equal (Just "MISSING nl") (lookupTranslation key "nl" table)
 
+    test "External and thing enumeration values are generated in their property blocks" do
+      mt <- firstTranslationOfTestModel
+      let yaml = writeTranslationYaml mt
+      assert "Expected the external property in YAML" (contains (Pattern "Weekday:") yaml)
+      assert "Expected the thing property in YAML" (contains (Pattern "Gemeente:") yaml)
+      table <- yamlToTable yaml
+      for_ [ Tuple (q "Outer$External$Weekday") "Maandag", Tuple (q "Outer$Things$Gemeente") "Doetinchem" ] \(Tuple property value) ->
+        equal (Just value) (lookupTranslation (enumerationTranslationKey property value) "orig" table)
+
     test "Existing enumeration translations survive model translation augmentation" do
       existing <- yamlToTable
         """model://example.org#TestTranslation:
@@ -596,6 +613,30 @@ theSuite = suite "Perspectives.ModelTranslation" do
       equal (Just "table of previous version") (valueOf "translationtable.json" result)
 
   suite "Runtime lookup" do
+    test "A versioned model refresh loads its table for unversioned lookups" do
+      name <- liftEffect $ cuid2 "model-translation-refresh"
+      let
+        property = q "Outer$Manager$Weekday"
+        table = TranslationTable $ fromFoldable
+          [ Tuple (q "Outer") (Translations $ singleton "en" "Room")
+          , Tuple (enumerationTranslationKey property "Maandag") (Translations $ singleton "en" "Monday")
+          ]
+      results <- runPerspectivesWithoutCouchdb name do
+        { database, documentName } <- resourceIdentifier2DocLocator ns
+        createDatabase database
+        revision <- addDocument_ database { _id: documentName } documentName
+        file <- liftEffect $ toFile "translationtable.json" "application/json" (unsafeToForeign $ writeJSON table)
+        void $ addAttachment database documentName revision "translationtable.json" file (MediaType "application/json")
+        setCurrentLanguage "en"
+        setTranslationTable ns (TranslationTable empty)
+        removeTranslationTable ns
+        fetchTranslations (ModelUri $ ns <> "@1.0")
+        contextLabel <- translationOf ns (q "Outer")
+        enumerationLabel <- translationOfEnumeration property "Maandag"
+        deleteDatabase database
+        pure [ contextLabel, enumerationLabel ]
+      equal [ "Room", "Monday" ] results
+
     test "translationOf and translateTypeString" do
       let
         table = TranslationTable $ fromFoldable

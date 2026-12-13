@@ -231,7 +231,7 @@ Pass 2 (`parseTranslation_pass2`) qualifies all names with the *readable* namesp
 
 ### 4.1 Loading
 
-`fetchTranslations` (in `domeinCache.purs`) reads `translationtable.json` from the local models database when a model is retrieved into the cache. It stores the table in `PerspectivesState.translations`, keyed by the unversioned Stable model URI. If the table cannot be parsed, a warning is logged (not shown to the user) and the model is shown untranslated. When a model is updated or removed, its table is removed from the state (`removeTranslationTable`) and fetched again on the next use.
+`fetchTranslations` (in `domeinCache.purs`) reads `translationtable.json` from the local models database when a model is retrieved into the cache. It stores the table in `PerspectivesState.translations`, keyed by the unversioned Stable model URI, including when a versioned URI is supplied during a model update. If the table cannot be parsed, a warning is logged (not shown to the user) and the model is shown untranslated. When a model is updated or removed, its table is removed from the state (`removeTranslationTable`); an update fetches the replacement table.
 
 ### 4.2 Lookup
 
@@ -256,7 +256,7 @@ Call sites:
 - Views and states are not translated (their `readableName` is shown).
 - Existing YAML files without an `enumeration` block remain valid; enumeration labels fall back to their original literals until translated.
 - The same original text (a notification, title or markdown) has a single translation per model, wherever it occurs.
-- `GenerateTranslationTable` uploads the table to the repository only. A running PDR uses the new table after the model has been updated (or the session restarted).
+- `GenerateTranslationTable` uploads the table to the repository only. Update the installed model to retrieve the new table; restarting alone does not download it.
 - Tables produced before markdown normalisation was introduced may contain translations with a single leading space on every continuation line. They still work. When such a translation is written to YAML again, the space is shown as an escaped `\ `.
 
 ---
