@@ -458,6 +458,42 @@ model://joopringelberg.nl#ud6o1wf5qr:
             translations:
               nl: "Weekdag"
               en: "Weekday"
+            enumeration:
+              "Maandag":
+                translations:
+                  orig: "Maandag"
+                  nl: "Maandag"
+                  en: "Monday"
+              "Dinsdag":
+                translations:
+                  orig: "Dinsdag"
+                  nl: "Dinsdag"
+                  en: "Tuesday"
+              "Woensdag":
+                translations:
+                  orig: "Woensdag"
+                  nl: "Woensdag"
+                  en: "Wednesday"
+              "Donderdag":
+                translations:
+                  orig: "Donderdag"
+                  nl: "Donderdag"
+                  en: "Thursday"
+              "Vrijdag":
+                translations:
+                  orig: "Vrijdag"
+                  nl: "Vrijdag"
+                  en: "Friday"
+              "Zaterdag":
+                translations:
+                  orig: "Zaterdag"
+                  nl: "Zaterdag"
+                  en: "Saturday"
+              "Zondag":
+                translations:
+                  orig: "Zondag"
+                  nl: "Zondag"
+                  en: "Sunday"
           Kind:
             translations:
               nl: "Soort activiteit"
@@ -762,13 +798,18 @@ model://joopringelberg.nl#ud6o1wf5qr:
                   * Fill in participant information."
             1:
               translations:
+                orig: "**De stamgegevens zijn nog niet volledig ingevuld!**"
+                nl: "**De stamgegevens zijn nog niet volledig ingevuld!**"
+                en: "**The basic data has not been completely filled in yet!**"
+            2:
+              translations:
                 orig: "* Wil je iemand uit je adresboek kiezen, klik dan het vinkje aan.\n
                   LET OP: heb je al een voor- en achternaam ingevuld, dan verdwijnen die!"
                 nl: "* Wil je iemand uit je adresboek kiezen, klik dan het vinkje aan.\n
                   LET OP: heb je al een voor- en achternaam ingevuld, dan verdwijnen die!"
                 en: "* If you want to choose someone from your address book, click the check mark.\n
                   NOTE: if you have already filled in a first and last name, they will disappear!"
-            2:
+            3:
               translations:
                 orig: "### Noodtelefoon\n
                   Kies in welke relatie de deelnemer staat tot de eigenaar van het noodtelefoonnummer"
@@ -776,7 +817,7 @@ model://joopringelberg.nl#ud6o1wf5qr:
                   Kies in welke relatie de deelnemer staat tot de eigenaar van het noodtelefoonnummer"
                 en: "### Emergency phone\n
                   Choose the relationship of the participant to the owner of the emergency phone number"
-            3:
+            4:
               translations:
                 orig: "### Route: WLZ-indicatie\n
                   Deze deelnemer heeft een WLZ-indicatie.\n
@@ -823,13 +864,18 @@ model://joopringelberg.nl#ud6o1wf5qr:
                   Here you can see the question the participant asked during the intake interview."
             1:
               translations:
+                orig: "**De stamgegevens zijn nog niet volledig ingevuld!**"
+                nl: "**De stamgegevens zijn nog niet volledig ingevuld!**"
+                en: "**The basic data has not been completely filled in yet!**"
+            2:
+              translations:
                 orig: "### Voortgang\n
                   Hier kun je de voortgang van de deelnemer bijhouden. Kies een fase uit de Participatieladder en voeg eventueel een opmerking toe."
                 nl: "### Voortgang\n
                   Hier kun je de voortgang van de deelnemer bijhouden. Kies een fase uit de Participatieladder en voeg eventueel een opmerking toe."
                 en: "### Progress\n
                   Here you can track the progress of the participant. Choose a phase from the Participation ladder and add a comment if desired."
-            2:
+            3:
               translations:
                 orig: "### Meldingen\n
                   Hier kun je meldingen maken voor collega's."
@@ -866,6 +912,10 @@ model://joopringelberg.nl#ud6o1wf5qr:
             nl: "Deelnemer"
             en: "Participant"
           properties:
+            StamgegevensCompleet:
+              translations:
+                nl: "De stamgegevens zijn nog niet volledig ingevuld!"
+                en: "The basic data has not been completely filled in yet!"
             OntzeggingTot:
               translations:
                 nl: "Ontzegging tot"
@@ -1042,6 +1092,32 @@ model://joopringelberg.nl#ud6o1wf5qr:
               translations:
                 nl: "Gemeente"
                 en: "Municipality"
+              enumeration:
+                "Doetinchem":
+                  translations:
+                    orig: "Doetinchem"
+                    nl: "MISSING nl"
+                    en: "MISSING en"
+                "Oost-Gelre":
+                  translations:
+                    orig: "Oost-Gelre"
+                    nl: "MISSING nl"
+                    en: "MISSING en"
+                "Berkelland":
+                  translations:
+                    orig: "Berkelland"
+                    nl: "MISSING nl"
+                    en: "MISSING en"
+                "Monterland":
+                  translations:
+                    orig: "Monterland"
+                    nl: "MISSING nl"
+                    en: "MISSING en"
+                "Bronckhorst":
+                  translations:
+                    orig: "Bronckhorst"
+                    nl: "MISSING nl"
+                    en: "MISSING en"
             BSN:
               translations:
                 nl: "Burger Service Nummer"
@@ -1142,6 +1218,27 @@ model://joopringelberg.nl#ud6o1wf5qr:
             translations:
               nl: "Soort rapportage"
               en: "Type of report"
+            enumeration:
+              "Ongewenst gedrag":
+                translations:
+                  orig: "Ongewenst gedrag"
+                  nl: "MISSING nl"
+                  en: "MISSING en"
+              "Meldcode":
+                translations:
+                  orig: "Meldcode"
+                  nl: "MISSING nl"
+                  en: "MISSING en"
+              "Huisvesting":
+                translations:
+                  orig: "Huisvesting"
+                  nl: "MISSING nl"
+                  en: "MISSING en"
+              "Ontzegging":
+                translations:
+                  orig: "Ontzegging"
+                  nl: "MISSING nl"
+                  en: "MISSING en"
           Inhoud:
             translations:
               nl: "Inhoud"
