@@ -161,6 +161,7 @@ export type SerialisedProperty = {
     };
     whiteSpace?: string;
     enumeration?: string[];
+    enumerationLabels?: string[];
     maxInclusive?: string;
     maxExclusive?: string;
     minInclusive?: string;

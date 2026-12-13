@@ -32,7 +32,7 @@ import Control.Monad.Reader (Reader, runReader, ask)
 import Control.Monad.State (State) as ST
 import Control.Monad.State (get, lift, modify, runStateT, execState)
 import Control.Monad.Writer (Writer, execWriter, tell)
-import Data.Array (catMaybes, concat, cons, filter, fold, head)
+import Data.Array (catMaybes, concat, cons, filter, fold, foldl, head)
 import Data.Either (Either(..))
 import Data.Foldable (for_)
 import Data.FoldableWithIndex (forWithIndex_)
@@ -65,13 +65,15 @@ import Perspectives.DomeinFile (DomeinFile(..), DomeinFileRecord)
 import Perspectives.Fuzzysort (fuzzyLookup)
 import Perspectives.Identifiers (buitenRol, deconstructBuitenRol, domeinFileVersion, isExternalRole, startsWithSegments, typeUri2LocalName_, typeUri2ModelUri, typeUri2typeNameSpace_)
 import Perspectives.ModelTranslation.Normalize (fromReadableModelTranslation, toReadableModelTranslation)
-import Perspectives.ModelTranslation.Representation (ActionsPerStateTranslation(..), ActionsTranslation(..), ContextTranslation(..), ContextsTranslation(..), IndexedContextNameTranslation(..), MarkdownsTranslation(..), ModelTranslation(..), NotificationsTranslation(..), PropertiesTranslation(..), RoleTranslation(..), RolesTranslation(..), TitlesTranslation(..))
+import Perspectives.ModelTranslation.Representation (ActionsPerStateTranslation(..), ActionsTranslation(..), ContextTranslation(..), ContextsTranslation(..), EnumerationTranslations(..), IndexedContextNameTranslation(..), MarkdownsTranslation(..), ModelTranslation(..), NotificationsTranslation(..), PropertiesTranslation(..), PropertyTranslation(..), RoleTranslation(..), RolesTranslation(..), TitlesTranslation(..))
 import Perspectives.PerspectivesState (getCurrentLanguage, getTranslationTable)
 import Perspectives.Representation.Action (Action)
 import Perspectives.Representation.CalculatedRole (CalculatedRole(..))
 import Perspectives.Representation.Class.Role (Role(..))
 import Perspectives.Representation.Context (Context(..))
 import Perspectives.Representation.EnumeratedRole (EnumeratedRole(..))
+import Perspectives.Representation.EnumeratedProperty (EnumeratedProperty(..))
+import Perspectives.Parsing.Arc.AST (PropertyFacet(Enumeration))
 import Perspectives.Representation.InstanceIdentifiers (ContextInstance(..))
 import Perspectives.Representation.Perspective (StateSpec, stateSpec2StateIdentifier)
 import Perspectives.Representation.ScreenDefinition (ChatDef(..), ColumnDef(..), FormDef(..), MarkDownDef(..), RowDef(..), ScreenDefinition(..), ScreenElementDef(..), ScreenKey(..), TabDef(..), TableDef(..), TableFormDef(..), TableFormOrWhenDef(..), TypeAheadFillerDef(..), TypeAheadFormDef(..), What(..), WhenDef(..), WhenTableFormDef(..), WhereTo(..), Who(..), WhoWhatWhereScreenDef(..))
@@ -128,7 +130,14 @@ newtype RoleTranslation_ = RoleTranslation_
   , titles :: NULL.Nullable Titles_
   }
 
-newtype PropertiesTranslation_ = PropertiesTranslation_ (Object { translations :: Translations_ })
+newtype PropertiesTranslation_ = PropertiesTranslation_ (Object PropertyTranslation_)
+
+newtype PropertyTranslation_ = PropertyTranslation_
+  { translations :: Translations_
+  , enumeration :: NULL.Nullable EnumerationTranslations_
+  }
+
+newtype EnumerationTranslations_ = EnumerationTranslations_ (Object { translations :: Translations_ })
 
 -- Keys are state identifiers.
 newtype ActionsPerStateTranslation_ = ActionsPerStateTranslation_ (Object ActionsTranslation_)
@@ -217,7 +226,15 @@ instance Rehydrate RoleTranslation_ RoleTranslation where
     where
     properties' = case NULL.toMaybe properties of
       Nothing -> PropertiesTranslation empty
-      Just (PropertiesTranslation_ obj) -> PropertiesTranslation (objectEntries obj <#> _.translations >>> hydrate)
+      Just (PropertiesTranslation_ obj) -> PropertiesTranslation $ objectEntries obj <#>
+        \(PropertyTranslation_ { translations, enumeration }) ->
+          PropertyTranslation
+            { translations: hydrate translations
+            , enumeration: case NULL.toMaybe enumeration of
+                Nothing -> EnumerationTranslations empty
+                Just (EnumerationTranslations_ values') ->
+                  EnumerationTranslations $ objectEntries values' <#> _.translations >>> hydrate
+            }
     actions' = case NULL.toMaybe actions of
       Nothing -> ActionsPerStateTranslation empty
       -- Keys are the string representations of StateSpecs.
@@ -394,7 +411,7 @@ translateRole :: Role -> Reader (DomeinFileRecord Stable) RoleTranslation
 translateRole (E (EnumeratedRole rec)) = do
   -- The translations of all properties.
   (properties :: PropertiesTranslation) <- do
-    (ps :: Array (Tuple String Translations)) <- (for rec.properties translatePropertyType)
+    (ps :: Array (Tuple String PropertyTranslation)) <- (for rec.properties translatePropertyType)
     pure $ PropertiesTranslation $ fromFoldable ps
   contextActions <- translateActions rec.context rec.actions
   (roleActions :: Array ActionsPerStateTranslation) <- for rec.perspectives (translateActions rec.context <<< _.actions <<< unwrap)
@@ -478,9 +495,34 @@ translateActions (ContextType cType) actions = ActionsPerStateTranslation <<< fr
   )
 
 -- The translations of a single property.
-translatePropertyType :: PropertyType -> Reader (DomeinFileRecord Stable) (Tuple String Translations)
-translatePropertyType (CP (CalculatedPropertyType p)) = pure $ Tuple p (Translations empty)
-translatePropertyType (ENP (EnumeratedPropertyType p)) = pure $ Tuple p (Translations empty)
+translatePropertyType :: PropertyType -> Reader (DomeinFileRecord Stable) (Tuple String PropertyTranslation)
+translatePropertyType (CP (CalculatedPropertyType p)) = pure $ Tuple p emptyPropertyTranslation
+translatePropertyType (ENP (EnumeratedPropertyType p)) = do
+  { enumeratedProperties } <- ask
+  case lookup p enumeratedProperties of
+    Nothing -> pure $ Tuple p emptyPropertyTranslation
+    Just (EnumeratedProperty { constrainingFacets }) ->
+      let
+        enumerationValues = foldl
+          ( \values facet -> case facet of
+              Enumeration items -> items
+              _ -> values
+          )
+          []
+          constrainingFacets
+        translations = fromFoldable $ enumerationValues <#> \value ->
+          Tuple value (Translations $ singleton "orig" value)
+      in
+        pure $ Tuple p $ PropertyTranslation
+          { translations: Translations empty
+          , enumeration: EnumerationTranslations translations
+          }
+
+emptyPropertyTranslation :: PropertyTranslation
+emptyPropertyTranslation = PropertyTranslation
+  { translations: Translations empty
+  , enumeration: EnumerationTranslations empty
+  }
 
 -------------------------------------------------------------------------------
 ---- CLASS TRANSLATION 
@@ -614,20 +656,47 @@ normaliseFoldedMarkdown :: String -> String
 normaliseFoldedMarkdown = replaceAll (Pattern "\n ") (Replacement "\n")
 
 instance Translation PropertiesTranslation where
-  qualify namespace (PropertiesTranslation propsAndTranslations) = PropertiesTranslation $ qualifyObjectKeys namespace propsAndTranslations
-  writeKeys (PropertiesTranslation propTranslations) = void $ modify \allTranslations -> allTranslations `union` propTranslations
+  qualify namespace (PropertiesTranslation propsAndTranslations) = PropertiesTranslation $ fromFoldable
+    ( ((toUnfoldable propsAndTranslations) :: Array (Tuple String PropertyTranslation)) <#>
+        \(Tuple key val) -> Tuple (i namespace "$" key) val
+    )
+  writeKeys (PropertiesTranslation propTranslations) = forWithIndex_ propTranslations
+    \propertyId (PropertyTranslation { translations, enumeration: EnumerationTranslations values' }) -> do
+      void $ modify \allTranslations -> insert propertyId translations allTranslations
+      forWithIndex_ values' \value valueTranslations ->
+        void $ modify \allTranslations ->
+          insert (enumerationTranslationKey propertyId value) valueTranslations allTranslations
   writeYaml indent (PropertiesTranslation properties) =
     if isEmpty properties then pure unit
     else do
       tell (i indent "properties" colonNl)
       void $ forWithIndex properties
-        \propName translations -> do
+        \propName (PropertyTranslation { translations, enumeration: EnumerationTranslations values' }) -> do
           tell (i (indent <> tab) (typeUri2LocalName_ propName) colonNl)
           writeYaml (indent <> tab <> tab) translations
+          if isEmpty values' then pure unit
+          else do
+            tell (i (indent <> tab <> tab) "enumeration" colonNl)
+            void $ forWithIndex values'
+              \value valueTranslations -> do
+                tell (i (indent <> tab <> tab <> tab) (quoteForYaml value) colonNl)
+                writeYaml (indent <> tab <> tab <> tab <> tab) valueTranslations
   addTranslations (TranslationTable table) (PropertiesTranslation obj) = PropertiesTranslation $
-    flip mapWithKey obj \propName translations -> case lookup propName table of
-      Nothing -> translations
-      Just ts -> ts
+    flip mapWithKey obj \propName (PropertyTranslation rec) ->
+      let
+        translations = case lookup propName table of
+          Nothing -> rec.translations
+          Just ts -> ts
+        EnumerationTranslations values' = rec.enumeration
+        values'' = flip mapWithKey values' \value valueTranslations ->
+          case lookup (enumerationTranslationKey propName value) table of
+            Nothing -> valueTranslations
+            Just ts -> ts
+      in
+        PropertyTranslation rec
+          { translations = translations
+          , enumeration = EnumerationTranslations values''
+          }
 
 instance Translation ActionsTranslation where
   -- keys are action names, namespace SHOULD be state name.
@@ -990,18 +1059,31 @@ augmentModelTranslation = addTranslations
 -- | Falls back to `text` itself if there is no table, no entry, no translation for the language,
 -- | or if the translation is still a "MISSING <lang>" placeholder.
 translationOf :: String -> String -> MonadPerspectives String
-translationOf domain text = do
+translationOf domain text = translationOfWithFallback domain text text
+
+translationOfWithFallback :: String -> String -> String -> MonadPerspectives String
+translationOfWithFallback domain key fallback = do
   language <- getCurrentLanguage
   mtable <- getTranslationTable domain
   case mtable of
-    Nothing -> pure text
-    Just (TranslationTable table) -> case lookup text table of
-      Nothing -> pure text
+    Nothing -> pure fallback
+    Just (TranslationTable table) -> case lookup key table of
+      Nothing -> pure fallback
       Just (Translations translations) -> case lookup language translations of
-        Nothing -> pure text
+        Nothing -> pure fallback
         Just translation ->
-          if isMissingPlaceholder translation then pure text
+          if isMissingPlaceholder translation then pure fallback
           else pure translation
+
+-- | Look up an enumeration label by its property identifier and original value.
+-- | The property identifier keeps identical literals on different properties independent.
+translationOfEnumeration :: String -> String -> MonadPerspectives String
+translationOfEnumeration propertyId value = case typeUri2ModelUri propertyId of
+  Nothing -> pure value
+  Just domain -> translationOfWithFallback domain (enumerationTranslationKey propertyId value) value
+
+enumerationTranslationKey :: String -> String -> String
+enumerationTranslationKey propertyId value = "__enumeration__" <> writeJSON [ propertyId, value ]
 
 -- | The placeholder written for languages that have not been translated yet (see addDefaultLanguages).
 isMissingPlaceholder :: String -> Boolean

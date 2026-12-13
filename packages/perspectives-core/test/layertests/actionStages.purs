@@ -34,7 +34,7 @@ import Node.FS.Aff (readTextFile)
 import Parsing.String (eof)
 import Perspectives.Parsing.Arc (domain, userRoleE)
 import Perspectives.Parsing.Arc.AST (ActionE(..), AutomaticEffectE(..), ContextActionE(..), ContextE(..), ContextPart(..), RoleE(..), RolePart(..), StateE(..), StateQualifiedPart(..))
-import Perspectives.Parsing.Arc.Expression.AST (BinaryStep(..), Operator(..), Step(..), SimpleStep(..), UnaryStep(..), VarBinding(..))
+import Perspectives.Parsing.Arc.Expression.AST (BinaryStep(..), ComputationStep(..), Operator(..), Step(..), SimpleStep(..), UnaryStep(..), VarBinding(..))
 import Perspectives.Parsing.Arc.IndentParser (runIndentParser)
 import Perspectives.Parsing.Arc.Statement.AST (Assignment(..), LetABinding(..), LetStep(..), Statements(..))
 import Test.Unit (TestSuite, suite, test, testOnly)
@@ -123,6 +123,43 @@ theSuite = suite "Action settlement stages" do
         case effects of
           [ Statements assignments, Statements _ ] -> equal 2 (length assignments)
           _ -> assert "Expected the existing single-stage automatic effect representation" false
+
+  test "model compilation clears stale upload state before parsing and schedules a fresh upload" do
+    source <- readTextFile UTF8 "src/model/systemmodels/couchdbManagement@12.4.arc"
+    parsed <- runIndentParser source (domain <* eof)
+    case parsed of
+      Left err -> assert (show err) false
+      Right root ->
+        assert "Expected one action with feedback, parsing and upload in successive stages" $
+          any
+            ( case _ of
+                Let
+                  ( LetStep
+                      { bindings: []
+                      , stages:
+                          [ [ PropertyAssignment feedback, PropertyAssignment clearUpload ]
+                          , [ PropertyAssignment parsing ]
+                          , [ PropertyAssignment timestamp, PropertyAssignment requestUpload, PropertyAssignment clearYaml ]
+                          ]
+                      }
+                  ) ->
+                  feedback.propertyIdentifier == "ArcFeedback"
+                    && clearUpload.propertyIdentifier == "MustUpload"
+                    && isLiteral "false" clearUpload.valueExpression
+                    && parsing.propertyIdentifier == "ArcFeedback"
+                    &&
+                      ( case parsing.valueExpression of
+                          Computation (ComputationStep { functionName }) -> functionName == "p:ParseAndCompileArc"
+                          _ -> false
+                      )
+                    && timestamp.propertyIdentifier == "LastChangeDT"
+                    && requestUpload.propertyIdentifier == "MustUpload"
+                    && isLiteral "true" requestUpload.valueExpression
+                    && clearYaml.propertyIdentifier == "GenerateYaml"
+                    && isLiteral "false" clearYaml.valueExpression
+                _ -> false
+            )
+            (automaticEffects root)
 
   test "repository upload settles before updating build and generating translations" do
     source <- readTextFile UTF8 "src/model/systemmodels/couchdbManagement@12.4.arc"
@@ -306,6 +343,11 @@ contextEffects target (ContextE { contextParts }) = fromFoldable contextParts >>
 isVariable :: String -> Step -> Boolean
 isVariable expected = case _ of
   Simple (Variable _ actual) -> expected == actual
+  _ -> false
+
+isLiteral :: String -> Step -> Boolean
+isLiteral expected = case _ of
+  Simple (Value _ _ actual) -> expected == actual
   _ -> false
 
 -- The action header is two columns to the left of its body.

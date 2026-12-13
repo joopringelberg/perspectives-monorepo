@@ -491,6 +491,17 @@ export default class SmartFieldControl extends Component<SmartFieldControlProps,
     return this.props.serialisedProperty.constrainingFacets.enumeration || [];
   }
 
+  enumerationLabels()
+  {
+    return this.props.serialisedProperty.constrainingFacets.enumerationLabels || [];
+  }
+
+  enumerationLabel(value: string)
+  {
+    const index = this.enumeration().indexOf(value);
+    return index >= 0 ? this.enumerationLabels()[index] || value : value;
+  }
+
   referenceValues()
   {
     return this.props.referenceValues || [];
@@ -585,7 +596,7 @@ export default class SmartFieldControl extends Component<SmartFieldControlProps,
               as="select"
               ref={component.ref as React.RefObject<HTMLSelectElement>}
               tabIndex={component.props.isselected ? receiveFocusByKeyboard : focusable}
-              aria-label={ component.state.value }
+              aria-label={ component.enumerationLabel(component.state.value) }
               readOnly={ component.props.disabled }
               onMouseDown={e => {
                 // Keep the parent cell clickable when the field is not editable.
@@ -615,7 +626,9 @@ export default class SmartFieldControl extends Component<SmartFieldControlProps,
             >
             {
               [<option key="" value="">— select —</option>].concat(
-                component.selectableValues().map( value => <option key={value} value={value}>{value}</option>)
+                component.selectableValues().map( value =>
+                  <option key={value} value={value}>{component.enumerationLabel(value)}</option>
+                )
               )
             }
             </Form.Control>

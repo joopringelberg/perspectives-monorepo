@@ -371,7 +371,7 @@ domain model://perspectives.domains#System@7.0
 
       state LanguageChanged = not (CurrentLanguage == PreviousLanguage)
         on entry
-          do for User
+          do for User once settled
             PreviousLanguage = CurrentLanguage
             callEffect util:SetCurrentLanguage( "currentLanguage", CurrentLanguage )
 

@@ -186,13 +186,14 @@ retrieveDomeinFile m@(ModelUri modelUri') = do
     pure df
 
 fetchTranslations :: ModelUri Stable -> MonadPerspectives Unit
-fetchTranslations (ModelUri namespace) = do
+fetchTranslations (ModelUri modelUri) = do
+  let namespace = unversionedModelUri modelUri
   mtranslations <- getTranslationTable namespace
   case mtranslations of
     Just translations -> pure unit
     Nothing -> do
       -- Retrieve the translations and store in state.
-      { database, documentName } <- resourceIdentifier2DocLocator $ unversionedModelUri namespace
+      { database, documentName } <- resourceIdentifier2DocLocator namespace
       mtranslationsFromDb <- getAttachment database documentName "translationtable.json"
       case mtranslationsFromDb of
         Nothing -> warnModeller (NoTranslations namespace)
