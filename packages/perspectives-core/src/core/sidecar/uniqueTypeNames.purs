@@ -46,6 +46,13 @@ module Perspectives.Sidecar.UniqueTypeNames
   , applyStableIdMappingWith
   , extractKeysFromDfr
   , planCuidAssignments
+  , planCuidAssignmentsWith
+  , IdentityCategories
+  , IdentityDecisions
+  , noIdentityDecisions
+  , stateCandidateIndex
+  , buildStateAliasesTopologically
+  , buildActionAliases
   , finalizeCuidAssignments
   , pruneStaleAliases
   -- Refactor target: end-to-end mapping update with CUID minting for a model
@@ -54,13 +61,13 @@ module Perspectives.Sidecar.UniqueTypeNames
 
 import Prelude
 
-import Data.Array (filter, find, findLastIndex, head, length, mapMaybe, nub, singleton, sortBy)
+import Data.Array (filter, find, head, length, mapMaybe, nub, singleton, sortBy)
 import Data.Either (Either(..))
 import Data.Foldable (elem, foldl)
 import Data.Int (toNumber)
-import Data.Maybe (Maybe(..), isJust)
+import Data.Maybe (Maybe(..), isJust, maybe)
 import Data.Newtype (unwrap)
-import Data.String.CodeUnits (drop, toCharArray)
+import Data.String.CodeUnits (toCharArray)
 import Data.String.CodeUnits as SCU
 import Data.Traversable (for)
 import Data.Tuple (Tuple(..))
@@ -73,8 +80,9 @@ import Perspectives.Data.EncodableMap (toUnfoldable) as EM
 import Perspectives.DomeinFile (DomeinFileRecord)
 import Perspectives.ExecuteInTopologicalOrder (sortTopologicallyEither)
 import Perspectives.Identifiers (isModelUri, typeUri2LocalName_, typeUri2typeNameSpace_, modelUri2SchemeAndAuthority)
-import Perspectives.Query.QueryTypes (Calculation(..), Domain(..), range)
+import Perspectives.Query.QueryTypes (Calculation(..), Domain(..), RoleInContext(..), range)
 import Perspectives.Representation.Action (Action(..), actionEffectSignature)
+import Perspectives.Representation.ADT (allLeavesInADT)
 import Perspectives.Representation.CalculatedProperty (CalculatedProperty(..))
 import Perspectives.Representation.CalculatedRole (CalculatedRole(..))
 import Perspectives.Representation.Class.Context (enumeratedRoles)
@@ -84,6 +92,7 @@ import Perspectives.Representation.EnumeratedRole (EnumeratedRole(..))
 import Perspectives.Representation.Perspective (Perspective(..), StateSpec)
 import Perspectives.Representation.State (State(..)) as ST
 import Perspectives.Representation.TypeIdentifiers (propertytype2string, roletype2string)
+import Perspectives.Representation.TypeIdentifiers as TI
 import Perspectives.Representation.View (View(..)) as VW
 import Perspectives.Sidecar.HashQFD (qfdSignature)
 import Perspectives.Sidecar.StableIdMapping (ActionKeySnapshot, ContextIndividualKeySnapshot, ContextKeySnapshot, PropertyKeySnapshot, RoleIndividualKeySnapshot, RoleKeySnapshot, Stable, StableIdMapping, StateKeySnapshot, ViewKeySnapshot, emptyStableIdMapping, idUriForContext, idUriForRole, ContextUri(..), RoleUri(..), ModelUri(..))
@@ -384,7 +393,7 @@ extractKeysFromDfr
      }
 extractKeysFromDfr dfr@{ contexts, enumeratedRoles: eroles, calculatedRoles: croles, enumeratedProperties, calculatedProperties, views, states } =
   { contexts: mapContext contexts
-  , roles: mapErole eroles <> mapCrole croles
+  , roles: OBJ.union (mapErole eroles) (mapCrole croles)
   , properties: mapEProp enumeratedProperties <> mapCProp calculatedProperties
   , views: mapView views
   , states: mapState states
@@ -492,10 +501,15 @@ extractKeysFromDfr dfr@{ contexts, enumeratedRoles: eroles, calculatedRoles: cro
               pure $ Tuple k
                 { fqn: k
                 , declaringContextFqn: unwrap r.context
+                , roleKind: Just $ if r.kindOfRole == TI.PublicProxy then "Public" else show r.kindOfRole
+                , declarationKind: Just $ if r.kindOfRole == TI.PublicProxy then "public" else "enumerated"
                 , properties: r.properties <#> propertytype2string
-                , bindingTypes: []
-                , aspects: []
+                , bindingTypes: map roleName $ maybe [] allLeavesInADT r.binding
+                , aspects: map roleName r.roleAspects
                 }
+
+  roleName :: RoleInContext -> String
+  roleName (RoleInContext { role }) = unwrap role
 
   mapCrole :: Object CalculatedRole -> Object RoleKeySnapshot
   mapCrole tbl =
@@ -512,6 +526,8 @@ extractKeysFromDfr dfr@{ contexts, enumeratedRoles: eroles, calculatedRoles: cro
               pure $ Tuple k
                 { fqn: k
                 , declaringContextFqn: unwrap r.context
+                , roleKind: Just $ show r.kindOfRole
+                , declarationKind: Just $ if r.kindOfRole == TI.Public then "public" else "calculated"
                 , properties: []
                 , bindingTypes: []
                 , aspects: []
@@ -698,8 +714,9 @@ updateStableMappingForModel
   -> String -- modelCuid
   -> DomeinFileRecord f
   -> Maybe StableIdMapping
+  -> IdentityDecisions
   -> m StableIdMapping
-updateStableMappingForModel (ModelUri stableModelUri) modelCuid correctedDFR mMapping = do
+updateStableMappingForModel (ModelUri stableModelUri) modelCuid correctedDFR mMapping decisions = do
   -- Base mapping from caller or initialize a fresh one for this model
   let
     mapping0 = case mMapping of
@@ -712,7 +729,7 @@ updateStableMappingForModel (ModelUri stableModelUri) modelCuid correctedDFR mMa
   -- Extend aliases and compute current key snapshots
   let
     cur = extractKeysFromDfr correctedDFR
-    planned = planCuidAssignments cur mapping0
+    planned = planCuidAssignmentsWith decisions cur mapping0
 
   -- Mint new CUIDs for canonicals that need one (author-local, effectful)
   ctxPairs <- for planned.needCuids.contexts \fqn -> do
@@ -778,26 +795,9 @@ updateStableMappingForModel (ModelUri stableModelUri) modelCuid correctedDFR mMa
 
   let mapping1 = finalizeCuidAssignments planned.mappingWithAliases newCuids
 
-  -- Build alias maps for individuals (oldName -> newName) based on parent scope snapshots
   let
-    buildCtxIndAliases olds news =
-      foldl
-        ( \acc parentFqn -> case Tuple (OBJ.lookup parentFqn olds) (OBJ.lookup parentFqn news) of
-            Tuple (Just o) (Just n) -> if not (o.name == n.name) then OBJ.insert o.name n.name acc else acc
-            _ -> acc
-        )
-        OBJ.empty
-        (OBJ.keys olds)
-    buildRolIndAliases olds news =
-      foldl
-        ( \acc parentFqn -> case Tuple (OBJ.lookup parentFqn olds) (OBJ.lookup parentFqn news) of
-            Tuple (Just o) (Just n) -> if not (o.name == n.name) then OBJ.insert o.name n.name acc else acc
-            _ -> acc
-        )
-        OBJ.empty
-        (OBJ.keys olds)
-    ctxIndAliases = buildCtxIndAliases mapping0.contextIndividualKeys cur.contextIndividualKeys
-    rolIndAliases = buildRolIndAliases mapping0.roleIndividualKeys cur.roleIndividualKeys
+    ctxIndAliases = decisions.contextIndividuals
+    rolIndAliases = decisions.roleIndividuals
 
   -- Carry over IDs for renamed individuals (alias reuse): add newName -> oldId if present
   let
@@ -935,16 +935,22 @@ mergeStableIdMapping cur mapping0 =
     mapping0' = pruneStaleAliases cur mapping0
 
     candidatesC :: Array (Tuple String ContextKey)
-    candidatesC = objToArrayWith snapshotToContextKeyCurrent cur.contexts
+    candidatesC = filter (\(Tuple fqn _) -> not (isAssigned mapping0'.contextCuids fqn)) $
+      objToArrayWith snapshotToContextKeyCurrent cur.contexts
 
     candidatesR :: Array (Tuple String RoleKey)
-    candidatesR = objToArrayWith snapshotToRoleKeyCurrent cur.roles
+    candidatesR = filter (\(Tuple fqn _) -> not (isAssigned mapping0'.roleCuids fqn)) $
+      objToArrayWith snapshotToRoleKeyCurrent cur.roles
 
     candidatesP :: Array (Tuple String PropertyKey)
-    candidatesP = objToArrayWith snapshotToPropertyKeyCurrent cur.properties
+    candidatesP = filter (\(Tuple fqn _) -> not (isAssigned mapping0'.propertyCuids fqn)) $
+      objToArrayWith snapshotToPropertyKeyCurrent cur.properties
 
     candidatesV :: Array (Tuple String ViewKey)
-    candidatesV = objToArrayWith snapshotToViewKeyCurrent cur.views
+    candidatesV = filter (\(Tuple fqn _) -> not (isAssigned mapping0'.viewCuids fqn)) $
+      objToArrayWith snapshotToViewKeyCurrent cur.views
+
+    isAssigned cuids fqn = OBJ.lookup fqn cuids /= Nothing
 
     -- For states, we relax matching: prefer exact (fqn#hash), otherwise allow (namespace#hash).
     -- Build an index of current states by both (fqn#hash) and (ns#hash) mapping to canonical state FQN.
@@ -955,6 +961,7 @@ mergeStableIdMapping cur mapping0 =
         collect = foldl
           ( \acc k -> case OBJ.lookup k cur.states of
               Nothing -> acc
+              Just _ | isAssigned mapping0'.stateCuids k -> acc
               Just s ->
                 let
                   ns = typeUri2typeNameSpace_ s.fqn
@@ -989,36 +996,27 @@ mergeStableIdMapping cur mapping0 =
     ctxAliases' = buildContextAliasesTopologically
       defaultContextWeights
       0.5
-      mapping0'.contextKeys
+      (OBJ.filterKeys (\fqn -> not (OBJ.member fqn cur.contexts)) mapping0'.contextKeys)
       candidatesC
       mapping0'.contexts
-    rolAliases' = buildAliases defaultRoleWeights 0.5 mapping0'.roleKeys (snapshotToRoleKeyOld ctxAliases') candidatesR mapping0'.roles
-    propAliases' = buildAliases defaultPropertyWeights 0.7 mapping0'.propertyKeys (snapshotToPropertyKeyOld rolAliases') candidatesP mapping0'.properties
-    viewAliases' = buildAliases defaultViewWeights 0.7 mapping0'.viewKeys (snapshotToViewKeyOld rolAliases') candidatesV mapping0'.views
+    rolAliases' = buildAliases defaultRoleWeights 0.5 (OBJ.filterKeys (\fqn -> not (OBJ.member fqn cur.roles)) mapping0'.roleKeys) (snapshotToRoleKeyOld ctxAliases') candidatesR mapping0'.roles
+    propAliases' = buildAliases defaultPropertyWeights 0.7 (OBJ.filterKeys (\fqn -> not (OBJ.member fqn cur.properties)) mapping0'.propertyKeys) (snapshotToPropertyKeyOld rolAliases') candidatesP mapping0'.properties
+    viewAliases' = buildAliases defaultViewWeights 0.7 (OBJ.filterKeys (\fqn -> not (OBJ.member fqn cur.views)) mapping0'.viewKeys) (snapshotToViewKeyOld rolAliases') candidatesV mapping0'.views
     ctxCuids' = assignCuids ctxAliases' mapping0'.contextCuids (OBJ.keys cur.contexts)
     rolCuids' = assignCuids rolAliases' mapping0'.roleCuids (OBJ.keys cur.roles)
     propCuids' = assignCuids propAliases' mapping0'.propertyCuids (OBJ.keys cur.properties)
     viewCuids' = assignCuids viewAliases' mapping0'.viewCuids (OBJ.keys cur.views)
 
     -- State aliasing: process old snapshots topologically by namespace and normalize parent namespaces through known context/state aliases.
-    stateAliases' = buildStateAliasesTopologically mapping0'.stateKeys ctxAliases' mapping0'.states candStatesIndex
+    stateAliases' = buildStateAliasesTopologically (OBJ.filterKeys (\fqn -> not (OBJ.member fqn cur.states)) mapping0'.stateKeys) ctxAliases' mapping0'.states candStatesIndex
 
-    -- Action aliases: normalize through state alias map only; preserve existing aliases otherwise.
-    -- Be robust to older sidecars that had no actionKeys: synthesize minimal snapshots from previous actionCuids keys.
-    letOldActionsFromCuids =
-      let
-        toSnap fqn =
-          let
-            -- For legacy keys possibly containing a state segment, derive role by stripping once or twice
-            stOrLocal = typeUri2typeNameSpace_ fqn
-            rolFqn = typeUri2typeNameSpace_ stOrLocal
-            nm = lastSegment fqn
-          in
-            Tuple fqn { fqn, declaringRoleFqn: rolFqn, localName: nm, qfdHash: "" }
-      in
-        OBJ.fromFoldable (OBJ.keys mapping0'.actionCuids <#> toSnap)
-    oldActionsForAliasing = OBJ.union mapping0'.actionKeys letOldActionsFromCuids
-    actionAliases' = buildActionAliases oldActionsForAliasing mapping0'.actions cur.actions rolAliases'
+    -- Historical CUID entries alone do not identify canonical actions.
+    oldActionsForAliasing = OBJ.filterKeys (\fqn -> not (OBJ.member fqn cur.actions)) mapping0'.actionKeys
+    freshActions = OBJ.fromFoldable
+      $ filter (\(Tuple fqn _) -> not (isAssigned mapping0'.actionCuids fqn))
+      $
+        objToArrayWith identity cur.actions
+    actionAliases' = buildActionAliases oldActionsForAliasing mapping0'.actions freshActions rolAliases'
     actionCuids' = assignCuids actionAliases' mapping0'.actionCuids (OBJ.keys cur.actions)
   in
     mapping0'
@@ -1268,12 +1266,6 @@ buildActionAliases oldActions acc0 curActions roleAliases =
   in
     foldl step acc0 (OBJ.keys oldActions)
 
-lastSegment :: String -> String
-lastSegment s =
-  case findLastIndex (_ == '$') (toCharArray s) of
-    Nothing -> s
-    Just i -> drop (i + 1) s
-
 -- uses top-level findFirstJust
 snapshotToContextKeyCurrent :: ContextKeySnapshot -> ContextKey
 snapshotToContextKeyCurrent s = ContextKey { fqn: s.fqn, declaringContextFqn: s.declaringContextFqn, roles: s.roles, properties: s.properties, aspects: s.aspects }
@@ -1407,71 +1399,46 @@ planCuidAssignments cur mapping0 =
     -- Remove aliases that now conflict with a freshly (re-)introduced canonical type
     mapping0' = pruneStaleAliases cur mapping0
 
-    candidatesC = objToArrayWith snapshotToContextKeyCurrent cur.contexts
-    candidatesR = objToArrayWith snapshotToRoleKeyCurrent cur.roles
-    candidatesP = objToArrayWith snapshotToPropertyKeyCurrent cur.properties
-    candidatesV = objToArrayWith snapshotToViewKeyCurrent cur.views
+    -- Heuristics may only propose a still-unassigned canonical. Reusing an
+    -- already assigned type as the target of a removed name turns an ordinary
+    -- deletion into an alias to an unrelated existing identity.
+    candidatesC = filter (\(Tuple fqn _) -> not (isAssigned mapping0'.contextCuids fqn)) $
+      objToArrayWith snapshotToContextKeyCurrent cur.contexts
+    candidatesR = filter (\(Tuple fqn _) -> not (isAssigned mapping0'.roleCuids fqn)) $
+      objToArrayWith snapshotToRoleKeyCurrent cur.roles
+    candidatesP = filter (\(Tuple fqn _) -> not (isAssigned mapping0'.propertyCuids fqn)) $
+      objToArrayWith snapshotToPropertyKeyCurrent cur.properties
+    candidatesV = filter (\(Tuple fqn _) -> not (isAssigned mapping0'.viewCuids fqn)) $
+      objToArrayWith snapshotToViewKeyCurrent cur.views
+
+    isAssigned cuids fqn = OBJ.lookup fqn cuids /= Nothing
 
     contextKeys = OBJ.values mapping0'.contextKeys
 
     ctxAliases' = buildContextAliasesTopologically
       defaultContextWeights
       0.5
-      mapping0'.contextKeys
+      (OBJ.filterKeys (\fqn -> not (OBJ.member fqn cur.contexts)) mapping0'.contextKeys)
       candidatesC
       mapping0'.contexts
 
-    rolAliases' = buildAliases defaultRoleWeights 0.5 mapping0'.roleKeys (snapshotToRoleKeyOld ctxAliases') candidatesR mapping0'.roles (OBJ.keys mapping0'.roleKeys)
-    propAliases' = buildAliases defaultPropertyWeights 0.7 mapping0'.propertyKeys (snapshotToPropertyKeyOld rolAliases') candidatesP mapping0'.properties (OBJ.keys mapping0'.propertyKeys)
-    viewAliases' = buildAliases defaultViewWeights 0.7 mapping0'.viewKeys (snapshotToViewKeyOld rolAliases') candidatesV mapping0'.views (OBJ.keys mapping0'.viewKeys)
+    rolAliases' = buildAliases defaultRoleWeights 0.5 (OBJ.filterKeys (\fqn -> not (OBJ.member fqn cur.roles)) mapping0'.roleKeys) (snapshotToRoleKeyOld ctxAliases') candidatesR mapping0'.roles (OBJ.keys mapping0'.roleKeys)
+    propAliases' = buildAliases defaultPropertyWeights 0.7 (OBJ.filterKeys (\fqn -> not (OBJ.member fqn cur.properties)) mapping0'.propertyKeys) (snapshotToPropertyKeyOld rolAliases') candidatesP mapping0'.properties (OBJ.keys mapping0'.propertyKeys)
+    viewAliases' = buildAliases defaultViewWeights 0.7 (OBJ.filterKeys (\fqn -> not (OBJ.member fqn cur.views)) mapping0'.viewKeys) (snapshotToViewKeyOld rolAliases') candidatesV mapping0'.views (OBJ.keys mapping0'.viewKeys)
 
     -- state aliases (relaxed): build index with both exact (fqn#hash) and namespace-level (ns#hash)
     candStatesIndex :: OBJ.Object String
-    candStatesIndex =
-      let
-        collect = foldl
-          ( \acc k -> case OBJ.lookup k cur.states of
-              Nothing -> acc
-              Just s ->
-                let
-                  ns = typeUri2typeNameSpace_ s.fqn
-                  exactKey = s.fqn <> "#" <> s.queryHash
-                  nsKey = ns <> "#" <> s.queryHash
-                  -- include fqn-only for query-change reuse
-                  accExact = acc.exact <> [ Tuple exactKey s.fqn, Tuple s.fqn s.fqn ]
-                  accNsGrp = case OBJ.lookup nsKey acc.nsGroups of
-                    Nothing -> OBJ.insert nsKey [ s.fqn ] acc.nsGroups
-                    Just arr -> OBJ.insert nsKey (arr <> [ s.fqn ]) acc.nsGroups
-                in
-                  { exact: accExact, nsGroups: accNsGrp }
-          )
-          { exact: [] :: Array (Tuple String String), nsGroups: OBJ.empty }
-          (OBJ.keys cur.states)
-        uniqueNsPairs = do
-          nsKey <- OBJ.keys collect.nsGroups
-          case OBJ.lookup nsKey collect.nsGroups of
-            Just [ onlyFqn ] -> [ Tuple nsKey onlyFqn ]
-            _ -> []
-      in
-        OBJ.fromFoldable (collect.exact <> uniqueNsPairs)
+    candStatesIndex = stateCandidateIndex cur.states mapping0'.stateCuids
 
-    stateAliases' = buildStateAliasesTopologically mapping0'.stateKeys ctxAliases' mapping0'.states candStatesIndex
+    stateAliases' = buildStateAliasesTopologically (OBJ.filterKeys (\fqn -> not (OBJ.member fqn cur.states)) mapping0'.stateKeys) ctxAliases' mapping0'.states candStatesIndex
 
-    -- action aliases: match by (normalized role, qfdHash) with fallback to localName for legacy
-    letOldActionsFromCuids =
-      let
-        toSnap fqn =
-          let
-            -- For legacy keys possibly containing a state segment, derive role by stripping once or twice
-            stOrLocal = typeUri2typeNameSpace_ fqn
-            rolFqn = typeUri2typeNameSpace_ stOrLocal
-            nm = lastSegment fqn
-          in
-            Tuple fqn { fqn, declaringRoleFqn: rolFqn, localName: nm, qfdHash: "" }
-      in
-        OBJ.fromFoldable (OBJ.keys mapping0'.actionCuids <#> toSnap)
-    oldActionsForAliasing = OBJ.union mapping0'.actionKeys letOldActionsFromCuids
-    actionAliases' = buildActionAliases oldActionsForAliasing mapping0'.actions cur.actions rolAliases'
+    -- Historical CUID entries alone do not identify canonical actions.
+    oldActionsForAliasing = OBJ.filterKeys (\fqn -> not (OBJ.member fqn cur.actions)) mapping0'.actionKeys
+    freshActions = OBJ.fromFoldable
+      $ filter (\(Tuple fqn _) -> not (isAssigned mapping0'.actionCuids fqn))
+      $
+        objToArrayWith identity cur.actions
+    actionAliases' = buildActionAliases oldActionsForAliasing mapping0'.actions freshActions rolAliases'
 
     mappingWithAliases = mapping0'
       { contexts = ctxAliases'
@@ -1636,6 +1603,166 @@ planCuidAssignments cur mapping0 =
         )
         acc0
         sorted
+
+-- | Index unassigned current states by exact (fqn#hash), by name alone, and by a unique (namespace#hash).
+stateCandidateIndex :: OBJ.Object StateKeySnapshot -> OBJ.Object String -> OBJ.Object String
+stateCandidateIndex states cuids =
+  let
+    collect = foldl
+      ( \acc k -> case OBJ.lookup k states of
+          Nothing -> acc
+          Just _ | OBJ.member k cuids -> acc
+          Just s ->
+            let
+              ns = typeUri2typeNameSpace_ s.fqn
+              exactKey = s.fqn <> "#" <> s.queryHash
+              nsKey = ns <> "#" <> s.queryHash
+              -- include fqn-only for query-change reuse
+              accExact = acc.exact <> [ Tuple exactKey s.fqn, Tuple s.fqn s.fqn ]
+              accNsGrp = case OBJ.lookup nsKey acc.nsGroups of
+                Nothing -> OBJ.insert nsKey [ s.fqn ] acc.nsGroups
+                Just arr -> OBJ.insert nsKey (arr <> [ s.fqn ]) acc.nsGroups
+            in
+              { exact: accExact, nsGroups: accNsGrp }
+      )
+      { exact: [] :: Array (Tuple String String), nsGroups: OBJ.empty }
+      (OBJ.keys states)
+    uniqueNsPairs = do
+      nsKey <- OBJ.keys collect.nsGroups
+      case OBJ.lookup nsKey collect.nsGroups of
+        Just [ onlyFqn ] -> [ Tuple nsKey onlyFqn ]
+        _ -> []
+  in
+    OBJ.fromFoldable (collect.exact <> uniqueNsPairs)
+
+type IdentityCategories a =
+  { contexts :: a
+  , roles :: a
+  , properties :: a
+  , views :: a
+  , states :: a
+  , actions :: a
+  }
+
+-- | Identity decisions validated against the baseline mapping (see Perspectives.Sidecar.IdentityDecisions).
+-- | `aliases` maps old to new names; `assigned` forces a new name onto a previous CUID;
+-- | `fresh` names lose any previous identity so that they receive a new CUID.
+-- | Individual aliases map old to new indexed names.
+type IdentityDecisions =
+  { aliases :: IdentityCategories (OBJ.Object String)
+  , assigned :: IdentityCategories (OBJ.Object String)
+  , fresh :: IdentityCategories (Array String)
+  , contextIndividuals :: OBJ.Object String
+  , roleIndividuals :: OBJ.Object String
+  }
+
+noIdentityDecisions :: IdentityDecisions
+noIdentityDecisions =
+  { aliases: none OBJ.empty
+  , assigned: none OBJ.empty
+  , fresh: none []
+  , contextIndividuals: OBJ.empty
+  , roleIndividuals: OBJ.empty
+  }
+  where
+  none :: forall a. a -> IdentityCategories a
+  none a = { contexts: a, roles: a, properties: a, views: a, states: a, actions: a }
+
+-- | Plan CUID assignments from validated identity decisions only; no similarity heuristics are applied.
+planCuidAssignmentsWith
+  :: forall r
+   . IdentityDecisions
+  -> { contexts :: OBJ.Object ContextKeySnapshot
+     , roles :: OBJ.Object RoleKeySnapshot
+     , properties :: OBJ.Object PropertyKeySnapshot
+     , views :: OBJ.Object ViewKeySnapshot
+     , states :: OBJ.Object StateKeySnapshot
+     , actions :: OBJ.Object ActionKeySnapshot
+     , contextIndividuals :: Array String
+     , roleIndividuals :: Array String
+     , contextIndividualKeys :: OBJ.Object ContextIndividualKeySnapshot
+     , roleIndividualKeys :: OBJ.Object RoleIndividualKeySnapshot
+     | r
+     }
+  -> StableIdMapping
+  -> { mappingWithAliases :: StableIdMapping
+     , needCuids :: { contexts :: Array String, roles :: Array String, properties :: Array String, views :: Array String, states :: Array String, actions :: Array String, contextIndividuals :: Array String, roleIndividuals :: Array String }
+     }
+planCuidAssignmentsWith decisions cur mapping0 =
+  let
+    pruned = pruneStaleAliases cur mapping0
+
+    settle :: Array String -> OBJ.Object String -> OBJ.Object String -> OBJ.Object String -> OBJ.Object String -> { aliases :: OBJ.Object String, cuids :: OBJ.Object String }
+    settle fresh newAliases assigned aliases cuids =
+      let
+        isFresh n = elem n fresh
+      in
+        { aliases: OBJ.union newAliases (OBJ.filterWithKey (\k v -> not (isFresh k) && not (isFresh v)) aliases)
+        , cuids: OBJ.union assigned (foldl (flip OBJ.delete) cuids fresh)
+        }
+    d = decisions
+    ctx = settle d.fresh.contexts d.aliases.contexts d.assigned.contexts pruned.contexts pruned.contextCuids
+    rol = settle d.fresh.roles d.aliases.roles d.assigned.roles pruned.roles pruned.roleCuids
+    prop = settle d.fresh.properties d.aliases.properties d.assigned.properties pruned.properties pruned.propertyCuids
+    view = settle d.fresh.views d.aliases.views d.assigned.views pruned.views pruned.viewCuids
+    st = settle d.fresh.states d.aliases.states d.assigned.states pruned.states pruned.stateCuids
+    act = settle d.fresh.actions d.aliases.actions d.assigned.actions pruned.actions pruned.actionCuids
+
+    mappingWithAliases = pruned
+      { contexts = ctx.aliases
+      , roles = rol.aliases
+      , properties = prop.aliases
+      , views = view.aliases
+      , states = st.aliases
+      , actions = act.aliases
+      , contextCuids = ctx.cuids
+      , roleCuids = rol.cuids
+      , propertyCuids = prop.cuids
+      , viewCuids = view.cuids
+      , stateCuids = st.cuids
+      , actionCuids = act.cuids
+      , contextKeys = cur.contexts
+      , roleKeys = cur.roles
+      , propertyKeys = cur.properties
+      , viewKeys = cur.views
+      , stateKeys = cur.states
+      , actionKeys = cur.actions
+      , contextIndividualKeys = cur.contextIndividualKeys
+      , roleIndividualKeys = cur.roleIndividualKeys
+      }
+
+    needs :: forall s. OBJ.Object s -> OBJ.Object String -> OBJ.Object String -> Array String
+    needs current cuids aliases =
+      let
+        reusedFromAlias fqn = findFirstJust (OBJ.keys aliases) \oldFqn ->
+          case OBJ.lookup oldFqn aliases of
+            Just tgt | tgt == fqn -> OBJ.lookup oldFqn cuids
+            _ -> Nothing
+      in
+        filter (\fqn -> not (OBJ.member fqn cuids) && reusedFromAlias fqn == Nothing) (OBJ.keys current)
+
+    needsIndividuals :: Array String -> OBJ.Object String -> OBJ.Object String -> Array String
+    needsIndividuals current prevMap aliases =
+      let
+        reusedFromAlias nm = findFirstJust (OBJ.keys aliases) \oldNm ->
+          case OBJ.lookup oldNm aliases of
+            Just tgt | tgt == nm -> OBJ.lookup oldNm prevMap
+            _ -> Nothing
+      in
+        filter (\nm -> not (OBJ.member nm prevMap) && reusedFromAlias nm == Nothing) current
+  in
+    { mappingWithAliases
+    , needCuids:
+        { contexts: needs cur.contexts ctx.cuids ctx.aliases
+        , roles: needs cur.roles rol.cuids rol.aliases
+        , properties: needs cur.properties prop.cuids prop.aliases
+        , views: needs cur.views view.cuids view.aliases
+        , states: needs cur.states st.cuids st.aliases
+        , actions: needs cur.actions act.cuids act.aliases
+        , contextIndividuals: needsIndividuals cur.contextIndividuals pruned.contextIndividuals decisions.contextIndividuals
+        , roleIndividuals: needsIndividuals cur.roleIndividuals pruned.roleIndividuals decisions.roleIndividuals
+        }
+    }
 
 -- Finalize CUID assignments: copy existing cuids from oldFqn to newFqn wherever alias old->new exists and new lacks a cuid
 finalizeCuidAssignments

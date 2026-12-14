@@ -53,6 +53,17 @@ published to the Repository before distributing PDR 3.3.13.
 Run `pnpm run test:systemPermissionsUpgrade` against that Repository to check
 the update from a restored installation and the subsequent no-op startup.
 
+### System models and Kamer instance upgrade
+
+The 3.3.14 data upgrade refreshes each installed model represented in
+`src/model/systemmodels` from its specified Repository version, without
+installing models that are absent. Publish those revisions before release.
+It then adds the stable `System$ContextWithNotification` type to the stored
+`allTypes` of every locally known `Stadskamers$Kamer` instance. If Stadskamers
+is absent, the instance migration is skipped; missing type mappings or failed
+saves stop the upgrade. The migration is local and does not rewrite signed
+deltas or change the Stadskamers model definition.
+
 ### Retired HasKey migration
 
 System@7.0 no longer carries the obsolete 3.1.3 migration from

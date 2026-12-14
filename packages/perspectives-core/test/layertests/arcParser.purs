@@ -17,9 +17,9 @@ import Parsing.Combinators (try)
 import Parsing.Indent.Monadic (withPos)
 import Parsing.String (char, eof)
 import Perspectives.Parsing.Arc (contextRoleE, domain, formE, tableE, tableFormE, thingRoleE, typeAheadFormE, userRoleE)
-import Perspectives.Parsing.Arc.AST (ContextE, ContextPart(..), FormE(..), FreeFormScreenE(..), RoleE(..), RoleIdentification(..), RolePart(..), RowE(..), ScreenE(..), ScreenElement(..), TabE(..), TableE(..), TableFormE(..), TableFormOrWhenE(..), TableFormSectionE(..), TypeAheadFormE(..), WhoWhatWhereScreenE(..), PropsOrView(..), StateSpecification(..))
+import Perspectives.Parsing.Arc.AST (ContextE, ContextPart(..), IdentityAnnotation(..), FormE(..), FreeFormScreenE(..), RoleE(..), RoleIdentification(..), RolePart(..), RowE(..), ScreenE(..), ScreenElement(..), TabE(..), TableE(..), TableFormE(..), TableFormOrWhenE(..), TableFormSectionE(..), TypeAheadFormE(..), WhoWhatWhereScreenE(..), PropsOrView(..), StateSpecification(..))
 import Perspectives.Parsing.Arc.Expression.AST (BinaryStep(..), FilledByAttribute(..), Operator(..), SimpleStep(..), Step(..), TypeCombination(..))
-import Perspectives.Parsing.Arc.IndentParser (getArcParserState, getCurrentContext, getCurrentState, inSubContext, protectObject, runIndentParser, setObject, setSubject, withArcParserState, withEntireBlock)
+import Perspectives.Parsing.Arc.IndentParser (getArcParserState, getCurrentContext, getCurrentState, inSubContext, protectObject, recordIdentityAnnotation, runIndentParser, runIndentParserWithIdentityAnnotations, setObject, setSubject, withArcParserState, withEntireBlock)
 import Perspectives.Parsing.Arc.Position (ArcPosition(..))
 import Perspectives.Representation.ExplicitSet (ExplicitSet(..))
 import Perspectives.Representation.TypeIdentifiers (ContextType(..), EnumeratedRoleType(..), RoleType(..))
@@ -136,6 +136,18 @@ theSuite = suite "Perspectives.Parsing.Arc regressions" do
     case result of
       Right state ->
         assert "Expected the protected object to be restored" (state.object == Nothing)
+      Left err -> failure (show err)
+
+  test "identity annotations survive leaving a scope but not backtracking out of it" do
+    let
+      at column = ArcPosition { line: 1, column }
+      record name column = recordIdentityAnnotation { declaration: at column, name, annotation: NewIdentity, start: at column, end: at column }
+    Tuple result annotations <- runIndentParserWithIdentityAnnotations "xy" $
+      (try (inSubContext "Failed" (record "Discarded" 1 *> char 'x' *> fail "backtrack")) <|> pure unit)
+        *> inSubContext "Kept" (record "Kept" 2 *> char 'x')
+        *> char 'y'
+    case result of
+      Right _ -> assert "Expected only the annotation of the successful scope" (map _.name annotations == [ "Kept" ])
       Left err -> failure (show err)
 
   test "An empty role declaration fails" do

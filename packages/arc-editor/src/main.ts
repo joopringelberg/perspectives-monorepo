@@ -17,9 +17,10 @@ import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
 import { configurePDRproxy, PDRproxy, SharedWorkerChannelPromise } from "perspectives-proxy";
 import { ARC_LANGUAGE_ID, ARC_TAB_SIZE, arcLanguageConfiguration, arcMonarchLanguage } from "./arcLanguage.ts";
 import { parseLaunchParams } from "./launchParams.ts";
-import { contextQualifiedRoleName, diagnosticToMarker, DocumentSync, localTypeName, LspClient, lspRangeToRange, modelUriOfSourceUri, visibleDiagnostic, type LspCompletionList, type LspDiagnostic, type LspLocation, type LspMembers, type LspPerspectivesOn } from "./lspClient.ts";
+import { contextQualifiedRoleName, diagnosticToMarker, DocumentSync, localTypeName, LspClient, lspRangeToRange, modelUriOfSourceUri, visibleDiagnostic, type LspCompletionList, type LspDiagnostic, type LspLocation, type LspMembers, type LspPerspectivesOn, type LspRange } from "./lspClient.ts";
 import { NavigationHistory } from "./navigation.ts";
 import { feedbackEntries } from "./feedback.ts";
+import { annotationRemovals, annotationsConfirmed, isNewReport, parseIdentityReport, preflightSourceSave, type IdentityChange, type IdentityReport } from "./identityChanges.ts";
 import { setupFeedbackSplitter } from "./feedbackSplitter.ts";
 import { enclosingContextOfRole } from "./structure.ts";
 import { classifyFeedback, ManifestSession, type ProxyLike, type WatchedProperty } from "./manifestSession.ts";
@@ -28,6 +29,7 @@ import { classifyFeedback, ManifestSession, type ProxyLike, type WatchedProperty
 
 const $ = (id: string) => document.getElementById(id)!;
 const saveButton = $("save") as HTMLButtonElement;
+const removeAnnotationsButton = $("removeIdentityAnnotations") as HTMLButtonElement;
 
 function notice(text: string | undefined, kind: "error" | "info" = "error") {
   const n = $("notice");
@@ -90,6 +92,8 @@ function refreshControls() {
   editor.updateOptions({ readOnly: !session || !!reason || !showingMain });
   ($("back") as HTMLButtonElement).disabled = !history.canGoBack() && showingMain;
   ($("forward") as HTMLButtonElement).disabled = !history.canGoForward();
+  removeAnnotationsButton.hidden = !annotationsConfirmed(displayedIdentityReport, mainModel.getValue());
+  removeAnnotationsButton.disabled = !session || !!reason || saving;
 }
 
 editor.onDidChangeModelContent(refreshControls);
@@ -105,6 +109,9 @@ monaco.editor.onDidChangeMarkers(resources => {
 // ---------- Language Server (runs inside the PDR, see README) ----------
 let lsp: LspClient | undefined;
 let mainSync: DocumentSync | undefined;
+let identityRequest = 0;
+let displayedIdentityReport: IdentityReport | undefined;
+let identityDisplayVersion = 0;
 const lspToMonaco = new Map<string, monaco.editor.ITextModel>();   // LSP uri -> Monaco model
 const monacoToLsp = new Map<string, string>();                      // Monaco uri -> LSP uri
 const diagnosticsByModel = new Map<string, LspDiagnostic[]>();
@@ -403,7 +410,42 @@ monaco.editor.registerEditorOpener({
   },
 });
 
-mainModel.onDidChangeContent(() => mainSync?.changed());
+mainModel.onDidChangeContent(() => {
+  mainSync?.changed();
+  monaco.editor.setModelMarkers(mainModel, "preflight", []);
+});
+
+function showPreflightDiagnostics(diagnostics: LspDiagnostic[]) {
+  monaco.editor.setModelMarkers(mainModel, "preflight",
+    diagnostics.map(d => diagnosticToMarker(d, n => mainModel.getLineContent(n), mainModel.getLineCount())));
+}
+
+// After a stored compilation of exactly this source, its identity annotations are confirmed and can be removed.
+async function removeConfirmedAnnotations() {
+  const report = displayedIdentityReport;
+  const source = mainModel.getValue();
+  if (!lsp || !annotationsConfirmed(report, source)) {
+    notice("Identity annotations can only be removed from the source of the latest stored compilation.", "info");
+    return;
+  }
+  try {
+    const found = await lsp.request<{ range: LspRange }[]>("perspectives/identityAnnotations", { source });
+    if (mainModel.getValue() !== source) {
+      notice("The source changed; no annotations were removed.", "info");
+      return;
+    }
+    if (!found.length) {
+      notice("This source has no identity annotations.", "info");
+      return;
+    }
+    const removals = annotationRemovals(source.split("\n"), found.map(item => item.range));
+    mainModel.pushEditOperations([], removals.map(range => ({ range: lspRangeToRange(range), text: "" })), () => null);
+    notice(`Removed ${removals.length} confirmed identity annotation${removals.length === 1 ? "" : "s"}. Save to store the cleaned source.`, "info");
+  } catch (e) {
+    notice(`Could not remove identity annotations: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  refreshControls();
+}
 
 async function startLsp(proxy: { lsp(message: object): Promise<object[]> }) {
   try {
@@ -437,6 +479,7 @@ function onPropertyChange(prop: WatchedProperty) {
         savedSource = incoming;
       }
       if (s.ArcSource === undefined) notice("This manifest has no ARC source yet. Write one and save it to create the ArcFile.", "info");
+      if (displayedIdentityReport) showIdentityReport(displayedIdentityReport, savedSource);
       break;
     }
     case "ArcFeedback": {
@@ -481,17 +524,164 @@ function onPropertyChange(prop: WatchedProperty) {
   refreshControls();
 }
 
+function showIdentityReport(report: IdentityReport, source: string | undefined) {
+  const displayVersion = ++identityDisplayVersion;
+  displayedIdentityReport = report;
+  const status = $("identityStatus");
+  status.textContent = !report.baselineAvailable
+    ? `Stored model revision ${report.revision}; no previous mapping was available for comparison.`
+    : report.source === source
+      ? `Stored model revision ${report.revision} for the saved source. Review the identities below.`
+      : `Stored model revision ${report.revision}; its source differs from the saved source.`;
+  const targets: { cell: HTMLTableCellElement; name: string; kind: string }[] = [];
+  const row = (cells: string[], nameIndex: number) => {
+    const tr = document.createElement("tr");
+    cells.forEach((text, index) => {
+      const td = document.createElement("td");
+      td.textContent = text || "—";
+      tr.append(td);
+      if (index === nameIndex && text) targets.push({ cell: td, name: text, kind: cells[0] });
+    });
+    return tr;
+  };
+  const changed = report.changes.filter(change => change.result !== "unchanged");
+  const unchanged = report.changes.filter(change => change.result === "unchanged");
+  const label: Record<IdentityChange["result"], string> = {
+    unchanged: "Same stable identity", renamed: "Same stable identity",
+    added: "New stable identity", removed: "No longer present", ambiguous: "Needs review",
+  };
+  $("identityRows").replaceChildren(...changed.map(change =>
+    row([change.kind, change.previous, change.current, label[change.result], change.identity], 2)));
+  $("identityTable").hidden = !changed.length;
+  $("identityUnchangedRows").replaceChildren(...unchanged.map(change =>
+    row([change.kind, change.current, change.identity], 1)));
+  $("identityUnchanged").hidden = !unchanged.length;
+  if (report.baselineAvailable && !changed.length) status.textContent += " No identity changes detected.";
+  refreshControls();
+  if (lsp && mainModel.getValue() === report.source && targets.length) {
+    void addIdentityLinks(report, targets, displayVersion);
+  }
+}
+
+function clearIdentityReport(message: string) {
+  identityDisplayVersion++;
+  displayedIdentityReport = undefined;
+  $("identityStatus").textContent = message;
+  $("identityTable").hidden = true;
+  $("identityUnchanged").hidden = true;
+  refreshControls();
+}
+
+async function addIdentityLinks(report: IdentityReport, targets: { cell: HTMLTableCellElement; name: string; kind: string }[], displayVersion: number) {
+  const client = lsp;
+  if (!client) return;
+  try {
+    await mainSync?.flushPending();
+    const locations = await client.request<{ name: string; kind: string; range: LspRange }[]>("perspectives/identityLocations",
+      { uri: mainModel.uri.toString(), source: report.source });
+    if (displayVersion !== identityDisplayVersion || mainModel.getValue() !== report.source) return;
+    const kinds: Record<string, string[]> = {
+      Context: ["context"], Role: ["enumeratedRole", "calculatedRole"],
+      Property: ["enumeratedProperty", "calculatedProperty"], View: ["view"],
+      "Indexed context": ["indexedContext"], "Indexed role": ["indexedRole"],
+    };
+    for (const target of targets) {
+      const location = locations.find(item => item.name === target.name && kinds[target.kind]?.includes(item.kind));
+      if (!location) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = target.name;
+      button.title = "Go to declaration";
+      button.addEventListener("click", () => {
+        if (mainModel.getValue() !== report.source) {
+          notice("The source changed since this identity report; save it before navigating from the report.", "info");
+          return;
+        }
+        showModel(mainModel, lspRangeToRange(location.range));
+      });
+      target.cell.replaceChildren(button);
+    }
+  } catch (e) {
+    if (displayVersion === identityDisplayVersion) {
+      $("identityStatus").textContent += ` Declaration links unavailable: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+}
+
+async function readIdentityReport(modelUri: string, store: string): Promise<IdentityReport | null> {
+  if (!lsp) throw new Error("Language server is unavailable");
+  const result = await withTimeout(lsp.request<unknown>("perspectives/identityChanges", { modelUri, store }), 10000, "Reading identity report timed out");
+  if (result === null) return null;
+  if (typeof result !== "string") throw new Error("Invalid identity report response");
+  return parseIdentityReport(result);
+}
+
+async function waitForIdentityReport(request: number, modelUri: string, store: string, previousId: string | null, source: string) {
+  try {
+    for (let attempt = 0; attempt < 90 && request === identityRequest; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      if (request !== identityRequest) return;
+      const report = await readIdentityReport(modelUri, store);
+      if (request !== identityRequest) return;
+      if (isNewReport(report, previousId, source)) {
+        showIdentityReport(report, savedSource);
+        return;
+      }
+    }
+    if (request === identityRequest) clearIdentityReport("Could not confirm a stored identity report for this source. Check ArcFeedback and the manifest storage settings.");
+  } catch (e) {
+    if (request === identityRequest) clearIdentityReport(`Could not read identity report: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
 async function save() {
   if (!session || saveButton.disabled) return;
   const source = mainModel.getValue();
+  const sourceBeforeSave = savedSource;
   saving = true;
-  badge("saveStatus", "Saving…", "busy");
+  const request = ++identityRequest;
+  const modelUri = session.state.VersionedModelURI;
+  let trackingStarted = false;
+  badge("saveStatus", "Validating…", "busy");
   refreshControls();
   try {
+    if (!lsp || !modelUri) throw new Error("The language server or versioned model URI is unavailable; the source was not saved.");
+    const client = lsp;
+    const currentSession = session;
+    const isCurrent = () => mainModel.getValue() === source && savedSource === sourceBeforeSave &&
+      session === currentSession && session.state.VersionedModelURI === modelUri;
+    showPreflightDiagnostics([]);
+    await preflightSourceSave(
+      () => withTimeout(client.request<unknown>("perspectives/preflightSave", { manifest: currentSession.manifestId, modelUri, source }),
+        120000, "Save validation timed out"),
+      isCurrent,
+      diagnostics => { if (mainModel.getValue() === source) showPreflightDiagnostics(diagnostics); });
+    const store = session.state.Store;
+    const canTrack = session.state.AutoUpload === "true" && (store === "Repository" || store === "Locally");
+    let previousId: string | null = null;
+    let trackingError: string | undefined;
+    trackingStarted = true;
+    if (canTrack) {
+      clearIdentityReport("Waiting for compilation and storage…");
+      try {
+        previousId = (await readIdentityReport(modelUri, store))?.id ?? null;
+      } catch (e) {
+        trackingError = e instanceof Error ? e.message : String(e);
+      }
+    } else {
+      clearIdentityReport("No identity report will be produced: automatic compilation or model storage is disabled.");
+    }
+    if (!isCurrent()) {
+      throw new Error("The source or manifest changed during validation; retry the save.");
+    }
+    badge("saveStatus", "Saving…", "busy");
     await session.save(source);
     savedSource = source;
     badge("saveStatus", `Saved ${new Date().toLocaleTimeString()}`, "ok");
+    if (trackingError) clearIdentityReport(`Cannot track the stored identity report: ${trackingError}`);
+    else if (canTrack) void waitForIdentityReport(request, modelUri, store, previousId, source);
   } catch (e) {
+    if (trackingStarted) clearIdentityReport("The source was not saved; no identity changes were confirmed.");
     badge("saveStatus", "Save failed", "error");
     notice(`Saving failed: ${e instanceof Error ? e.message : String(e)}`);
   } finally {
@@ -501,6 +691,7 @@ async function save() {
 }
 
 saveButton.addEventListener("click", save);
+removeAnnotationsButton.addEventListener("click", () => void removeConfirmedAnnotations());
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, save);
 
 function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
@@ -534,6 +725,17 @@ async function start() {
     if (reason) notice(reason, "info");
     refreshControls();
     await startLsp(proxy as any);
+    const modelUri = session.state.VersionedModelURI;
+    const store = session.state.Store;
+    if (lsp && modelUri && (store === "Repository" || store === "Locally")) {
+      const request = identityRequest;
+      try {
+        const report = await readIdentityReport(modelUri, store);
+        if (request === identityRequest && report) showIdentityReport(report, savedSource);
+      } catch (e) {
+        if (request === identityRequest) clearIdentityReport(`Could not read identity report: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
   } catch (e) {
     notice(`Runtime unavailable: ${e instanceof Error ? e.message : String(e)}`);
   }

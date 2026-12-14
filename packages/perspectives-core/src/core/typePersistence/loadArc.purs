@@ -27,22 +27,26 @@ import Control.Monad.Error.Class (catchError, throwError)
 import Control.Monad.Trans.Class (lift)
 import Data.MediaType (MediaType(..))
 import Effect.Aff.Class (liftAff)
-import Data.Array (delete, null)
+import Data.Array (delete, filter, find, null)
+import Data.Bifunctor (lmap)
 import Data.Either (Either(..))
 import Data.Foldable (for_)
 import Data.List (List(..))
 import Data.Map (lookup)
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), isNothing, maybe)
+import Data.String (Pattern(..), drop, lastIndexOf)
 import Data.Newtype (over, unwrap)
 import Data.String.Regex (Regex, replace) as Regex
 import Data.String.Regex.Flags (noFlags)
 import Data.String.Regex.Unsafe (unsafeRegex)
+import Data.String.Common (joinWith)
 import Data.Tuple (Tuple(..))
 import Data.Unit (unit)
 import Effect.Class (liftEffect)
 import Effect.Exception (error)
 import Foreign (unsafeToForeign)
-import Foreign.Object (empty)
+import Foreign.Object (Object, empty)
+import Foreign.Object (fromFoldable, lookup, values) as OBJ
 import Parsing (ParseError(..))
 import Perspectives.Checking.PerspectivesTypeChecker (checkDomeinFile)
 import Perspectives.Assignment.StateCache (clearModelStates)
@@ -50,11 +54,12 @@ import Perspectives.CoreTypes (MonadPerspectives, MonadPerspectivesTransaction)
 import Perspectives.DomeinCache (retrieveDomeinFile, storeDomeinFileInCache)
 import Perspectives.DomeinFile (DomeinFile(..), DomeinFileRecord, defaultDomeinFileRecord, deriveModelDependencies, stampDomeinFileTypeVersion)
 import Perspectives.Extern.Couchdb (installModelLocally)
-import Perspectives.Identifiers (modelUriVersion, unversionedModelUri)
+import Perspectives.Identifiers (isModelUri, modelUriVersion, unversionedModelUri)
 import Perspectives.InvertedQuery.Storable (StoredQueries, removeInvertedQueriesContributedByModel)
 import Perspectives.Parsing.Arc (domain)
-import Perspectives.Parsing.Arc.AST (ContextE(..))
-import Perspectives.Parsing.Arc.IndentParser (position2ArcPosition, runIndentParser)
+import Perspectives.Parsing.Arc.AST (ContextE(..), IdentityAnnotation(..), IdentityAnnotationE)
+import Perspectives.Parsing.Arc.IndentParser (position2ArcPosition, runIndentParserWithIdentityAnnotations)
+import Perspectives.Parsing.Arc.Position (ArcPosition(..))
 import Perspectives.Parsing.Arc.PhaseThree (phaseThree)
 import Perspectives.Parsing.Arc.PhaseTwo (traverseDomain)
 import Perspectives.Parsing.Arc.PhaseTwoDefs (PhaseTwoState, runPhaseTwo_', toStableModelUri)
@@ -65,9 +70,16 @@ import Perspectives.PerspectivesState (clearQueryCache)
 import Perspectives.ResourceIdentifiers (resourceIdentifier2WriteDocLocator, takeGuid)
 import Perspectives.SideCar.PhantomTypedNewtypes (Readable)
 import Perspectives.Sidecar.NormalizeTypeNames (StableIdMappingForModel, getinstalledModelCuids, normalizeInvertedQueries, normalizeTypes)
+import Perspectives.Representation.CalculatedProperty (CalculatedProperty(..))
+import Perspectives.Representation.CalculatedRole (CalculatedRole(..))
+import Perspectives.Representation.Context (Context(..))
+import Perspectives.Representation.EnumeratedProperty (EnumeratedProperty(..))
+import Perspectives.Representation.EnumeratedRole (EnumeratedRole(..))
+import Perspectives.Representation.View (View(..))
+import Perspectives.Sidecar.IdentityDecisions (AnnotatedDeclaration, decideIdentities)
 import Perspectives.Sidecar.StableIdMapping (ContextUri(..), ModelUri(..), Stable, StableIdMapping, fromLocalModels, fromRepository, idUriForContext, loadStableMapping)
 import Perspectives.Sidecar.UniqueTypeNames as UTN
-import Prelude (bind, discard, pure, show, ($), (/=), (<<<), (<>), (==), (>=>), (<$>))
+import Prelude (bind, discard, map, pure, show, ($), (&&), (+), (/=), (<<<), (<>), (==), (>=>), (<$>), (<#>), (>>=), (||))
 import Simple.JSON (writeJSON)
 
 -- | The functions in this module load Arc files and parse and compile them to DomeinFiles.
@@ -89,6 +101,12 @@ type Source = String
 -- | modelUriReadable should be the Readable ModelUri with version for error reporting.
 loadAndCompileArcFile_ :: ModelUri Stable -> Source -> Boolean -> String -> String -> Maybe String -> MonadPerspectivesTransaction (Either (Array PerspectivesError) (Tuple (DomeinFile Stable) (Tuple StoredQueries StableIdMapping)))
 loadAndCompileArcFile_ dfid text saveInCache modelCuid modelUriReadable mbasedOnVersion = do
+  Tuple _ result <- loadAndCompileArcFileWithBaseline_ dfid text saveInCache modelCuid modelUriReadable mbasedOnVersion
+  pure result
+
+-- | Return the exact sidecar used for compilation along with the compilation result.
+loadAndCompileArcFileWithBaseline_ :: ModelUri Stable -> Source -> Boolean -> String -> String -> Maybe String -> MonadPerspectivesTransaction (Tuple (Maybe StableIdMapping) (Either (Array PerspectivesError) (Tuple (DomeinFile Stable) (Tuple StoredQueries StableIdMapping))))
+loadAndCompileArcFileWithBaseline_ dfid text saveInCache modelCuid modelUriReadable mbasedOnVersion = do
   -- Retrieve existing sidecar (if any) from repository. domeinFilename should be Stable.
   mMapping <- lift $ loadStableMapping dfid fromRepository
   version <- case modelUriVersion (unwrap dfid) of
@@ -102,11 +120,18 @@ loadAndCompileArcFile_ dfid text saveInCache modelCuid modelUriReadable mbasedOn
         Just basedOnVersion -> lift $ loadStableMapping (ModelUri basedOnVersion) fromRepository
         -- In this case, we take the mapping from the local models (stored under unversioned document names).
         Nothing -> lift $ loadStableMapping (over ModelUri unversionedModelUri dfid) fromLocalModels
-      -- In this case, we generate new CUIDs. Most likely this is the first version ever for this model.
-      -- Nothing -> pure Nothing
-      loadAndCompileArcFileWithSidecar_ (over ModelUri unversionedModelUri dfid) text saveInCache mmapping modelCuid modelUriReadable (Just version)
+      case mbasedOnVersion of
+        -- An expected baseline is missing: stop rather than give existing types new identities.
+        Just basedOnVersion | isNothing mmapping -> pure $ Tuple Nothing $ Left
+          [ Custom ("The stable identity mapping (stableIdMapping.json) of BasedOnVersion " <> basedOnVersion <> " is missing, so identities cannot be preserved. Restore that mapping or choose another BasedOnVersion.") ]
+        -- Without a mapping we generate new CUIDs. Most likely this is the first version ever for this model.
+        _ -> do
+          result <- loadAndCompileArcFileWithSidecar_ (over ModelUri unversionedModelUri dfid) text saveInCache mmapping modelCuid modelUriReadable (Just version)
+          pure $ Tuple mmapping result
     -- The case below is when we've compiled this version before.
-    Just _ -> loadAndCompileArcFileWithSidecar_ (over ModelUri unversionedModelUri dfid) text saveInCache mMapping modelCuid modelUriReadable (Just version)
+    Just _ -> do
+      result <- loadAndCompileArcFileWithSidecar_ (over ModelUri unversionedModelUri dfid) text saveInCache mMapping modelCuid modelUriReadable (Just version)
+      pure $ Tuple mMapping result
 
 -- | Parses and compiles the ARC file and persists all compilation products locally:
 -- | 1. the DomeinFile in the local models database,
@@ -165,7 +190,7 @@ loadAndCompileArcFileWithSidecar_ :: ModelUri Stable -> Source -> Boolean -> May
 loadAndCompileArcFileWithSidecar_ dfid@(ModelUri stableModelUri) rawText saveInCache mMapping modelCuid modelUriReadable mversion =
   catchError
     ( do
-        (r :: Either ParseError ContextE) <- lift $ liftAff $ runIndentParser text domain
+        Tuple (r :: Either ParseError ContextE) annotations <- lift $ liftAff $ runIndentParserWithIdentityAnnotations text domain
         case r of
           Left e -> pure $ Left [ parseError2PerspectivesError e ]
           Right rec@(ContextE { id: sourceIdReadable }) -> do
@@ -174,10 +199,10 @@ loadAndCompileArcFileWithSidecar_ dfid@(ModelUri stableModelUri) rawText saveInC
             mversionOfSourceIdReadable <- pure $ modelUriVersion sourceIdReadable
             case mversionOfSourceIdReadable, mversion of
               Nothing, _ -> throwError $ error ("The domain declaration in the ARC file should be versioned. Found: " <> show sourceIdReadable)
-              Just _, Nothing -> compileIt rec
+              Just _, Nothing -> compileIt annotations rec
               Just versionInArc, Just version ->
                 if versionInArc /= version then throwError $ error ("The version in the domain declaration in the ARC file should match the version in the function argument. Found version " <> show versionInArc <> " but expected " <> show version)
-                else compileIt rec
+                else compileIt annotations rec
     )
     (\e -> pure $ Left [ Custom (show e) ])
 
@@ -187,8 +212,8 @@ loadAndCompileArcFileWithSidecar_ dfid@(ModelUri stableModelUri) rawText saveInC
   text :: String
   text = normalizeTrailingWhitespace rawText
 
-  compileIt :: ContextE -> MonadPerspectivesTransaction (Either (Array PerspectivesError) (Tuple (DomeinFile Stable) (Tuple StoredQueries StableIdMapping)))
-  compileIt (ContextE rec@{ id: sourceIdReadable, pos }) =
+  compileIt :: Array IdentityAnnotationE -> ContextE -> MonadPerspectivesTransaction (Either (Array PerspectivesError) (Tuple (DomeinFile Stable) (Tuple StoredQueries StableIdMapping)))
+  compileIt annotations (ContextE rec@{ id: sourceIdReadable, pos }) =
     if testModelName (unversionedModelUri sourceIdReadable) then do
       unversionedCtxt <- pure $ ContextE rec { id = unversionedModelUri sourceIdReadable }
       (Tuple result state :: Tuple (Either MultiplePerspectivesErrors (DomeinFile Readable)) PhaseTwoState) <-
@@ -208,37 +233,57 @@ loadAndCompileArcFileWithSidecar_ dfid@(ModelUri stableModelUri) rawText saveInC
             lift $ phaseThree dr'' state.postponedStateQualifiedParts state.screens
           case x' of
             Left e -> pure $ Left e
-            Right (Tuple correctedDFR invertedQueries) -> do
-              -- Compute updated StableIdMapping (with cuids and individuals) in one call
-              mapping2 <- UTN.updateStableMappingForModel dfid modelCuid correctedDFR mMapping
+            Right (Tuple correctedDFR invertedQueries) -> case identityDecisions correctedDFR annotations of
+              Left identityErrors -> pure $ Left identityErrors
+              Right decisions -> do
+                -- Compute updated StableIdMapping (with cuids and individuals) in one call
+                mapping2 <- UTN.updateStableMappingForModel dfid modelCuid correctedDFR mMapping decisions
 
-              -- Run the type checker (NOTE: but a stub, right now).
-              typeCheckErrors <- lift $ checkDomeinFile (DomeinFile correctedDFR)
-              if null typeCheckErrors then do
-                -- Add the source and _id.
-                df <- pure $ DomeinFile correctedDFR
-                  { arc = text
-                  -- Notice that this is the UNVERSIONED id. It will be overwritten with the versioned id when uploading to the repository.
-                  , _id = takeGuid $ unwrap id
-                  }
-                -- Now replace the readable name given by the modeller with a cuid, in FQNs:
-                normalizedDf@(DomeinFile normalizedDfr) <- lift $ normalizeTypes df mapping2
-                let
-                  dfWithDependencies = DomeinFile normalizedDfr
-                    { modelDependencies = Just $ deriveModelDependencies referredModels normalizedDfr.referredModels }
-                stampedDf <- pure $ case mversion of
-                  Nothing -> dfWithDependencies
-                  Just version -> stampDomeinFileTypeVersion version dfWithDependencies
+                -- Run the type checker (NOTE: but a stub, right now).
+                typeCheckErrors <- lift $ checkDomeinFile (DomeinFile correctedDFR)
+                if null typeCheckErrors then do
+                  -- Add the source and _id.
+                  df <- pure $ DomeinFile correctedDFR
+                    { arc = text
+                    -- Notice that this is the UNVERSIONED id. It will be overwritten with the versioned id when uploading to the repository.
+                    , _id = takeGuid $ unwrap id
+                    }
+                  -- Now replace the readable name given by the modeller with a cuid, in FQNs:
+                  normalizedDf@(DomeinFile normalizedDfr) <- lift $ normalizeTypes df mapping2
+                  let
+                    dfWithDependencies = DomeinFile normalizedDfr
+                      { modelDependencies = Just $ deriveModelDependencies referredModels normalizedDfr.referredModels }
+                  stampedDf <- pure $ case mversion of
+                    Nothing -> dfWithDependencies
+                    Just version -> stampDomeinFileTypeVersion version dfWithDependencies
 
-                if saveInCache then void $ lift $ storeDomeinFileInCache (toStableModelUri id) stampedDf else pure unit
+                  if saveInCache then void $ lift $ storeDomeinFileInCache (toStableModelUri id) stampedDf else pure unit
 
-                normalizedInvertedQueries <- lift $ normalizeInvertedQueries df mapping2 invertedQueries
+                  normalizedInvertedQueries <- lift $ normalizeInvertedQueries df mapping2 invertedQueries
 
-                pure $ Right $ Tuple stampedDf (Tuple normalizedInvertedQueries mapping2)
-              else
-                pure $ Left typeCheckErrors
+                  pure $ Right $ Tuple stampedDf (Tuple normalizedInvertedQueries mapping2)
+                else
+                  pure $ Left typeCheckErrors
     else
       pure $ Left [ (DomeinFileIdIncompatible modelUriReadable sourceIdReadable pos pos) ]
+
+  -- Validate the modeller's identity annotations and decide renames against the baseline mapping.
+  identityDecisions :: DomeinFileRecord Readable -> Array IdentityAnnotationE -> Either (Array PerspectivesError) UTN.IdentityDecisions
+  identityDecisions dfr annotations = do
+    declared <- annotatedDeclarations dfr annotations
+    case mMapping of
+      Nothing -> case filter isPrevious declared of
+        [] -> Right UTN.noIdentityDecisions
+        previous -> Left $ previous <#> \a -> IdentityDecisionRequired
+          "There is no previous identity mapping for this model, so `<previously: …>` cannot be confirmed. Remove the annotation if this is a new model."
+          a.start
+          a.end
+      Just previous -> lmap (map \p -> IdentityDecisionRequired p.message p.start p.end)
+        (decideIdentities (UTN.extractKeysFromDfr dfr) previous (unwrap dfr.id) declared (declarationPosition dfr))
+    where
+    isPrevious a = case a.annotation of
+      PreviouslyNamed _ -> true
+      NewIdentity -> false
 
   -- The model under construction itself is not remapped, only its dependencies.
   -- With this function we cover both cases: models in terms of Stable and in terms of Readable.
@@ -254,6 +299,51 @@ loadAndCompileArcFileWithSidecar_ dfid@(ModelUri stableModelUri) rawText saveInC
     Just m -> case idUriForContext m (ContextUri sourceIdReadable) of
       Nothing -> false
       Just s -> s == stableModelUri
+
+-- | Attach each identity annotation to the declaration on its line with the annotated name.
+annotatedDeclarations :: DomeinFileRecord Readable -> Array IdentityAnnotationE -> Either (Array PerspectivesError) (Array AnnotatedDeclaration)
+annotatedDeclarations dfr annotations = case filter (isNothing <<< attach) annotations of
+  [] -> Right $ annotations >>= (maybe [] pure <<< attach)
+  unattached -> Left $ unattached <#> \a -> IdentityDecisionRequired
+    "This identity annotation is not attached to the name of a context, role, property or view declaration."
+    a.start
+    a.end
+  where
+  declarations = declarationsOf dfr
+
+  attach :: IdentityAnnotationE -> Maybe AnnotatedDeclaration
+  attach a@{ declaration: ArcPosition { line } } =
+    find
+      ( \d -> lineOf d.pos == line &&
+          (afterLastDollar d.fqn == a.name || (d.category == "context" && isModelUri a.name && unversionedModelUri a.name == d.fqn))
+      )
+      declarations <#> \d -> { category: d.category, fqn: d.fqn, annotation: a.annotation, start: a.start, end: a.end }
+
+  lineOf (ArcPosition p) = p.line
+
+declarationsOf :: DomeinFileRecord Readable -> Array { category :: String, fqn :: String, pos :: ArcPosition }
+declarationsOf dfr =
+  (OBJ.values dfr.contexts <#> \(Context r) -> { category: "context", fqn: unwrap r.id, pos: r.pos })
+    <> (OBJ.values dfr.enumeratedRoles <#> \(EnumeratedRole r) -> { category: "role", fqn: unwrap r.id, pos: r.pos })
+    <> (OBJ.values dfr.calculatedRoles <#> \(CalculatedRole r) -> { category: "role", fqn: unwrap r.id, pos: r.pos })
+    <> (OBJ.values dfr.enumeratedProperties <#> \(EnumeratedProperty r) -> { category: "property", fqn: unwrap r.id, pos: r.pos })
+    <> (OBJ.values dfr.calculatedProperties <#> \(CalculatedProperty r) -> { category: "property", fqn: unwrap r.id, pos: r.pos })
+    <> (OBJ.values dfr.views <#> \(View r) -> { category: "view", fqn: unwrap r.id, pos: r.pos })
+
+-- | The declared position of a current type, or of the model itself.
+declarationPosition :: DomeinFileRecord Readable -> String -> ArcPosition
+declarationPosition dfr =
+  let
+    positions :: Object ArcPosition
+    positions = OBJ.fromFoldable (declarationsOf dfr <#> \d -> Tuple d.fqn d.pos)
+    modelPosition = maybe (ArcPosition { line: 1, column: 1 }) identity' (OBJ.lookup (unwrap dfr.id) positions)
+  in
+    \fqn -> maybe modelPosition identity' (OBJ.lookup fqn positions)
+  where
+  identity' p = p
+
+afterLastDollar :: String -> String
+afterLastDollar s = maybe s (\i -> drop (i + 1) s) (lastIndexOf (Pattern "$") s)
 
 type ArcSource = String
 type CrlSource = String

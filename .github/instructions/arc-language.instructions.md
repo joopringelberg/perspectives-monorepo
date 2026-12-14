@@ -37,6 +37,8 @@ context CurrentMeeting = filter Meetings with Name == "Planning"
 
 An indexed context or role declares a name used to find/index its instances. An indexed name is not a unique identity guarantee unless the model/runtime operation enforces uniqueness. The top-level `use` declarations import models; an `aspect` composes types, while `filledBy` describes instance-level binding constraints.
 
+Identity annotations follow a declared context, role, property or view name, before attributes or `=`: `user Groepswerker <previously: Regisseur> (relational)` continues the stable identity of the previous `Regisseur`; `thing Notitie <<new>>` declares a new identity. They only affect stable-identity decisions against the baseline mapping and can be removed after the source has been stored. The compiler rejects uncertain renames, reused historical names and same-name role kind changes until annotated; states and actions cannot be annotated. See `packages/perspectives-reference/identity_annotations.adoc`.
+
 `filledBy` constrains which role types may fill the declared role:
 
 ```arc

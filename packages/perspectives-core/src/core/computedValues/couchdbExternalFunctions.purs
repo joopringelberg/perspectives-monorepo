@@ -170,18 +170,18 @@ contextInstancesFromCouchdb contextTypeArr _ =
           Nothing -> pure []
           Just ct -> do
             stableCt :: ContextType <- lift $ toStable (ContextType ct)
-            -- push assumption!
-            instancesInCouchdb <- (lift entitiesDatabaseName) >>= \db -> lift $ getSafeViewOnDatabase db "defaultViews/contextView" (Key stableCt)
-            instancesInCache <- lift
-              ( do
-                  cache <- contextCache
-                  cachedContextAvars <- liftAff $ liftEffect (rvalues cache >>= pure <<< toArray)
-                  cachedContexts <- catMaybes <$> (liftAff $ traverse tryRead cachedContextAvars)
-                  pure $ context_id <$> filter (contextViewFilter stableCt) cachedContexts
-              )
-            pure $ instancesInCouchdb `union` instancesInCache
+            lift $ contextInstancesOfType stableCt
     )
     >>= handleExternalFunctionError "model://perspectives.domains#Couchdb$ContextInstances"
+
+contextInstancesOfType :: ContextType -> MonadPerspectives (Array ContextInstance)
+contextInstancesOfType ct = do
+  db <- entitiesDatabaseName
+  instancesInCouchdb <- getSafeViewOnDatabase db "defaultViews/contextView" (Key ct)
+  cache <- contextCache
+  cachedContextAvars <- liftAff $ liftEffect (rvalues cache >>= pure <<< toArray)
+  cachedContexts <- catMaybes <$> (liftAff $ traverse tryRead cachedContextAvars)
+  pure $ instancesInCouchdb `union` (context_id <$> filter (contextViewFilter ct) cachedContexts)
 
 pendingInvitations :: ContextInstance ~~> RoleInstance
 pendingInvitations _ =

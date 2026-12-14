@@ -16,6 +16,7 @@ module Perspectives.Sidecar.StableIdMapping
   , StateKeySnapshot
   , ViewKeySnapshot
   , emptyStableIdMapping
+  , decodeStableMapping
   , fromLocalModels
   , fromRepository
   , idUriForAction
@@ -38,11 +39,13 @@ module Perspectives.Sidecar.StableIdMapping
   ) where
 
 import Data.Either (Either(..))
+import Control.Monad.Error.Class (throwError)
 import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap, wrap)
 import Data.Show (show)
 import Data.Tuple (Tuple(..))
 import Effect.Aff.Class (liftAff)
+import Effect.Exception (error)
 import Foreign.Object (Object, empty)
 import Foreign.Object as OBJ
 import Partial.Unsafe (unsafePartial)
@@ -52,7 +55,7 @@ import Perspectives.Identifiers (modelUri2ModelUrl, typeUri2LocalName_, typeUri2
 import Perspectives.Persistence.API (fromBlob, getAttachment)
 import Perspectives.Persistent (modelDatabaseName)
 import Perspectives.SideCar.PhantomTypedNewtypes (ActionUri(..), ContextUri(..), ModelUri(..), PropertyUri(..), Readable, RoleUri(..), Stable, StateUri(..), ViewUri(..))
-import Prelude (bind, pure, ($), (*>), (<>), (==), (>>=))
+import Prelude (bind, discard, pure, ($), (*>), (<>), (==), (>>=))
 import Simple.JSON (readJSON)
 
 -- A compact, forward-compatible skeleton mapping sidecar.
@@ -72,6 +75,8 @@ type ContextKeySnapshot =
 type RoleKeySnapshot =
   { fqn :: String
   , declaringContextFqn :: String
+  , roleKind :: Maybe String
+  , declarationKind :: Maybe String
   , properties :: Array String
   , bindingTypes :: Array String
   , aspects :: Array String
@@ -368,6 +373,16 @@ fromLocalModels = false
 
 -- | Load the stable ID mapping sidecar for a given model (if any), from the Repository or from the local models.
 -- | When taken from the repository, ModelUri should include a version number.
+decodeStableMapping :: String -> Either String StableIdMapping
+decodeStableMapping txt = case readJSON txt of
+  Right (m :: StableIdMapping) | m.version == 5 -> Right m
+  _ -> case readJSON txt of
+    Right (m0 :: StableIdMappingWithoutIndividuals) | m0.version == 5 -> Right (upgradeWithoutIndividuals m0)
+    _ -> case readJSON txt of
+      Right (mv4 :: StableIdMappingV4) | mv4.version == 4 -> Right (upgradeV4 mv4)
+      Left e -> Left ("Could not decode stableIdMapping.json as a supported v4/v5 mapping: " <> show e)
+      _ -> Left "Could not decode stableIdMapping.json: unsupported sidecar version (expected v4 or v5)."
+
 loadStableMapping :: ModelUri Stable -> Boolean -> MonadPerspectives (Maybe StableIdMapping)
 loadStableMapping (ModelUri domeinFileName) fromRepo = do
   let split = unsafePartial modelUri2ModelUrl domeinFileName
@@ -377,22 +392,22 @@ loadStableMapping (ModelUri domeinFileName) fromRepo = do
     Nothing -> pure Nothing
     Just blob -> do
       txt <- liftAff $ fromBlob blob
-      pure $ case readJSON txt of
-        Right (m :: StableIdMapping) -> Just m
-        _ -> case readJSON txt of
-          Right (m0 :: StableIdMappingWithoutIndividuals) -> Just (upgradeWithoutIndividuals m0)
-          _ -> case readJSON txt of
-            Right (mv4 :: StableIdMappingV4) -> Just (upgradeV4 mv4)
-            _ -> Nothing
+      case decodeStableMapping txt of
+        Right mapping -> pure (Just mapping)
+        Left reason -> do
+          warnModel reason
+          throwError $ error reason
 
 loadStableMapping_ :: String -> String -> MonadPerspectives (Maybe StableIdMapping)
 loadStableMapping_ database documentName = do
   getAttachment database documentName "stableIdMapping.json" >>= case _ of
     Just f -> do
       x <- liftAff $ fromBlob f
-      case readJSON x of
-        Left e -> warnModel ("loadStableMapping_" <> show e) *> pure Nothing
-        Right sq -> pure $ Just sq
+      case decodeStableMapping x of
+        Left reason -> do
+          warnModel ("loadStableMapping_: " <> reason)
+          throwError $ error reason
+        Right mapping -> pure $ Just mapping
     Nothing -> pure Nothing
 
 idUriForContext

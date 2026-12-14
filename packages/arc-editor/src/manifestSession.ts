@@ -32,6 +32,10 @@ export class ManifestSession {
     this.params = params;
   }
 
+  get manifestId(): string {
+    return this.params.manifest;
+  }
+
   // Subscribes (continuously) to the watched properties; onChange is called with the property that changed.
   subscribe(onChange: (prop: WatchedProperty, state: ManifestState) => void, onError: (prop: WatchedProperty, e: string) => void): Promise<void> {
     return Promise.all(WATCHED_PROPERTIES.map(prop =>

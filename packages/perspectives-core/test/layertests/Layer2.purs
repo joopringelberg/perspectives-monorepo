@@ -60,6 +60,7 @@ import Test.CausalSync (theSuite) as CS
 import Test.InheritedPropertyAuthorization (theSuite) as IPA
 import Test.TransactionOwnership (indexingSuite)
 import Test.DeclaredContextActions (theSuite) as DCA
+import Test.KamerUpgrade (theSuite) as KU
 
 -- import Test.ContextAndRole (theSuite) as CAR
 -- import Test.Queries (theSuite) as QR
@@ -70,6 +71,7 @@ main = runTest do
   -- Additional model suites remain disabled.
   -- LARC.theSuite
   PR.theSuite
+  KU.theSuite
   indexingSuite
   DCA.theSuite
   PC.theSuite

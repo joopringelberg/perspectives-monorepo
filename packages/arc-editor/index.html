@@ -37,6 +37,20 @@
         </details>
         <h2>ArcFeedback <span id="feedbackKind" class="badge"></span></h2>
         <pre id="feedback">No feedback yet.</pre>
+        <details id="identityPanel" open>
+          <summary>Identity changes</summary>
+          <p id="identityStatus" role="status">No identity report yet.</p>
+          <p>Stable identity does not prove intent. Swapping two definitions can leave both names attached to their old identities without a rename being reported.</p>
+          <button id="removeIdentityAnnotations" type="button" hidden title="Remove the identity annotations confirmed by the latest stored compilation">Remove confirmed identity annotations</button>
+          <table id="identityTable" hidden>
+            <thead><tr><th>Kind</th><th>Previous name</th><th>Current name</th><th>Result</th><th>Stable identity</th></tr></thead>
+            <tbody id="identityRows"></tbody>
+          </table>
+          <details id="identityUnchanged" hidden>
+            <summary>Unchanged identities</summary>
+            <table><thead><tr><th>Kind</th><th>Name</th><th>Stable identity</th></tr></thead><tbody id="identityUnchangedRows"></tbody></table>
+          </details>
+        </details>
       </section>
     </div>
     <script type="module" src="./src/main.ts"></script>

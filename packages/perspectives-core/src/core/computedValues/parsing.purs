@@ -26,6 +26,7 @@ module Perspectives.Extern.Parsing where
 
 import Prelude
 
+import Control.Monad (unless)
 import Control.Monad.Error.Class (catchError, throwError, try)
 import Control.Monad.State (StateT, execStateT, get, put)
 import Control.Monad.Trans.Class (lift)
@@ -44,12 +45,13 @@ import Effect.Aff (error, message)
 import Effect.Aff.Class (liftAff)
 import Effect.Class (liftEffect)
 import Foreign (Foreign, unsafeToForeign)
-import Foreign.Object (Object, empty, filterKeys, fromFoldable, insert, isEmpty, lookup, singleton, union)
+import Foreign.Object (Object, delete, empty, filterKeys, fromFoldable, insert, isEmpty, lookup, singleton, union)
 import Main.RecompileBasicModels (UninterpretedDomeinFile(..), recompileModelsAtUrl)
 import Partial.Unsafe (unsafePartial)
 import Perspectives.CoreTypes (type (~~>), MonadPerspectives, MonadPerspectivesQuery, MonadPerspectivesTransaction, TranslationTable(..), mkLibEffect1, mkLibEffect2, mkLibEffect3, mkLibFunc1, mkLibFunc2, mkLibFunc3, (##>), (##>>))
 import Perspectives.Couchdb (DeleteCouchdbDocument(..), DocWithAttachmentInfo)
 import Perspectives.Couchdb.Revision (Revision_, changeRevision)
+import Perspectives.Cuid2 (cuid2)
 import Perspectives.DependencyTracking.Array.Trans (ArrayT(..))
 import Perspectives.DomeinCache (AttachmentFiles, lookupStableModelUri_)
 import Perspectives.DomeinFile (DomeinFile(..))
@@ -70,18 +72,21 @@ import Perspectives.ModelTranslation.Representation (ModelTranslation(..))
 import Perspectives.Parsing.Arc.PhaseTwoDefs (withStableDomeinFile)
 import Perspectives.Parsing.Messages (PerspectivesError(..))
 import Perspectives.Persistence.API (addAttachment, addDocument, deleteDocument, fromBlob, getAttachment, getDocument, getDocument_, retrieveDocumentVersion, toFile, tryGetDocument_)
+import Perspectives.Persistent (modelDatabaseName)
 import Perspectives.PerspectivesState (addWarning, getModelUris, getWarnings, modelsDatabaseName, resetWarnings, setModelUri, setModelUris, setWarnings)
 import Perspectives.Query.UnsafeCompiler (getPropertyValues)
 import Perspectives.Representation.Class.Cacheable (cacheEntity, tryReadEntiteitFromCache)
 import Perspectives.Representation.InstanceIdentifiers (RoleInstance, Value(..))
+import Perspectives.ResourceIdentifiers (resourceIdentifier2WriteDocLocator)
 import Perspectives.Representation.ThreeValuedLogic (ThreeValuedLogic(..))
 import Perspectives.Representation.TypeIdentifiers (CalculatedPropertyType(..), EnumeratedPropertyType(..), EnumeratedRoleType(..), PropertyType(..), RoleType(..))
 import Perspectives.RunMonadPerspectivesTransaction (runEmbeddedTransaction)
 import Perspectives.SideCar.PhantomTypedNewtypes (ModelUri(..))
-import Perspectives.Sidecar.StableIdMapping (ModelUri(..), StableIdMapping, loadStableMapping, Stable) as Sidecar
+import Perspectives.Sidecar.StableIdMapping (ModelUri(..), StableIdMapping, loadStableMapping, loadStableMapping_, Stable) as Sidecar
 import Perspectives.Sidecar.StableIdMapping (fromRepository)
+import Perspectives.Sidecar.IdentityChanges (identityReport)
 import Perspectives.TCP.Configuration (buildTCPConfiguration) as TCP
-import Perspectives.TypePersistence.LoadArc (loadAndCompileArcFile_)
+import Perspectives.TypePersistence.LoadArc (loadAndCompileArcFile_, loadAndCompileArcFileWithBaseline_, normalizeTrailingWhitespace)
 import Perspectives.Warning (PerspectivesWarning(..))
 import Simple.JSON (readJSON, readJSON_, writeJSON)
 import Unsafe.Coerce (unsafeCoerce)
@@ -172,14 +177,19 @@ uploadToRepository modelUri_ arcSource_ basedOnVersion_ versionedModelManifest =
               Nothing, _ -> lift $ addWarning { message: "Parsing$UploadToRepository: no model CUID given!", error: "", externalRoleId: "", contextName: "" }
               _, Nothing -> lift $ addWarning { message: "Parsing$UploadToRepository: no model URI Readable given!", error: "", externalRoleId: "", contextName: "" }
               Just (Value modelCuid), Just (Value modelUriReadable) -> do
-                r <- loadAndCompileArcFile_ ((Sidecar.ModelUri modelUri) :: Sidecar.ModelUri Sidecar.Stable) arcSource false modelCuid modelUriReadable mbasedOnVersion
+                -- Capture the document revision before loading its sidecar and
+                -- compiling. The eventual document write must use this exact
+                -- revision so a concurrent baseline replacement cannot win.
+                expectedRevision <- lift $ retrieveDocumentVersion split.repositoryUrl split.documentName
+                Tuple baseline r <- loadAndCompileArcFileWithBaseline_ ((Sidecar.ModelUri modelUri) :: Sidecar.ModelUri Sidecar.Stable) arcSource false modelCuid modelUriReadable mbasedOnVersion
                 case r of
                   Left m -> do
                     rendered <- lift $ renderMultiplePerspectivesErrors m
                     logPerspectivesError $ Custom ("uploadToRepository: " <> rendered)
                   -- Here we will have a tuple of the DomeinFile and an instance of StoredQueries plus the updated mapping.
                   Right (Tuple df@(DomeinFile { id, namespace }) (Tuple invertedQueries mapping')) -> do
-                    void $ uploadToRepository_ split df invertedQueries mapping' mbasedOnVersion (Just versionedModelManifest)
+                    void $ uploadToRepository_ split expectedRevision df invertedQueries mapping' mbasedOnVersion (Just versionedModelManifest)
+                    storeIdentityReport split.repositoryUrl split.documentName arcSource baseline mapping'
         _, _, _ -> logPerspectivesError $ Custom ("uploadToRepository lacks arguments")
     )
     >>= handleExternalStatementError "model://perspectives.domains#Parsing$UploadToRepository"
@@ -196,11 +206,9 @@ type URL = String
 -- |     so that existing translations carry over (they are keyed by Stable identifiers, which are shared across versions);
 -- |   * otherwise, an empty translation table is attached.
 -- | Writing the document itself removes all its attachments, so they are read before the document is written.
--- TODO: retrieve the mapping sidecar from the repository in this function, save its updated value to the repository here too.
-uploadToRepository_ :: { repositoryUrl :: String, documentName :: String } -> DomeinFile Sidecar.Stable -> StoredQueries -> Sidecar.StableIdMapping -> Maybe ModelUriString -> Maybe RoleInstance -> MonadPerspectivesTransaction Unit
-uploadToRepository_ splitName (DomeinFile df) invertedQueries mapping mbasedOnVersion versionedModelManifest = do
-  -- Get the revision (if any) from the remote database.
-  (mVersion :: Maybe String) <- lift $ retrieveDocumentVersion splitName.repositoryUrl splitName.documentName
+uploadToRepository_ :: { repositoryUrl :: String, documentName :: String } -> Maybe String -> DomeinFile Sidecar.Stable -> StoredQueries -> Sidecar.StableIdMapping -> Maybe ModelUriString -> Maybe RoleInstance -> MonadPerspectivesTransaction Unit
+uploadToRepository_ splitName expectedRevision (DomeinFile df) invertedQueries mapping mbasedOnVersion versionedModelManifest = do
+  let mVersion = expectedRevision
   retained <- lift case mVersion of
     Just _ -> retainedAttachments splitName.repositoryUrl splitName.documentName
     Nothing -> pure empty
@@ -301,7 +309,23 @@ translationTableAttachment = "translationtable.json"
 
 -- | Attachments that are recomputed whenever a model is compiled; their previous versions must not be preserved.
 isRegeneratedAttachment :: String -> Boolean
-isRegeneratedAttachment = flip elem [ "storedQueries.json", "stableIdMapping.json", "modelDependencies.json" ]
+isRegeneratedAttachment = flip elem [ "storedQueries.json", "stableIdMapping.json", "modelDependencies.json", "identityChanges.json" ]
+
+-- A report is attached only after the compiled model and its mapping have been stored.
+storeIdentityReport :: String -> String -> String -> Maybe Sidecar.StableIdMapping -> Sidecar.StableIdMapping -> MonadPerspectivesTransaction Unit
+storeIdentityReport database document source baseline mapping = do
+  revision <- lift $ retrieveDocumentVersion database document
+  storedRevision <- case revision of
+    Nothing -> throwError $ error "Cannot store identity report: compiled model is missing."
+    Just rev -> pure rev
+  stored :: { arc :: String } <- lift $ getDocument_ database document
+  storedMapping <- lift $ Sidecar.loadStableMapping_ database document
+  unless (stored.arc == normalizeTrailingWhitespace source && (writeJSON <$> storedMapping) == Just (writeJSON mapping))
+    $ throwError
+    $ error "Cannot store identity report: the compiled model or mapping changed during storage."
+  reportId <- liftEffect $ cuid2 "identity-report"
+  file <- liftEffect $ toFile "identityChanges.json" "application/json" (unsafeToForeign $ writeJSON (identityReport reportId storedRevision source baseline mapping))
+  void $ lift $ addAttachment database document revision "identityChanges.json" file (MediaType "application/json")
 
 -- | The attachments to upload with a compiled model. The results of compilation take precedence over
 -- | retained (or seeded) attachments, which in turn take precedence over the defaults.
@@ -367,7 +391,7 @@ storeModelLocally_ modelUri_ arcSource_ basedOnVersion_ versionedModelManifest =
             Nothing, _ -> lift $ addWarning { message: "Parsing$StoreModelLocally: no model CUID given!", error: "", externalRoleId: "", contextName: "" }
             _, Nothing -> lift $ addWarning { message: "Parsing$StoreModelLocally: no model URI Readable given!", error: "", externalRoleId: "", contextName: "" }
             Just (Value modelCuid), Just (Value modelUriReadable) -> do
-              r <- loadAndCompileArcFile_ (Sidecar.ModelUri modelUri) arcSource false modelCuid modelUriReadable mbasedOnVersion
+              Tuple baseline r <- loadAndCompileArcFileWithBaseline_ (Sidecar.ModelUri modelUri) arcSource false modelCuid modelUriReadable mbasedOnVersion
               case r of
                 Left m -> do
                   rendered <- lift $ renderMultiplePerspectivesErrors m
@@ -383,10 +407,13 @@ storeModelLocally_ modelUri_ arcSource_ basedOnVersion_ versionedModelManifest =
                     ( insert
                         "stableIdMapping.json"
                         (Tuple (MediaType "application/json") (Just $ unsafeCoerce mappingFile))
-                        attachments
+                        (delete "identityChanges.json" attachments)
                     )
                   -- Also saves the inverted queries in the inverted query database.
                   updateModel false {-with dependencies-}  true {-install for first time if necessary-}  id (Tuple dfr attachments') invertedQueries
+                  database <- lift modelDatabaseName
+                  { documentName } <- lift $ resourceIdentifier2WriteDocLocator (unwrap id)
+                  storeIdentityReport database documentName arcSource baseline mapping'
 
         _, _, _ -> logPerspectivesError $ Custom ("StoreModelLocally lacks arguments")
     )

@@ -45,17 +45,17 @@ import Effect.Class (liftEffect)
 import Parsing (fail, failWithPosition)
 import Parsing.Combinators (between, lookAhead, option, optionMaybe, sepBy, try, (<?>))
 import Parsing.Indent.Monadic (checkIndent, sameOrIndented, withPos)
-import Parsing.String (char, satisfy)
+import Parsing.String (char, satisfy, string)
 import Partial.Unsafe (unsafePartial)
 import Perspectives.Identifiers (getFirstMatch, isModelUri)
-import Perspectives.Parsing.Arc.AST (ActionE(..), AuthorOnly(..), AutomaticEffectE(..), ChatE(..), ColumnE(..), ContextActionE(..), ContextE(..), ContextPart(..), FieldConstraintE, FillPropertyValueE, FormE(..), FreeFormScreenE(..), MarkDownE(..), NotificationE(..), PerspectivePosition(..), PropertyE(..), PropertyFacet(..), PropertyMapping(..), PropertyPart(..), PropertyVerbE(..), PropsOrView(..), RoleE(..), RoleIdentification(..), RolePart(..), RoleVerbE(..), RowE(..), ScreenE(..), ScreenElement(..), SelfOnly(..), SentenceE(..), SentencePartE(..), StateE(..), StateQualifiedPart(..), StateSpecification(..), TabE(..), TableE(..), TableFormE(..), TableFormOrWhenE(..), TableFormSectionE(..), TypeAheadFillerE(..), TypeAheadFormE(..), ViewE(..), WhatE(..), WhenE(..), WhenTableFormE(..), WhiteSpaceRegime(..), WhoWhatWhereScreenE(..), WidgetCommonFields, roleIdentification2subject)
+import Perspectives.Parsing.Arc.AST (ActionE(..), AuthorOnly(..), IdentityAnnotation(..), AutomaticEffectE(..), ChatE(..), ColumnE(..), ContextActionE(..), ContextE(..), ContextPart(..), FieldConstraintE, FillPropertyValueE, FormE(..), FreeFormScreenE(..), MarkDownE(..), NotificationE(..), PerspectivePosition(..), PropertyE(..), PropertyFacet(..), PropertyMapping(..), PropertyPart(..), PropertyVerbE(..), PropsOrView(..), RoleE(..), RoleIdentification(..), RolePart(..), RoleVerbE(..), RowE(..), ScreenE(..), ScreenElement(..), SelfOnly(..), SentenceE(..), SentencePartE(..), StateE(..), StateQualifiedPart(..), StateSpecification(..), TabE(..), TableE(..), TableFormE(..), TableFormOrWhenE(..), TableFormSectionE(..), TypeAheadFillerE(..), TypeAheadFormE(..), ViewE(..), WhatE(..), WhenE(..), WhenTableFormE(..), WhiteSpaceRegime(..), WhoWhatWhereScreenE(..), WidgetCommonFields, roleIdentification2subject)
 import Perspectives.Parsing.Arc.AST.ReplaceIdentifiers (replaceIdentifier)
 import Perspectives.Parsing.Arc.Expression (parseJSDate, propertyRange, regexExpression, startOf, step, typeCombinations)
 import Perspectives.Parsing.Arc.Identifiers (lowerCaseAlphaNumName)
 import Perspectives.Parsing.Arc.AST (ActionParameterE, ActionParameterTypeE(..))
 import Perspectives.Parsing.Arc.Expression.AST (SimpleStep(..), Step(..))
 import Perspectives.Parsing.Arc.Identifiers (arcIdentifier, boolean, email, lowerCaseName, prefixedName, qualifiedName, reserved, stringUntilNewline)
-import Perspectives.Parsing.Arc.IndentParser (IP, arcPosition2Position, ensureNoTabs, entireBlock, entireBlock1, getArcParserState, getCurrentContext, getCurrentState, getObject, getPosition, getStateIdentifier, getSubject, inSubContext, isEof, isIndented, isNextLine, nestedBlock, protectObject, protectOnEntry, protectOnExit, protectSubject, sameOrOutdented', setObject, setOnEntry, setOnExit, setSubject, withArcParserState, withEntireBlock)
+import Perspectives.Parsing.Arc.IndentParser (IP, arcPosition2Position, ensureNoTabs, entireBlock, entireBlock1, getArcParserState, getCurrentContext, getCurrentState, getObject, getPosition, getStateIdentifier, getSubject, inSubContext, isEof, recordIdentityAnnotation, isIndented, isNextLine, nestedBlock, protectObject, protectOnEntry, protectOnExit, protectSubject, sameOrOutdented', setObject, setOnEntry, setOnExit, setSubject, withArcParserState, withEntireBlock)
 import Perspectives.Parsing.Arc.Position (ArcPosition)
 import Perspectives.Parsing.Arc.Statement (assignment, letWithAssignment, stagedStatements)
 import Perspectives.Parsing.Arc.Statement.AST (Statements(..))
@@ -76,6 +76,7 @@ contextE = withPos do
   knd <- contextKind
   pos <- getPosition
   uname <- arcIdentifier
+  identityAnnotation pos uname
   mpublicStore <- optionMaybe (reserved "public" *> publicStore)
   -- | ook hier geldt: als op de volgende regel en geïndenteerd, dan moet de deelparser slagen en het hele blok consumeren.
   isIndented' <- isIndented
@@ -216,7 +217,7 @@ contextE = withPos do
 
   explicitSubjectState :: IP StateSpecification
   explicitSubjectState = do
-    (Tuple segments calculated) <- lookAhead (Tuple <$> (reserved "user" *> token.identifier) <*> isCalculated)
+    (Tuple segments calculated) <- lookAhead (Tuple <$> (reserved "user" *> token.identifier <* optionMaybe identityAnnotationSyntax) <*> isCalculated)
     ctxt@(ContextType ccontext) <- getCurrentContext
     pos <- getPosition
     if calculated then getCurrentState
@@ -224,7 +225,7 @@ contextE = withPos do
 
   explicitObjectState :: IP StateSpecification
   explicitObjectState = do
-    (Tuple segments calculated) <- lookAhead (Tuple <$> (reservedIdentifier *> token.identifier) <*> isCalculated)
+    (Tuple segments calculated) <- lookAhead (Tuple <$> (reservedIdentifier *> token.identifier <* optionMaybe identityAnnotationSyntax) <*> isCalculated)
     ctxt@(ContextType ccontext) <- getCurrentContext
     pos <- getPosition
     if calculated then getCurrentState
@@ -286,6 +287,25 @@ contextE = withPos do
   publicStore :: IP PublicStore
   publicStore = reserved "NAMESPACESTORE" *> pure NAMESPACESTORE
 
+-- | identityAnnotation = <<new>> | <previously: <ident>>
+-- | Written directly after the name of a context, role, property or view declaration.
+identityAnnotationSyntax :: IP { annotation :: IdentityAnnotation, start :: ArcPosition, end :: ArcPosition }
+identityAnnotationSyntax = do
+  start <- getPosition
+  void $ lookAhead (char '<')
+  annotation <-
+    ( (try (string "<<") *> string "new" *> string ">>" *> pure NewIdentity)
+        <|> (char '<' *> token.whiteSpace *> reserved "previously" *> token.symbol ":" *> (PreviouslyNamed <$> arcIdentifier) <* char '>')
+    ) <?> "an identity annotation: <<new>> or <previously: Name>, "
+  end <- getPosition
+  token.whiteSpace
+  pure { annotation, start, end }
+
+identityAnnotation :: ArcPosition -> String -> IP Unit
+identityAnnotation declaration name = optionMaybe identityAnnotationSyntax >>= case _ of
+  Nothing -> pure unit
+  Just { annotation, start, end } -> recordIdentityAnnotation { declaration, name, annotation, start, end }
+
 domain :: IP ContextE
 domain = do
   ensureNoTabs
@@ -339,6 +359,7 @@ userRoleE = do
     pos <- getPosition
     kind <- reserved "user" *> pure UserRole
     uname <- arcIdentifier
+    identityAnnotation pos uname
     -- | We've added the role name to the state before running userRoleE.
     ct@(ContextType ctxt) <- getCurrentContext
     calculated <- isCalculated
@@ -371,6 +392,7 @@ publicRoleE = do
     pos <- getPosition
     knd <- reserved "public" *> pure Public
     uname <- arcIdentifier
+    identityAnnotation pos uname
     calcAttributes <- calculatedRoleAttributes
     -- at <expression>
     -- where <expression> should evaluate to a url.
@@ -412,6 +434,7 @@ thingRoleE = do
     pos <- getPosition
     kind <- reserved "thing" *> pure RoleInContext
     uname <- arcIdentifier
+    identityAnnotation pos uname
     ct@(ContextType ctxt) <- getCurrentContext
     calculated <- isCalculated
     if calculated then do
@@ -452,6 +475,7 @@ contextRoleE = do
     pos <- getPosition
     kind <- reserved "context" *> pure ContextRole
     uname <- arcIdentifier
+    identityAnnotation pos uname
     ct@(ContextType ctxt) <- getCurrentContext
     -- | Het is niet noodzakelijk een EnumeratedRole!
     calculated <- isCalculated
@@ -689,6 +713,7 @@ propertyE :: IP RolePart
 propertyE = do
   pos <- getPosition
   uname <- reserved "property" *> arcIdentifier
+  identityAnnotation pos uname
   (calculatedProperty pos uname) <|> (enumeratedProperty pos uname)
   where
   calculatedProperty :: ArcPosition -> String -> IP RolePart
@@ -835,6 +860,7 @@ viewE :: IP RolePart
 viewE = do
   pos <- getPosition
   uname <- reserved "view" *> arcIdentifier
+  identityAnnotation pos uname
   refs <- sameOrIndented *> (token.parens (token.commaSep1 arcIdentifier))
   pure $ VE $ ViewE { id: uname, viewParts: LNE.toList refs, pos: pos }
 

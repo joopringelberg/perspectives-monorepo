@@ -38,6 +38,8 @@ include::role_declarations.adoc[leveloffset=+1]
 
 include::indexed_declarations.adoc[leveloffset=+1]
 
+include::identity_annotations.adoc[leveloffset=+1]
+
 include::properties.adoc[leveloffset=+1]
 
 include::queries.adoc[leveloffset=+1]

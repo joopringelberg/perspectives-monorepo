@@ -1,0 +1,83 @@
+[desc="Preserving the identity of renamed types"]
+[[identity-annotations]]
+== Identity annotations
+
+Each context, role, property, view, state and action of a model has a _stable identity_. Instances, translations and other models refer to a type by that identity, not by its name. The compiler records identities in the model's stable identity mapping, which is stored with each compiled version. When a source is compiled, it is compared with a _baseline_ mapping: the mapping of the version being replaced or, for a new version, that of its `BasedOnVersion`.
+
+A type that keeps its name keeps its identity. When names change, the compiler must decide which declaration continues which previous type. It makes some decisions automatically. When the evidence is insufficient, it rejects the source and asks the modeller to decide with an annotation.
+
+[[identity-annotations-automatic]]
+=== Automatic decisions
+
+No annotation is needed in these cases:
+
+* *Renamed parent.* When a context is renamed, its nested contexts, roles, properties and views keep their identities if their own names are unchanged. The same holds for properties and views of a renamed role. The External role of a context, and the proxy role of a public role, follow their context or role.
+* *Unambiguous rename with matching structure.* A removed type and a new type of the same kind in the same (possibly renamed) parent are matched if neither has another plausible counterpart, and:
+** for a role: both have the same non-empty set of property names and the same fillers;
+** for a context: both have the same non-empty set of role names;
+** for a view: both have the same non-empty set of property names.
++
+A property renamed in place always needs an annotation.
+* *Deletion.* A removed type needs no annotation when no new declaration of the same kind could plausibly continue it.
+* *Indexed names.* Changing the indexed name of a context or role keeps the identity of its indexed instance.
+* *States and actions.* A state or action that keeps its name keeps its identity. A renamed state is matched when its condition is unchanged, and a renamed action when its body is unchanged.
+
+A declaration is a _plausible_ continuation of a removed type when it has the same kind (for a role: the same role kind and the same enumerated, calculated or public declaration) and either the same (possibly renamed) parent or the same name. When a removed type has plausible continuations but no automatic match, the source is rejected. The error is reported at a candidate declaration and lists the candidates.
+
+[[keyword-previously]]
+=== `<previously: Name>`
+
+Write `<previously: Name>` directly after the name of a context, role, property or view declaration to state that it continues the type previously called `Name`:
+
+[source,perspectivesarc]
+----
+domain model://joopringelberg.nl#Stadskamers
+  case Kamer
+    user Groepswerker <previously: Regisseur> (relational) filledBy Employees
+    user Begeleiders <previously: Volgers> = filter Groepswerker with exists binding
+    thing Notitie
+      property Tekst <previously: Inhoud> (String)
+      view Kort <previously: Samenvatting> (Tekst)
+----
+
+An unqualified name refers to a type declared in the previous parent of the annotated declaration. If that parent was renamed in the same change, the previous name of the parent is used. To refer to a type declared elsewhere in the model, qualify the name relative to the model, for example `<previously: Kamer$Regisseur>`.
+
+The compiler rejects the annotation if:
+
+* the baseline mapping has no type of that kind and name;
+* the previous name is still declared;
+* the annotated declaration already has a different identity in the baseline;
+* the previous identity now belongs to another declaration, or another annotation claims it;
+* a role would change its role kind or declaration kind.
+
+`<previously: Name>` with the declaration's own name restores the identity of an earlier type with that name, if no other declaration has taken it over.
+
+[[keyword-new-identity]]
+=== `<<new>>`
+
+Write `<<new>>` directly after the name of a declaration to state that it is a new type:
+
+[source,perspectivesarc]
+----
+    thing Notitie <<new>>
+      property Datum <<new>> (Date)
+----
+
+`<<new>>` is required when a new declaration reuses the name of an earlier type, or when a role keeps its name but changes its role kind or declaration kind. In both cases the declaration receives a new identity. For any other declaration that already has an identity, `<<new>>` has no effect: an existing identity cannot be split off a declaration whose name is unchanged.
+
+=== Placement
+
+An annotation follows the declared name directly, before role or property attributes, `filledBy`, `=` or a view's property list. Annotations are allowed on contexts other than the domain, and on user, thing, context and public roles, properties and views. They are not allowed on the domain, the External role, states or actions.
+
+States and actions cannot be annotated. Rename a state and change its condition in separate saves, and save the removal of a state before adding an unrelated one. The same applies to the name and body of an action.
+
+=== After storage
+
+Once a source has been compiled and stored, its annotations are confirmed: the stored mapping records the decisions, and recompiling the same source against it leaves identities unchanged. The annotations can then be removed; the ARC editor offers an action for this. Compiling against a different baseline, such as an older version, may require the decisions to be confirmed again.
+
+If the `BasedOnVersion` of a new version has no stored mapping, compilation stops instead of giving existing types new identities.
+
+[NOTE]
+====
+Identities follow declarations, not their meaning. If two declarations exchange their definitions while keeping their names, each name keeps its old identity, and no rename is detected.
+====
