@@ -149,7 +149,9 @@ all roleverbs
 no roleverbs
 ----
 
-`only (...)` grants exactly the listed verbs. `except (...)` grants all verbs _except_ the listed ones. `all roleverbs` grants every role verb. `no roleverbs` grants none.
+`only (...)` grants exactly the listed verbs. `except (...)` grants all verbs _except_ the listed ones. `all roleverbs` grants every role verb. `no roleverbs` grants none. 
+
+The default is to grant no role verbs (the default is `no roleverbs`, equivalent to `only ()`).
 
 [[role-verbs-table]]
 .Available role verbs
