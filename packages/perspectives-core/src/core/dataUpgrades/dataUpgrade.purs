@@ -30,6 +30,7 @@ module Perspectives.DataUpgrade
   , addFixingUpdates
   , addIsSystemModel
   , addSettingsType
+  , addKamerNotificationAspect
   , getAllSideCars
   , indexedQueries
   , normalizeIndexedNames
@@ -50,7 +51,9 @@ module Perspectives.DataUpgrade
 
 import Prelude
 
+import Control.Monad.AvarMonadAsk (gets)
 import Control.Monad.Cont (lift)
+import Control.Monad.Error.Class (throwError)
 import Control.Monad.Except (runExceptT)
 import Control.Monad.Reader.Trans (runReaderT)
 import Control.Monad.Writer (runWriterT)
@@ -65,6 +68,7 @@ import Data.Traversable (for, traverse)
 import Data.Tuple (Tuple(..), fst)
 import Effect.Aff.Class (liftAff)
 import Effect.Class.Console (log)
+import Effect.Exception (error)
 import Foreign (unsafeToForeign)
 import Foreign.Object (Object, empty, fromFoldable, lookup, toUnfoldable)
 import IDBKeyVal (idbGet, idbSet)
@@ -74,6 +78,7 @@ import Perspectives.ApiTypes (PropertySerialization(..), RolSerialization(..))
 import Perspectives.Assignment.Update (cacheAndSave, setProperty)
 import Perspectives.ContextAndRole (deleteContext_rolInContext, removeContext_rolInContext, rol_property)
 import Perspectives.CoreTypes (MonadPerspectives, MonadPerspectivesTransaction, removeInternally, (##=))
+import Perspectives.CoreTypes as CT
 import Perspectives.Data.EncodableMap as EM
 import Perspectives.DataUpgrade.AddContextKeyMigration (addContextKeyToDeltas)
 import Perspectives.DataUpgrade.DeltaStoreKeyMigration (migrateDeltaStoreKeys)
@@ -88,7 +93,7 @@ import Perspectives.DomeinCache (storeDomeinFileInCache, storeDomeinFileInCouchd
 import Perspectives.DomeinFile (DomeinFile(..))
 import Perspectives.Error.Pretty (renderMultiplePerspectivesErrors)
 import Perspectives.ErrorLogging (logPerspectivesError)
-import Perspectives.Extern.Couchdb (addModelToLocalStore, isInitialLoad, roleInstancesFromCouchdb, updateModel', updateModelForUpgrade, updateModel_)
+import Perspectives.Extern.Couchdb (addModelToLocalStore, contextInstancesOfType, isInitialLoad, roleInstancesFromCouchdb, updateModel', updateModelForUpgrade, updateModel_)
 import Perspectives.Extern.Utilities (isLowerVersion, pdrVersion)
 import Perspectives.External.CoreModules (addAllExternalFunctions)
 import Perspectives.Identifiers (buitenRol, splitTypeUri, unversionedModelUri)
@@ -103,13 +108,13 @@ import Perspectives.Parsing.Arc.PhaseTwoDefs (toReadableDomeinFile, toStableDome
 import Perspectives.Parsing.Messages (PerspectivesError(..))
 import Perspectives.Persistence.API (Keys(..), addDocument_, databaseInfo, deleteDocument, documentsInDatabase, includeDocs, resetViewIndex)
 import Perspectives.Persistence.State (getSystemIdentifier)
-import Perspectives.Persistent (entitiesDatabaseName, getDomeinFile, getPerspectRol, saveEntiteit_, saveMarkedResources, tryGetPerspectEntiteit, tryGetPerspectRol, tryRemoveEntiteit)
+import Perspectives.Persistent (entitiesDatabaseName, forceSaveContext, getDomeinFile, getPerspectContext, getPerspectRol, saveEntiteit_, saveMarkedResources, tryGetPerspectEntiteit, tryGetPerspectRol, tryRemoveEntiteit)
 import Perspectives.Persistent.FromViews (getSafeViewOnDatabase)
-import Perspectives.PerspectivesState (modelsDatabaseName, pushMessage, removeMessage, setModelUri)
+import Perspectives.PerspectivesState (lookupModelUri, modelsDatabaseName, pushMessage, removeMessage, setModelUri)
 import Perspectives.Query.UnsafeCompiler (getPropertyValues, getRoleInstances)
 import Perspectives.Representation.Class.Identifiable (identifier)
 import Perspectives.Representation.InstanceIdentifiers (ContextInstance(..), RoleInstance(..), Value(..))
-import Perspectives.Representation.TypeIdentifiers (EnumeratedPropertyType(..), EnumeratedRoleType(..), PropertyType(..), RoleType(..))
+import Perspectives.Representation.TypeIdentifiers (ContextType(..), EnumeratedPropertyType(..), EnumeratedRoleType(..), PropertyType(..), RoleType(..))
 import Perspectives.RunMonadPerspectivesTransaction (runMonadPerspectivesTransaction')
 import Perspectives.SetupCouchdb (setContext2RoleView, setContextView, setCredentialsView, setFilled2FillerView, setFiller2FilledView, setFilterValueView, setRole2ContextView, setRoleFromContextView, setRoleView)
 import Perspectives.SetupUser (setupInvertedQueryDatabase)
@@ -476,6 +481,35 @@ runDataUpgrades = do
           )
     )
 
+  runUpgrade installedVersion "3.3.14"
+    ( \_ -> do
+        runMonadPerspectivesTransaction' false (ENR $ EnumeratedRoleType sysUser) do
+          for_
+            [ "model://perspectives.domains#Parsing@3.0"
+            , "model://perspectives.domains#Sensor@3.0"
+            , "model://perspectives.domains#Files@3.0"
+            , "model://perspectives.domains#RabbitMQ@2.0"
+            , "model://perspectives.domains#Utilities@3.0"
+            , "model://perspectives.domains#Serialise@3.0"
+            , "model://perspectives.domains#Couchdb@4.0"
+            , "model://perspectives.domains#System@7.0"
+            , "model://perspectives.domains#RepositoryRegistry@1.0"
+            , "model://perspectives.domains#BodiesWithAccounts@5.0"
+            , "model://perspectives.domains#CouchdbManagement@12.4"
+            , "model://perspectives.domains#HyperContext@1.0"
+            , "model://perspectives.domains#Disconnect@1.1"
+            , "model://perspectives.domains#BrokerServices@7.0"
+            , "model://perspectives.domains#SharedFileServices@4.0"
+            , "model://perspectives.domains#Introduction@1.0"
+            , "model://perspectives.domains#HelpLib@1.0"
+            , "model://perspectives.domains#HelpProject@3.0"
+            , "model://perspectives.domains#ModelTestGroups@1.0"
+            , "model://joopringelberg.nl#Stadskamers@7.0"
+            ]
+            (updateModelForUpgrade <<< ModelUri)
+        addKamerNotificationAspect
+    )
+
   log ("Data upgrades complete. Current version: " <> pdrVersion)
   -- Add new upgrades above this line and provide the pdr version number in which they were introduced.
 
@@ -641,6 +675,35 @@ addSettingsType _ = do
   PerspectRol rec@{ allTypes } <- getPerspectRol (RoleInstance $ buitenRol systemId)
   cacheAndSave (RoleInstance $ buitenRol systemId) (PerspectRol rec { allTypes = [ (EnumeratedRoleType settings) ] `union` allTypes })
   saveMarkedResources
+
+addKamerNotificationAspect :: MonadPerspectives Unit
+addKamerNotificationAspect = do
+  let
+    model = ModelUri "model://joopringelberg.nl#Stadskamers"
+    kamer = ContextType "model://joopringelberg.nl#Stadskamers$Kamer"
+    notification = ContextType "model://perspectives.domains#System$ContextWithNotification"
+  lookupModelUri model >>= case _ of
+    Nothing -> log "Stadskamers is not installed; no Kamer instances to upgrade"
+    Just stableModel -> do
+      DomeinFile stadskamers <- getDomeinFile stableModel
+      systemModel <- lookupModelUri (ModelUri "model://perspectives.domains#System") >>= case _ of
+        Nothing -> throwError $ error "Cannot upgrade Kamer instances: System is not installed"
+        Just uri -> getDomeinFile uri
+      stableKamer <- case EM.lookup kamer stadskamers.toStableContextType of
+        Nothing -> throwError $ error "Cannot upgrade Kamer instances: no stable mapping for Stadskamers$Kamer"
+        Just ct -> pure ct
+      stableNotification <- case EM.lookup notification (unwrap systemModel).toStableContextType of
+        Nothing -> throwError $ error "Cannot upgrade Kamer instances: no stable mapping for System$ContextWithNotification"
+        Just ct -> pure ct
+      contexts <- contextInstancesOfType stableKamer
+      for_ contexts \contextId -> do
+        PerspectContext context <- getPerspectContext contextId
+        if isJust $ elemIndex stableNotification context.allTypes then do
+          pending <- gets _.entitiesToBeStored
+          when (isJust $ elemIndex (CT.Ctxt contextId) pending) $ forceSaveContext contextId
+        else do
+          void $ saveEntiteit_ contextId (PerspectContext context { allTypes = context.allTypes <> [ stableNotification ] })
+          forceSaveContext contextId
 
 -- | Removes obsolete instances of SocialEnvironment$Me from the local SocialEnvironment context.
 -- | An earlier version of domain model://perspectives.domains#System@6.3 defined SocialEnvironment$Me
