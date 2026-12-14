@@ -103,6 +103,26 @@ theSuite = suite "Perspectives.Parsing.Arc.PhaseTwo" do
             Just p -> assert "An unmodified property should not retain full history" (not $ retainsFullHistory p)
             Nothing -> assert "Missing Ordinary property" false
 
+  test "selfonly and authoronly set distinct property facets" do
+    r <- runIndentParser
+      "domain model://example.org#PrivacyFacets\n  thing Item\n    property Self (Boolean, selfonly)\n    property Author (Boolean, authoronly)\n    property Both (Boolean, selfonly, authoronly)\n"
+      ARC.domain
+    case r of
+      Left e -> assert (show e) false
+      Right ctxt -> evalPhaseTwo (traverseDomain ctxt) >>= case _ of
+        Left e -> assert (show e) false
+        Right (DomeinFile { enumeratedProperties }) ->
+          case
+            lookup "model://example.org#PrivacyFacets$Item$Self" enumeratedProperties,
+            lookup "model://example.org#PrivacyFacets$Item$Author" enumeratedProperties,
+            lookup "model://example.org#PrivacyFacets$Item$Both" enumeratedProperties
+            of
+            Just (EnumeratedProperty self), Just (EnumeratedProperty author), Just (EnumeratedProperty both) -> do
+              assert "selfonly must not imply authoronly" (self.selfonly && not self.authoronly)
+              assert "authoronly must not imply selfonly" (author.authoronly && not author.selfonly)
+              assert "Both facets can be specified" (both.selfonly && both.authoronly)
+            _, _, _ -> assert "Missing privacy facet properties" false
+
   test "Older property metadata without fullhistory still decodes" do
     let
       original = defaultEnumeratedProperty "model://example.org#History$Item$Name" "Name"

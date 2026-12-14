@@ -7,11 +7,11 @@ import Control.Monad.State (modify)
 import Control.Monad.Trans.Class (lift)
 import Data.Array (elemIndex, filter, fromFoldable, head, length, uncons)
 import Data.Either (Either(..))
-import Data.Foldable (foldMap, for_)
+import Data.Foldable (any, foldMap, for_)
 import Data.List (List(..))
 import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
-import Data.String (Pattern(..), contains)
+import Data.String (Pattern(..), Replacement(..), contains, joinWith, replace)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
 import Effect.Aff (Aff, error, throwError)
@@ -265,10 +265,371 @@ inheritedScreenPropertiesSuite = suite "Inherited screen properties" do
 
 main :: Effect Unit
 main = runTest do
+  privatePerspectiveFilterSuite
   inheritedScreenPropertiesSuite
   columnWeightsSuite
   inheritedProvenanceSuite
   provenanceEvidenceSuite
+
+privatePerspectiveFilterSuite :: Free TestF Unit
+privatePerspectiveFilterSuite = suite "Private perspective filter dependencies" do
+  for_ [ "selfonly", "authoronly" ] \facet ->
+    for_
+      [ { object: "filter Item with Secret", declaration: "" }
+      , { object: "Selected", declaration: "  thing Selected = filter Item with Derived\n" }
+      ]
+      \example -> test ("Accepts " <> facet <> " in an authoronly perspective: " <> example.object) do
+        let source = authorOnlySource $ privacyFilterSource facet "Observer" example.object example.declaration
+        result <- compilePrivacyFilterSource source
+        case result of
+          Left errors -> assert (show errors) false
+          Right _ -> pure unit
+
+  test "Indexes public perspectives but not authoronly property perspectives" do
+    for_ [ false, true ] \authorOnly -> do
+      let
+        source = privacyFilterSource "selfonly" "Observer" "filter Item with Allowed" ""
+        observer = ENR $ EnumeratedRoleType "model://example.org#PrivacyFilter$Observer"
+      result <- compilePrivacyFilterSource $ if authorOnly then authorOnlySource source else source
+      case result of
+        Left errors -> assert (show errors) false
+        Right (Tuple _ queries) ->
+          assert ("Unexpected synchronization indexes, authoronly=" <> show authorOnly) $
+            any (\q -> any (_ == observer) (unwrap q.query).users) queries == not authorOnly
+
+  test "Indexes public role-verb perspectives but not authoronly role-verb perspectives" do
+    for_ [ false, true ] \authorOnly -> do
+      let
+        base = privacyFilterSource "selfonly" "Observer" "filter Item with Allowed" ""
+        marked = if authorOnly then authorOnlySource base else base
+        source = replace (Pattern "props (Visible) verbs (Consult)") (Replacement "only (Delete)") marked
+        observer = ENR $ EnumeratedRoleType "model://example.org#PrivacyFilter$Observer"
+      result <- compilePrivacyFilterSource source
+      case result of
+        Left errors -> assert (show errors) false
+        Right (Tuple _ queries) ->
+          assert ("Unexpected role synchronization indexes, authoronly=" <> show authorOnly) $
+            any (\q -> any (_ == observer) (unwrap q.query).users) queries == not authorOnly
+
+  test "Keeps private-property state reevaluation indexes with an authoronly perspective" do
+    let
+      source = replace (Pattern "    property Visible (String)\n")
+        (Replacement "    property Visible (String)\n    state Active = Secret\n")
+        (authorOnlySource $ privacyFilterSource "selfonly" "Observer" "filter Item with Secret" "")
+    result <- compilePrivacyFilterSource source
+    case result of
+      Left errors -> assert (show errors) false
+      Right (Tuple _ queries) ->
+        assert "Private state predicates still need an inverted query" $
+          any (\q -> any (contains $ Pattern "$Item$Secret") q.keys && (unwrap q.query).users == []) queries
+
+  test "Checks ordinary perspectives on a calculated subject independently" do
+    let
+      source = joinWith "\n"
+        [ "domain model://example.org#PrivacyFilter"
+        , "  thing Item"
+        , "    property Secret (Boolean, selfonly)"
+        , "    property Allowed (Boolean)"
+        , "    property Visible (String)"
+        , "  user Candidate"
+        , "  user Observer = Candidate"
+        , "    perspective on filter Item with Allowed"
+        , "      authoronly"
+        , "      props (Visible) verbs (Consult)"
+        , "    perspective on filter Item with Secret"
+        , "      props (Visible) verbs (Consult)"
+        ]
+    result <- compilePrivacyFilterSource source
+    case result of
+      Left errors -> assert ("Expected private filter diagnostic: " <> show errors) $
+        any
+          ( case _ of
+              PrivatePropertyInPerspectiveFilter _ _ _ -> true
+              _ -> false
+          )
+          errors
+      Right _ -> assert "The ordinary calculated-user perspective must be checked" false
+
+  test "Accepts a private object filter in an authoronly calculated-user perspective" do
+    let
+      source = joinWith "\n"
+        [ "domain model://example.org#PrivacyFilter"
+        , "  thing Item"
+        , "    property Secret (Boolean, authoronly)"
+        , "    property Visible (String)"
+        , "  user Candidate"
+        , "  user Observer = Candidate"
+        , "    perspective on filter Item with Secret"
+        , "      authoronly"
+        , "      props (Visible) verbs (Consult)"
+        ]
+    result <- compilePrivacyFilterSource source
+    case result of
+      Left errors -> assert (show errors) false
+      Right _ -> pure unit
+
+  test "Checks each perspective separately for a mixed subject" do
+    let
+      source = replace
+        (Pattern "      props (Visible) verbs (Consult)\n")
+        (Replacement "      props (Visible) verbs (Consult)\n    perspective on Selected\n      props (Visible) verbs (Consult)\n")
+        ( authorOnlySource $ privacyFilterSource "selfonly" "Observer" "filter Item with Allowed"
+            "  thing Selected = filter Item with Secret\n"
+        )
+    result <- compilePrivacyFilterSource source
+    case result of
+      Left errors -> assert ("Expected private filter diagnostic: " <> show errors) $
+        any
+          ( case _ of
+              PrivatePropertyInPerspectiveFilter _ _ _ -> true
+              _ -> false
+          )
+          errors
+      Right _ -> assert "A separate ordinary perspective must not expose the private selection" false
+
+  for_ [ "selfonly", "authoronly" ] \facet ->
+    for_
+      [ { name: "direct", object: "filter Item with Secret", declaration: "" }
+      , { name: "calculated property", object: "filter Item with Derived", declaration: "" }
+      , { name: "calculated role", object: "Selected", declaration: "  thing Selected = filter Item with Secret\n" }
+      , { name: "nested calculated role and property", object: "Selected", declaration: "  thing Intermediate = filter Item with Derived\n  thing Selected = Intermediate\n" }
+      ]
+      \example -> test ("Rejects " <> facet <> " through " <> example.name) do
+        let source = privacyFilterSource facet "Observer" example.object example.declaration
+        result <- compilePrivacyFilterSource source
+        case result of
+          Left errors -> assert ("Expected private filter diagnostic, got: " <> show errors) $
+            any
+              ( case _ of
+                  PrivatePropertyInPerspectiveFilter _ _ property -> unwrap property == "model://example.org#PrivacyFilter$Item$Secret"
+                  _ -> false
+              )
+              errors
+          Right _ -> assert "A synchronized perspective must not expose private filter membership" false
+
+  test "Accepts a public predicate and an unused private property" do
+    result <- compilePrivacyFilterSource $ privacyFilterSource "selfonly" "Observer" "filter Item with Allowed" ""
+    case result of
+      Left errors -> assert (show errors) false
+      Right _ -> pure unit
+
+  test "Accepts a calculated property using private data outside a filter predicate" do
+    let
+      source = joinWith "\n"
+        [ "domain model://example.org#PrivacyFilter"
+        , "  thing Item (relational)"
+        , "    property Secret (Boolean, selfonly)"
+        , "    property Derived = Secret"
+        , "  user Observer"
+        , "    perspective on Item"
+        , "      props (Derived) verbs (Consult)"
+        ]
+    result <- compilePrivacyFilterSource source
+    case result of
+      Left errors -> assert (show errors) false
+      Right _ -> pure unit
+
+  for_ [ false, true ] \authorOnly -> test ("Rejects a private filter in the calculated subject, authoronly=" <> show authorOnly) do
+    let
+      source = joinWith "\n"
+        [ "domain model://example.org#PrivacyFilter"
+        , "  thing Item"
+        , "    property Visible (String)"
+        , "  user Candidate (relational)"
+        , "    property Secret (Boolean, authoronly)"
+        , "  user Observer = filter Candidate with Secret"
+        , "    perspective on Item"
+        , "      props (Visible) verbs (Consult)"
+        ]
+    result <- compilePrivacyFilterSource $ if authorOnly then authorOnlySource source else source
+    case result of
+      Left errors -> assert ("Expected private filter diagnostic, got: " <> show errors) $
+        any
+          ( case _ of
+              PrivatePropertyInPerspectiveFilter _ _ _ -> true
+              _ -> false
+          )
+          errors
+      Right _ -> assert "Calculated recipients must not disclose a private filter" false
+
+  test "Rejects a private replacement of a filtered aspect property" do
+    let
+      source = joinWith "\n"
+        [ "domain model://example.org#PrivacyFilter"
+        , "  use t for model://example.org#PrivacyFilter"
+        , "  thing Base"
+        , "    property Signal (Boolean)"
+        , "  thing Item (relational)"
+        , "    aspect t:Base where"
+        , "      Signal is replaced by Secret"
+        , "    property Secret (Boolean, selfonly)"
+        , "    property Visible (String)"
+        , "  user Observer"
+        , "    perspective on filter Item with Signal"
+        , "      props (Visible) verbs (Consult)"
+        ]
+    result <- compilePrivacyFilterSource source
+    case result of
+      Left errors -> assert ("Expected private replacement diagnostic, got: " <> show errors) $
+        any
+          ( case _ of
+              PrivatePropertyInPerspectiveFilter _ _ property -> unwrap property == "model://example.org#PrivacyFilter$Item$Secret"
+              _ -> false
+          )
+          errors
+      Right _ -> assert "A private replacement must not determine perspective membership" false
+
+  test "Accepts a private alias on an unrelated role" do
+    let
+      source = joinWith "\n"
+        [ "domain model://example.org#PrivacyFilter"
+        , "  use t for model://example.org#PrivacyFilter"
+        , "  thing Base"
+        , "    property Signal (Boolean)"
+        , "  thing Item (relational)"
+        , "    aspect t:Base"
+        , "    property Visible (String)"
+        , "  thing Other"
+        , "    aspect t:Base where"
+        , "      Signal is replaced by Secret"
+        , "    property Secret (Boolean, selfonly)"
+        , "  user Observer"
+        , "    perspective on filter Item with Signal"
+        , "      props (Visible) verbs (Consult)"
+        ]
+    result <- compilePrivacyFilterSource source
+    case result of
+      Left errors -> assert (show errors) false
+      Right _ -> pure unit
+
+  test "Rejects a private replacement on a possible specialized role" do
+    let
+      source = joinWith "\n"
+        [ "domain model://example.org#PrivacyFilter"
+        , "  use t for model://example.org#PrivacyFilter"
+        , "  thing Item (relational)"
+        , "    property Signal (Boolean)"
+        , "    property Visible (String)"
+        , "  thing Special"
+        , "    aspect t:Item where"
+        , "      Signal is replaced by Secret"
+        , "    property Secret (Boolean, selfonly)"
+        , "  user Observer"
+        , "    perspective on filter Item with Signal"
+        , "      props (Visible) verbs (Consult)"
+        ]
+    result <- compilePrivacyFilterSource source
+    case result of
+      Left errors -> assert ("Expected specialized private replacement, got: " <> show errors) $
+        any
+          ( case _ of
+              PrivatePropertyInPerspectiveFilter _ _ _ -> true
+              _ -> false
+          )
+          errors
+      Right _ -> assert "A specialized role can supply the private replacement" false
+
+  test "Rejects a private replacement reached through a specialized role's filler" do
+    let
+      source = joinWith "\n"
+        [ "domain model://example.org#PrivacyFilter"
+        , "  use t for model://example.org#PrivacyFilter"
+        , "  thing Base"
+        , "    property Signal (Boolean)"
+        , "  thing Item (relational)"
+        , "    aspect t:Base"
+        , "    property Visible (String)"
+        , "  thing PrivateData"
+        , "    aspect t:Base where"
+        , "      Signal is replaced by Secret"
+        , "    property Secret (Boolean, selfonly)"
+        , "  thing Special filledBy PrivateData"
+        , "    aspect t:Item"
+        , "  user Observer"
+        , "    perspective on filter Item with Signal"
+        , "      props (Visible) verbs (Consult)"
+        ]
+    result <- compilePrivacyFilterSource source
+    case result of
+      Left errors -> assert ("Expected private filler replacement, got: " <> show errors) $
+        any
+          ( case _ of
+              PrivatePropertyInPerspectiveFilter _ _ _ -> true
+              _ -> false
+          )
+          errors
+      Right _ -> assert "A specialized role's filler can supply the private replacement" false
+
+  for_ [ true, false ] \used ->
+    test ("Checks private let bindings only when they influence the predicate: " <> show used) do
+      let
+        declaration = "  thing Selected = letE\n"
+          <> "      flag <- exists (Item >> Secret)\n"
+          <> "    in\n"
+          <> "      filter Item with "
+          <> (if used then "flag" else "Allowed")
+          <> "\n"
+      result <- compilePrivacyFilterSource $ privacyFilterSource "selfonly" "Observer" "Selected" declaration
+      case result of
+        Left errors ->
+          if used then assert ("Expected private let dependency, got: " <> show errors) $
+            any
+              ( case _ of
+                  PrivatePropertyInPerspectiveFilter _ _ _ -> true
+                  _ -> false
+              )
+              errors
+          else assert (show errors) false
+        Right _ -> assert "A used private binding must be rejected" (not used)
+
+  test "Rejects a filtered selection returned from a let binding" do
+    let
+      declaration = "  thing Selected = letE\n"
+        <> "      chosen <- filter Item with Secret\n"
+        <> "    in\n"
+        <> "      chosen\n"
+    result <- compilePrivacyFilterSource $ privacyFilterSource "authoronly" "Observer" "Selected" declaration
+    case result of
+      Left errors -> assert ("Expected private filter in used binding, got: " <> show errors) $
+        any
+          ( case _ of
+              PrivatePropertyInPerspectiveFilter _ _ _ -> true
+              _ -> false
+          )
+          errors
+      Right _ -> assert "A filter in a returned binding must be checked" false
+
+privacyFilterSource :: String -> String -> String -> String -> String
+privacyFilterSource facet subject object declaration =
+  "domain model://example.org#PrivacyFilter\n"
+    <> "  thing Item (relational)\n"
+    <> "    property Secret (Boolean, "
+    <> facet
+    <> ")\n"
+    <> "    property Allowed (Boolean)\n"
+    <> "    property Derived = Secret\n"
+    <> "    property Visible (String)\n"
+    <> "  user "
+    <> subject
+    <> "\n"
+    <> "    perspective on "
+    <> object
+    <> "\n"
+    <> "      props (Visible) verbs (Consult)\n"
+    <> declaration
+
+authorOnlySource :: String -> String
+authorOnlySource = replace (Pattern "      props (Visible)") (Replacement "      authoronly\n      props (Visible)")
+
+compilePrivacyFilterSource source = do
+  parsed <- runIndentParser source ARC.domain
+  case parsed of
+    Left err -> throwError $ error $ show err
+    Right root -> do
+      Tuple result state <- runPhaseTwo' (traverseDomain root)
+      case result of
+        Left errors -> pure $ Left errors
+        Right (DomeinFile df) -> runP $ phaseThree df state.postponedStateQualifiedParts Nil
 
 provenanceEvidenceSuite :: Free TestF Unit
 provenanceEvidenceSuite = suite "Provenance evidence dependencies" do
@@ -960,6 +1321,7 @@ columnWeightsSuite = suite "Table column weights" do
 
 theSuite :: Free TestF Unit
 theSuite = suite "Perspectives.Parsing.Arc.PhaseThree" do
+  privatePerspectiveFilterSuite
   completeTypeNormalisationSuite
   recursiveFillerComparisonSuite
   inheritedScreenPropertiesSuite

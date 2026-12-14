@@ -39,7 +39,7 @@ import Perspectives.Logging (errorUpgrade)
 import Perspectives.ModelDependencies (sysUser)
 import Perspectives.Persistence.API (databaseInfo, deleteDatabase, documentsInDatabase, getDocument_, includeDocs)
 import Perspectives.Persistent (invertedQueryDatabaseName, saveMarkedResources)
-import Perspectives.PerspectivesState (modelsDatabaseName, pushMessage, removeMessage, setTopicLogLevel)
+import Perspectives.PerspectivesState (clearQueryCache, modelsDatabaseName, pushMessage, removeMessage, setTopicLogLevel)
 import Perspectives.Representation.TypeIdentifiers (EnumeratedRoleType(..), RoleType(..))
 import Perspectives.RunMonadPerspectivesTransaction (runMonadPerspectivesTransaction')
 import Perspectives.SetupUser (setupInvertedQueryDatabase)
@@ -80,6 +80,7 @@ recompileLocalModels =
   clearInvertedQueriesDatabase = do
     db <- invertedQueryDatabaseName
     deleteDatabase db
+    clearQueryCache
     void $ databaseInfo db
     setupInvertedQueryDatabase
 

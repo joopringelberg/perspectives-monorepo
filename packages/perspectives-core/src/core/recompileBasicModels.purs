@@ -72,6 +72,7 @@ import Perspectives.Persistence.API (Keys(..), addAttachment, addDocument, docum
 import Perspectives.Persistence.Types (Url)
 import Perspectives.Persistent (getDomeinFile, getPerspectRol, modelDatabaseName)
 import Perspectives.Persistent.FromViews (getSafeViewOnDatabase)
+import Perspectives.PerspectivesState (clearQueryCache)
 import Perspectives.Representation.Class.Cacheable (setRevision)
 import Perspectives.Representation.InstanceIdentifiers (ContextInstance(..), RoleInstance, Value(..))
 import Perspectives.Representation.TypeIdentifiers (EnumeratedPropertyType(..))
@@ -127,7 +128,9 @@ recompileModelsAtUrl modelsDb manifestsDb = do
               -- Persist updated sidecar to repository DB
               mappingFile <- liftEffect $ toFile "stableIdMapping.json" "application/json" (unsafeToForeign $ writeJSON mapping')
               DeleteCouchdbDocument { rev: newRev2 } <- addAttachment modelsDb _id newRev "stableIdMapping.json" mappingFile (MediaType "application/json")
-              setRevision id' newRev2
+              queryFile <- liftEffect $ toFile "storedQueries.json" "application/json" (unsafeToForeign $ writeJSON invertedQueries)
+              DeleteCouchdbDocument { rev: newRev3 } <- addAttachment modelsDb _id newRev2 "storedQueries.json" queryFile (MediaType "application/json")
+              setRevision id' newRev3
           pure model
 
 getVersionedDomeinFileName :: RoleInstance -> MonadPerspectivesTransaction (Maybe String)
@@ -172,6 +175,7 @@ recompileModel model@(UninterpretedDomeinFile { _rev, _id, id, namespace, arc, _
         -- that no longer exist (e.g. removed states) survive and break the runtime.
         removeInvertedQueriesContributedByModel id
         saveInvertedQueries invertedQueries
+        clearQueryCache
         -- Right after recompiling the System model, add indexed resources.
         -- Even though we retrieve those indexed resources before running data upgrades, they may not be present in state because 
         -- retrieving them requires access to the System model. We typically recompile when DomeinFile shape has changed.
@@ -184,7 +188,9 @@ recompileModel model@(UninterpretedDomeinFile { _rev, _id, id, namespace, arc, _
         db <- modelDatabaseName
         mRev <- retrieveDocumentVersion db _id
         mappingFile <- liftEffect $ toFile "stableIdMapping.json" "application/json" (unsafeToForeign $ writeJSON mapping')
-        void $ addAttachment db _id mRev "stableIdMapping.json" mappingFile (MediaType "application/json")
+        DeleteCouchdbDocument { rev: mappingRev } <- addAttachment db _id mRev "stableIdMapping.json" mappingFile (MediaType "application/json")
+        queryFile <- liftEffect $ toFile "storedQueries.json" "application/json" (unsafeToForeign $ writeJSON invertedQueries)
+        void $ addAttachment db _id mappingRev "storedQueries.json" queryFile (MediaType "application/json")
 
         -- Distribute upstream state notifications over the other domains.
         forWithIndex_ upstreamStateNotifications

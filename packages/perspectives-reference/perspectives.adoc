@@ -17,6 +17,35 @@ When the declared types alone cannot establish permission for a received propert
 
 For a calculated user role, the subject and perspective queries are evaluated in the context where that role is declared, or a context that inherits or explicitly reuses it, even when the subject query returns a role from another context. For example, a calculated local user declared in `PerspectivesSystem` can select a Person from `SocialEnvironment`, while its perspective on `User` is evaluated in `PerspectivesSystem`. Property provenance records that evaluation context; the selected Person's containing context does not replace it.
 
+An externally visible perspective must not select its objects or calculated recipients
+using a `filter` whose predicate depends on a `selfonly` or `authoronly` property.
+Even without sending the value, the presence or absence of a selected role can reveal
+information about it. Compilation rejects such filters, including dependencies through
+calculated roles, calculated properties and used expression bindings. Use a separate,
+non-private criterion for a shared selection. Private property reads outside filter
+predicates are not rejected by this rule. Object selection through an `authoronly`
+perspective is local and is exempt; other perspectives must be checked independently.
+A calculated subject provably restricted to `me`
+is also exempt. Other calculated subjects are still checked, even if their perspectives
+are `authoronly`: calculated-user detection can send context construction history to
+newly selected users. A `selfonly` perspective is not necessarily local.
+
+This is a compilation check, not a migration of previously compiled models. Recompile
+existing models to apply it. The analysis covers model-visible property definitions and
+known replacements; it cannot inspect opaque external functions or future models that
+introduce additional replacements. An external function in a predicate can therefore
+read private data without this check detecting it. Avoid such functions unless their
+dependencies are independently known to be safe.
+
+The compiler warns `OriginFilterSynchronizationIncomplete` when a peer-visible
+perspective selects objects, or a calculated subject selects recipients, using a
+filter that depends on `origin`. Selected objects and later changes may not
+synchronize reliably. The warning also follows calculated roles, properties and
+used expression bindings, but cannot inspect opaque external functions. Local-only
+subjects provably restricted to `me` and `authoronly` perspective objects are
+exempt; other calculated subjects remain checked. The warning does not change
+permissions or fix synchronization.
+
 The runtime attempts to capture provenance for every locally created property delta before signing it, including writes with no current recipients. This preserves the write's witness if its stored history becomes accessible to a peer later. Supporting construction and binding evidence is attached when synchronising; previously signed deltas are not rewritten to add provenance retrospectively.
 
 When searching for concrete property-writing authority, the runtime also considers contexts containing the property-bearing role's context. Containment must be established through actual bindings to external roles; stale inverse links are insufficient. A containing context does not itself grant permission: the signed author must fill the selected subject and the perspective query must reach the exact property-bearing instance.

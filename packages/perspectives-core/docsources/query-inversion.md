@@ -180,9 +180,10 @@ type AnchoredQueryWithAKink =
   }
 ```
 
-The ordinary `invert` function returns only each record's `query` field. Perspective
-storage retains `steps` long enough to index property anchors and then discards
-them too. Neither kind of metadata is serialized in `InvertedQuery` or
+The ordinary `invert` function returns only each record's `query` field. State and
+perspective storage retain `steps` long enough to distinguish dependencies from
+selection filters; perspective storage also uses them to index property anchors.
+Neither kind of metadata is serialized in `InvertedQuery` or
 `storedQueries.json`; no persistence or runtime format change is required.
 
 #### Propagating Property Anchors
@@ -197,6 +198,8 @@ preserves its input. `preservesInput` recognises filters, identity steps,
 compositions of input-preserving steps, and their `WithFrame` wrappers. Navigation
 after a filter therefore moves the anchor to the new result rather than treating
 the filtered intermediate role as the final property-bearing object.
+Marking a path as a dependency does not overwrite its `ResultFilter` steps:
+storage still needs to recognize and bypass those filters for change detection.
 
 This provenance must not be reconstructed from type equality: two different
 paths can visit the same role type without identifying the same perspective
@@ -228,7 +231,10 @@ The `invert_` function handles recursive cases:
 - **Filter** (`filter source with criterium`): the criterion is inverted. For an origin-independent
   criterion, a `FilterF` step is appended and the storage rules below determine which filtered and
   unfiltered variants are retained. If any criterion candidate targets `QueryOrigin`, no candidate
-  receives the `FilterF`; see §1.4.2.
+  receives the `FilterF`; see §1.4.2. During composition a separate identity-preserving bridge
+  carries downstream inversions through the filter to its source. It is not stored as a trigger:
+  the indexed trigger is a mutation in the downstream path. The bridge retains the selection
+  filter unless the criterion depends on `origin`, in which case it uses identity.
 - **Let\* (WithFrame / BindVariable)**: ordinary variable bindings are stored and substituted when the variable is later referenced. `origin` is handled specially because it denotes the lexical query origin rather than an ordinary expression binding.
 - **Calculated Role** (`RolGetter (CR r)`): the calculation of the role is retrieved and inverted recursively.
 
@@ -363,9 +369,57 @@ was written. For example, if the ambient origin is already the external role of 
 context identifier.
 
 The inversion therefore preserves the separate trigger paths for `LocalModelName` and
-`ModelName`, but does not embed the complete origin-dependent criterion in those paths. When a
-trigger causes the state or perspective to be reconsidered, the original forward condition is
-evaluated in its proper lexical context, where `origin` has the intended value.
+`ModelName`, but does not embed the complete origin-dependent criterion in those paths. State
+conditions are reevaluated in their original lexical context. Origin-dependent perspective
+selection and peer synchronization still require further work; an unfiltered trigger alone
+does not establish that a recipient can see a selected object.
+
+This is also a privacy limitation, not just a missing notification. Property-change
+recipient selection has a calculated-property dependency path for non-private properties
+that does not establish a self-perspective's object or check its active states. A safe
+origin-dependent repair must authorize recipients, including calculated users and
+state-dependent and self-perspectives.
+
+Supporting-property history serialization excludes `authoronly` properties and limits
+`selfonly` properties to recipients whose own role telescope includes the actual
+property-bearing role. The same restriction applies to property assumptions and to
+empty-property history on initial visibility. Property metadata and recipient telescope
+lookup failures propagate to the caller rather than silently excluding recipients. These
+checks do not by themselves establish that a recipient is entitled to a perspective:
+callers must still validate selection
+and active states. In particular, an `RTPropertyKey` dependency for a `selfonly`
+property does not retain enough information to prove that the matched telescope is
+the object of the originating self-perspective. Thus these checks do not yet establish
+complete `selfonly` privacy for calculated-perspective dependencies. Nor do they
+by themselves hide information implied by the appearance of a selected object.
+
+Phase three rejects private-property filter predicates in externally visible perspective
+objects and calculated subjects, including their calculated-role/property and used
+expression-binding dependencies. An `authoronly` perspective object and a subject
+provably restricted to `me` remain local. Other calculated subjects are checked even
+when their perspectives are `authoronly`: calculated-user detection can send context
+construction history independently of perspective serialization.
+The check also examines known property replacements, but cannot inspect opaque external
+functions or replacements introduced later by other models. An external predicate function
+can read private data without detection; its safety must be established independently.
+Existing compiled models
+must be recompiled; this check does not repair previously generated indexes.
+
+The original perspective selection must be evaluated in its original context and
+correlated with the changed object; finding some selected object is insufficient.
+Visibility loss also cannot be determined solely from the current cache: `setProperty`
+updates it before computing recipients. Both the old and new selection, and the
+appropriate disclosure for each transition, require explicit handling. Until these
+paths are fixed and peer delivery is verified, origin-filtered perspective
+synchronization must not be relied on.
+
+Phase three emits `OriginFilterSynchronizationIncomplete` for a peer-visible
+perspective whose object, or calculated subject, uses an origin-dependent filter.
+The warning identifies the subject, perspective and source position, including
+dependencies through calculated roles, properties and used expression bindings.
+Provably local `me` subjects and author-only perspective objects are exempt.
+The analysis cannot see into opaque external functions. The warning does not
+change permissions or repair synchronization; state conditions alone do not trigger it.
 
 #### Storage-time rewrite behaviour
 
@@ -386,13 +440,19 @@ before the lower-level storage rewrites:
 This does not depend on a particular criterion-path length or on the criterion
 having a different role type from the result.
 
+State conditions use the same dependency-filter removal, without expanding
+perspective properties. Calculated perspective properties retain their own
+dependency provenance before their inversions are joined to the perspective
+object path.
+
 The lower-level `storeInvertedQuery'` also recognises the backward shape:
 
 - `{first source step} << filter << {last criterium step}`
 
 For regular queries (`mCalcUserRoleType = Nothing`), this existing rewrite stores
-an unfiltered dependency variant and a filtered source variant. State queries
-continue through the ordinary `invert` / `storeInvertedQuery` entry path.
+an unfiltered dependency variant and a filtered source variant. A leading filter
+in a reconstructed nested path is carried into `mfilter`, rather than treated
+as an indexable mutation.
 
 **Calculated-user detection queries** (`mCalcUserRoleType = Just _`) keep their
 separate storage policy:
@@ -427,14 +487,12 @@ their composition recursively, compensating each filter's criterion.
 - Filters are **not** globally enforced as hard gates either.
 - Filters that close over lexical `origin` are **not persisted**, because executing them in a later
   ambient variable frame is unsound.
-- The runtime sees a deliberately mixed set of stored inversions that together preserve
-  correctness for both visibility-loss and visibility-gain transitions, while keeping
-  calculated-user detection type-correct.
+- The runtime sees a deliberately mixed set of stored inversions. Perspective visibility
+  and calculated-user synchronization still require end-to-end verification.
 
 #### Regression coverage
 
-`test/setAffectedContextCalculations.arc` and
-`test/setAffectedContextCalculations.purs` cover three origin-sensitive shapes:
+`test/setAffectedContextCalculations.arc` contains three origin-sensitive shapes:
 
 1. A filter operand reached through `origin >> extern` produces a direct inverse to the state
   context, without applying the candidate filter.
@@ -455,11 +513,15 @@ their composition recursively, compensating each filter's criterion.
 - Execution of compiled property paths across false-to-true-to-false visibility
   changes: property-update paths respect the filter, while criterion dependency
   paths remain reachable when it is false.
+- Local and filler-inherited state criteria and properties after filters, including
+  calculated date aggregates and origin-dependent filters.
 - Continued errors for unreachable properties at genuine result anchors.
 
 Run these with `pnpm run test:layer1` from `packages/perspectives-core`. These tests
 check compiler output and compiled query execution; they are not full
-peer-to-peer delta-delivery tests.
+peer-to-peer delta-delivery tests. The state-evaluation suite also tests
+transaction-driven date, criterion and clock changes after local model
+recompilation, including cache and attachment regeneration.
 
 The [model-file compilation corpus](../test/modelFileCompilation.purs) includes
 Stadskamer as the full-model regression for the original failure. Run it with
@@ -468,7 +530,11 @@ prerequisites.
 
 After rebuilding the runtime, recompile affected models to regenerate their
 stored query indexes. Existing `storedQueries.json` attachments do not acquire
-the corrected paths merely by loading the new runtime.
+the corrected paths merely by loading the new runtime. Local recompilation replaces
+the contributed queries, clears the query cache, and updates the attachment;
+repository recompilation also updates the attachment. This does not reconcile
+states that were already stale, and no automatic recompilation is scheduled by
+this change.
 
 Each stored inverted query is a `StorableInvertedQuery`:
 

@@ -18,6 +18,8 @@ state <StateName> = <condition>
 
 `<condition>` is a query expression that evaluates to a `Boolean` value. The state is _active_ when the condition is `true`.
 
+Changes to properties used in a condition can cause the state to be reevaluated, including properties read after a filter or through a calculated property. Changes to the filter criterion can cause entry as well as exit.
+
 [[state_declarations-parts]]
 === State parts
 

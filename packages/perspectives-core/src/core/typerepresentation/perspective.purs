@@ -195,8 +195,9 @@ perspectiveSupportsOneOfRoleVerbs (Perspective { roleVerbs }) verbs = isJust $ L
 perspectiveMustBeSynchronized :: Perspective -> Boolean
 perspectiveMustBeSynchronized p@(Perspective { roleVerbs, propertyVerbs, authorOnly }) =
   not authorOnly &&
-    perspectiveSupportsOneOfRoleVerbs p [ Remove, Delete, RemoveContext, DeleteContext ] ||
-    perspectivesSupportsAProperty p
+    ( perspectiveSupportsOneOfRoleVerbs p [ Remove, Delete, RemoveContext, DeleteContext ] ||
+        perspectivesSupportsAProperty p
+    )
 
 -----------------------------------------------------------
 -- PROPERTYVERBS

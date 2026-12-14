@@ -17,6 +17,17 @@ const W = await import("../output/Perspectives.Warning/index.js");
 const pos = (line, column) => ({ line, column });
 const fromMaybe = (m) => (m instanceof Maybe.Just ? m.value0 : null);
 
+test("origin filter warnings retain their perspective location", () => {
+  const warning = W.OriginFilterSynchronizationIncomplete.create(
+    T.ENR.create("model://x#M$Peer"),
+  )("Selection")(Maybe.Just.create(pos(6, 7)));
+  const d = D.originFilterWarning2Diagnostic(warning);
+  assert.equal(d.code, "OriginFilterSynchronizationIncomplete");
+  assert.equal(d.severity, 2);
+  assert.deepEqual(d.range.start, { line: 5, character: 6 });
+  assert.match(d.message, /Peer.*Selection.*may not synchronize/);
+});
+
 test("provenance diagnostics retain full warnings and remove only classified Onlooker readers", () => {
   const reader = T.ENR.create("model://x#M$Route$Reader");
   const onlooker = T.ENR.create("model://x#M$Route$Reporting");

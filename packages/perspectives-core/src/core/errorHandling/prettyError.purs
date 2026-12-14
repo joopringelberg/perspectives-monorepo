@@ -42,6 +42,11 @@ renderMultiplePerspectivesErrors errs = intercalate "\n" <$> traverse renderPers
 -- | while still producing readable names.
 humanizePerspectivesError :: PerspectivesError -> MonadPerspectives PerspectivesError
 humanizePerspectivesError e = case e of
+  PrivatePropertyInPerspectiveFilter role position property -> do
+    role' <- swapRoleType role
+    property' <- toReadable property
+    pure $ PrivatePropertyInPerspectiveFilter role' position property'
+
   UserHasNoPerspective s o start end -> do
     s' <- swapRoleType s
     o' <- swapRoleType o
@@ -219,6 +224,9 @@ humanizeString s = case typeUri2ModelUri s of
 -- | Constructors whose fields are already plain Strings are left unchanged.
 humanizePerspectivesWarning :: PerspectivesWarning -> MonadPerspectives PerspectivesWarning
 humanizePerspectivesWarning w = case w of
+  OriginFilterSynchronizationIncomplete user perspective position -> do
+    user' <- toReadable user
+    pure (OriginFilterSynchronizationIncomplete user' perspective position)
   PeerPerspectiveOnIndexedRootContext user context -> do
     user' <- toReadable user
     context' <- toReadable context

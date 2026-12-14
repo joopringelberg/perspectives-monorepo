@@ -34,6 +34,7 @@ module Perspectives.Lsp.Diagnostics
   , error2Diagnostic
   , warning2Diagnostic
   , provenanceWarning2Diagnostic
+  , originFilterWarning2Diagnostic
   , arcPosition2LspPosition
   , positions2Range
   , class GenericErrorInfo
@@ -196,3 +197,17 @@ provenanceWarning2Diagnostic warning onlookers =
                 }
             }
         }
+
+originFilterWarning2Diagnostic :: PerspectivesWarning -> Diagnostic
+originFilterWarning2Diagnostic warning =
+  let
+    diagnostic = warning2Diagnostic (show warning)
+    positions = case warning of
+      OriginFilterSynchronizationIncomplete _ _ position -> maybe [] pure position
+      _ -> []
+  in
+    diagnostic
+      { code = "OriginFilterSynchronizationIncomplete"
+      , range = positions2Range positions
+      , "data" = { positions: (\(ArcPosition p) -> p) <$> positions, provenance: N.null }
+      }

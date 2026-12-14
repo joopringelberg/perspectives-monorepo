@@ -123,6 +123,8 @@ These modifiers have different purposes and can apply to a perspective or a prop
 
 Example property declaration: `property PrivateRemark (String, authoronly)`. These modifiers do not replace ordinary perspective permissions, and they are not interchangeable: use `selfonly` for the user's own role/value and `authoronly` for the author's private role/value. Consider all other perspectives on the same role before claiming data is private. In particular, apply the modifier to the correct object/property and check how the role is synchronized.
 
+Externally visible perspectives cannot use filters whose predicates depend on either private facet, including through calculated roles, properties, or used expression bindings: selection membership can reveal the value. The compiler exempts `authoronly` perspective objects and calculated subjects provably limited to `me`. Other calculated subjects remain checked, even for `authoronly` perspectives, because calculated-user detection can send context construction history. `selfonly` perspectives are not necessarily local. Ordinary private-property uses outside filter predicates are not rejected by this rule. Recompile existing models to apply the check. Opaque external functions and replacements introduced later by other models are not statically covered: an external function can read private data without detection, so avoid it in such filters unless its dependencies are independently known to be safe.
+
 ## 5. States and automatic actions
 
 States are named, query-conditioned parts of a context or role type:

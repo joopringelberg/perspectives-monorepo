@@ -35,7 +35,7 @@ import Effect.Exception (error)
 import Partial.Unsafe (unsafePartial)
 import Perspective.InvertedQuery.Indices (runTimeIndexForRoleQueries, runtimeIndexForContextQueries, runtimeIndexForFilledQueries', runtimeIndexForFillerQueries', runtimeIndexForPropertyQueries)
 import Perspectives.ArrayUnions (ArrayUnions(..))
-import Perspectives.Assignment.SerialiseAsDeltas (getPropertyValues, noNewPeer, perspectivePositionText, serialiseDependencies, serialisedAsDeltasFor_)
+import Perspectives.Assignment.SerialiseAsDeltas (getPropertyValues, noNewPeer, perspectivePositionText, serialiseDependencies, serialisedAsDeltasFor_, usersForPropertyHistory)
 import Perspectives.CoreTypes (type (~~>), ArrayWithoutDoubles(..), InformedAssumption(..), MP, MonadPerspectivesTransaction, runMonadPerspectivesQuery, (##=), (##>), (##>>))
 import Perspectives.Data.EncodableMap (EncodableMap, filterKeys, lookup)
 import Perspectives.Deltas (addDelta)
@@ -830,7 +830,7 @@ computeProperties rinstances statesPerProperty cwus = forWithIndex_ (unwrap stat
           (vals :: Array DependencyPath) <- lift ((singletonPath dep) ##= getPropertyValues prop)
           readableProp <- lift $ toReadable prop
           lift $ infoDelta $ "computeProperties: found " <> show (length vals) <> " values for selfOnly property " <> propertytype2string readableProp <> " for user " <> unwrap user <> "."
-          for_ (join (allPaths <$> vals)) (serialiseDependencies [ user ])
+          for_ (join (allPaths <$> vals)) (serialiseDependencies $ filter (_ == user) users)
         _ -> pure unit
       else do
         (vals :: Array DependencyPath) <- lift ((singletonPath dep) ##= getPropertyValues prop)
@@ -893,13 +893,14 @@ createDeltasFromAssumption users (AllFilledRolesAssumption fillerId) = do
       addDelta $ DeltaInTransaction { users, delta: signedDelta }
 
 createDeltasFromAssumption users (Property roleInstance propertyType) = do
-  ctxt <- lift (roleInstance ##>> OG.context)
-  rtype <- lift (roleInstance ##>> OG.roleType)
-  magic ctxt [ roleInstance ] rtype users
-  -- Query DeltaStore for property deltas of this role instance and property type.
-  propertyDeltas <- lift $ getDeltasForResource (unwrap roleInstance <> "#" <> unwrap propertyType)
-  for_ propertyDeltas \(DeltaStoreRecord { signedDelta }) ->
-    addDelta $ DeltaInTransaction { users, delta: signedDelta }
+  permitted <- lift $ usersForPropertyHistory roleInstance propertyType users
+  unless (null permitted) do
+    ctxt <- lift (roleInstance ##>> OG.context)
+    rtype <- lift (roleInstance ##>> OG.roleType)
+    magic ctxt [ roleInstance ] rtype permitted
+    propertyDeltas <- lift $ getDeltasForResource (unwrap roleInstance <> "#" <> unwrap propertyType)
+    for_ propertyDeltas \(DeltaStoreRecord { signedDelta }) ->
+      addDelta $ DeltaInTransaction { users: permitted, delta: signedDelta }
 
 createDeltasFromAssumption users (Context roleInstance) = do
   ctxt <- lift (roleInstance ##>> OG.context)
@@ -942,48 +943,52 @@ aisInPropertyDelta
   property -- the name of the property taken from the assignment statement
   replacementProperty -- the actual name of the property on the role instance that bears it
   propertyBearingType -- the type of the role instance that actually bears the property.
-  = (lift $ propertyTypeIsAuthorOnly $ ENP replacementProperty) >>=
-  if _ then pure []
-  else do
-    typeOfInstanceOnpath <- lift $ roleType_ instanceOnPath
-    (allKeys :: Array RunTimeInvertedQueryKey) <- pure $ runtimeIndexForPropertyQueries
-      typeOfInstanceOnpath
-      propertyBearingType
-      property
-      replacementProperty
-    cType <- lift $ getEnumeratedRole propertyBearingType >>= pure <<< contextOfRepresentation
-    allCalculations <- lift $ getPropertyQueries compileBoth allKeys
+  = do
+  authorOnly <- lift $ propertyTypeIsAuthorOnly $ ENP replacementProperty
+  selfOnly <- lift $ propertyTypeIsSelfOnly $ ENP replacementProperty
+  typeOfInstanceOnpath <- lift $ roleType_ instanceOnPath
+  (allKeys :: Array RunTimeInvertedQueryKey) <- pure $ runtimeIndexForPropertyQueries
+    typeOfInstanceOnpath
+    propertyBearingType
+    property
+    replacementProperty
+  cType <- lift $ getEnumeratedRole propertyBearingType >>= pure <<< contextOfRepresentation
+  allCalculations <- lift $ getPropertyQueries compileBoth allKeys
 
-    -- NOTE. This is a too strong restriction. It limits us to role state conditions on the own properties of the role.
-    -- A state condition in terms of properties of other roles is then not supported.
-    -- allCalculations <- lift $ filterA (invertedQueryHasRoleRange cType propertyBearingType) allCalculations'
+  -- NOTE. This is a too strong restriction. It limits us to role state conditions on the own properties of the role.
+  -- A state condition in terms of properties of other roles is then not supported.
+  -- allCalculations <- lift $ filterA (invertedQueryHasRoleRange cType propertyBearingType) allCalculations'
 
-    -- Most RTPropertyKey queries carry `users = []` (state-condition queries only). Their backward
-    -- path ends in a context or role domain and `handleBackwardQuery` records state-query results.
-    -- Exception: RTPropertyKey queries stored for calculated property perspectives carry non-empty
-    -- `users`. Their backward path ends at the perspective object (RDOM), allowing `fromRoleResults`
-    -- to find context + user instances with full state checking. We then apply `backwardsCompiled`
-    -- once more to obtain the perspective object(s) and use them to compute the instances of the user types from the inverted query
-    -- in the same context as the perspective object. We then return those users as part of the end result of this function.
-    -- An earlier version tried to compute properties and their underlying deltas right away, 
-    -- but that was wrong because the delta describing the property change itself is only created after
-    -- the current function returns the users to which it applies!
-    users1 :: Array RoleInstance <- join <$> for allCalculations \iq@(InvertedQuery { backwardsCompiled, statesPerProperty: spProp, users: userTypes }) ->
-      if isCalculatedUserQuery iq && forwardStartsWithFilter iq then handleNewCalculatedUsersForBinding propertyBearingInstance propertyBearingInstance iq *> pure []
-      else if invertedQueryIsForSynchronisation iq then do
-        -- Calculated property perspective query: backward ends at perspective object (RDOM).
-        -- handleBackwardQuery applies backward to find context+users (with state checking).
-        -- Apply backwardsCompiled again to get perspective objects for computeProperties.
-        case backwardsCompiled of
-          Just compiled -> do
-            -- backwards part computes from the property-bearing role instance the context of the users that should be informed.
-            ctxts <- lift (propertyBearingInstance ##= (unsafeCoerce compiled :: RoleInstance ~~> ContextInstance))
-            nub <<< join <$> for ctxts \ctxt -> nub <<< join <$> for userTypes \userType -> lift (ctxt ##= getRoleInstances userType)
-          Nothing -> pure []
-      else handleBackwardQuery propertyBearingInstance iq *> pure []
-    -- The property might fall in a perspective. Compute the users and add deltas to the transaction.
-    users <- addDeltasForPropertyChange propertyBearingInstance property replacementProperty
-    pure (nub $ users <> users1)
+  -- Most RTPropertyKey queries carry `users = []` (state-condition queries only). Their backward
+  -- path ends in a context or role domain and `handleBackwardQuery` records state-query results.
+  -- Exception: RTPropertyKey queries stored for calculated property perspectives carry non-empty
+  -- `users`. Their backward path ends at the perspective object (RDOM), allowing `fromRoleResults`
+  -- to find context + user instances with full state checking. We then apply `backwardsCompiled`
+  -- once more to obtain the perspective object(s) and use them to compute the instances of the user types from the inverted query
+  -- in the same context as the perspective object. We then return those users as part of the end result of this function.
+  -- An earlier version tried to compute properties and their underlying deltas right away,
+  -- but that was wrong because the delta describing the property change itself is only created after
+  -- the current function returns the users to which it applies!
+  users1 :: Array RoleInstance <- join <$> for allCalculations \iq@(InvertedQuery { backwardsCompiled, statesPerProperty: spProp, users: userTypes }) ->
+    if isCalculatedUserQuery iq && forwardStartsWithFilter iq then handleNewCalculatedUsersForBinding propertyBearingInstance propertyBearingInstance iq *> pure []
+    else if invertedQueryIsForSynchronisation iq && authorOnly then pure []
+    else if invertedQueryIsForSynchronisation iq && selfOnly then do
+      contextsWithUsers <- handleBackwardQuery propertyBearingInstance iq
+      lift $ usersForPropertyHistory propertyBearingInstance replacementProperty (join $ snd <$> contextsWithUsers)
+    else if invertedQueryIsForSynchronisation iq then do
+      -- Calculated property perspective query: backward ends at perspective object (RDOM).
+      -- handleBackwardQuery applies backward to find context+users (with state checking).
+      -- Apply backwardsCompiled again to get perspective objects for computeProperties.
+      case backwardsCompiled of
+        Just compiled -> do
+          -- backwards part computes from the property-bearing role instance the context of the users that should be informed.
+          ctxts <- lift (propertyBearingInstance ##= (unsafeCoerce compiled :: RoleInstance ~~> ContextInstance))
+          nub <<< join <$> for ctxts \ctxt -> nub <<< join <$> for userTypes \userType -> lift (ctxt ##= getRoleInstances userType)
+        Nothing -> pure []
+    else handleBackwardQuery propertyBearingInstance iq *> pure []
+  -- The property might fall in a perspective. Compute the users and add deltas to the transaction.
+  users <- addDeltasForPropertyChange propertyBearingInstance property replacementProperty
+  pure $ if authorOnly then [] else nub $ users <> users1
 
 -- | If the role instance or any of the roles it fills is the object of a perspective, add deltas to the transaction for the user(s) of that perspective
 -- | so that they will receive deltas that inform them about the property change.
@@ -1031,7 +1036,12 @@ addDeltasForPropertyChange roleWithPropertyValue property replacementProperty = 
       -- Then restrict the properties of the query to `property` and `replacementProperty` and, for the users computed, apply computeProperties in order to add roleWithPropertyValue role deltas and property deltas.
       -- Do so only when the subject state requirement of the inverted query is met by the actual state of the subjects.
       -- (computeProperties takes care of that)
-      cwus' :: Array ContextWithUsers <- pure (filter (\(Tuple context users) -> not $ null users) cwus)
+      let
+        permitted =
+          if isForSelfOnly iq then
+            map (\(Tuple cid users) -> Tuple cid (filter (_ == roleWithPropertyValue') users)) cwus
+          else cwus
+      cwus' :: Array ContextWithUsers <- pure (filter (\(Tuple context users) -> not $ null users) permitted)
       if null cwus'
       -- For a selfOnly query, this should not happen.
       then pure []
@@ -1064,13 +1074,7 @@ addDeltasForPropertyChange roleWithPropertyValue property replacementProperty = 
                   <>
                     "."
           )
-        if isForSelfOnly iq || isSelfOnlyProperty
-        -- If iq has the selfOnly modifier, the perspective object equals the user role that has the perspective.
-        -- Only compute the property for that role instance!
-        then do
-          computeProperties [ (singletonPath (R roleWithPropertyValue')) ] (filterKeys (\k -> isJust $ elemIndex k [ ENP property, ENP replacementProperty ]) statesPerProperty) [ (Tuple contextInstance [ roleWithPropertyValue' ]) ]
-          pure [ roleWithPropertyValue' ]
-        else if startsWithFilter iq
+        if startsWithFilter iq
         -- The property is the filter criterion for a calculated role object of a perspective.
         -- When the filter condition is now satisfied (usersWithAnActivePerspective applied the filter and found users),
         -- treat this as if the role instance just became visible to those users:
@@ -1078,7 +1082,16 @@ addDeltasForPropertyChange roleWithPropertyValue property replacementProperty = 
         then do
           magic contextInstance [ roleWithPropertyValue' ] rType (join $ snd <$> cwus')
           computeProperties [ (singletonPath (R roleWithPropertyValue')) ] statesPerProperty cwus'
-          pure $ concat (snd <$> cwus')
+          pure $ concat
+            ( snd <$>
+                if isSelfOnlyProperty then
+                  map (\(Tuple cid users) -> Tuple cid (filter (_ == roleWithPropertyValue') users)) cwus'
+                else cwus'
+            )
+        else if isForSelfOnly iq || isSelfOnlyProperty then do
+          let ownUsers = map (\(Tuple cid users) -> Tuple cid (filter (_ == roleWithPropertyValue') users)) cwus'
+          computeProperties [ (singletonPath (R roleWithPropertyValue')) ] (filterKeys (\k -> isJust $ elemIndex k [ ENP property, ENP replacementProperty ]) statesPerProperty) ownUsers
+          pure $ concat (snd <$> ownUsers)
         else do
           computeProperties [ (singletonPath (R roleWithPropertyValue')) ] (filterKeys (\k -> isJust $ elemIndex k [ ENP property, ENP replacementProperty ]) statesPerProperty) cwus'
           pure $ concat (snd <$> cwus) -- Should this not be cwus'??
