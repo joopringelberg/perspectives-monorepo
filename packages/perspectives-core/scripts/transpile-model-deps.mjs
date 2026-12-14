@@ -6,9 +6,9 @@ import https from 'node:https'
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url))
 const root = path.resolve(__dirname, '..')
-// Source and generated output live in scripts/ and are out of Spago's scope.
-const defaultInFile = path.join(__dirname, 'modelDependencies_source.purs')
-let outFile = path.join(__dirname, 'modelDependencies.purs')
+// The source lives alongside the generated module in src/core under a distinct module name.
+const defaultInFile = path.join(root, 'src/core/modelDependencies_source.purs')
+let outFile = path.join(root, 'src/core/modelDependencies.purs')
 
 // CLI args (support both --flag=value and --flag value)
 const argv = process.argv.slice(2)
@@ -410,6 +410,10 @@ function hasSingleLocalSegment(s) {
     const re = new RegExp(escapeRegex(from), 'g')
     out = out.replace(re, to)
   }
+  out = out.replace(
+    /^module Perspectives\.ModelDependenciesSource where$/m,
+    'module Perspectives.ModelDependencies where'
+  )
 
   if (dryRun) {
     console.log(`[transpile] Would replace ${replacements.size} string(s). Use without --dry-run to apply.`)

@@ -1,4 +1,4 @@
-module Perspectives.ModelDependencies where
+module Perspectives.ModelDependenciesSource where
 
 -- | This module contains all Arc identifiers that are used in the PDR source code.
 -- | None of these identifiers can be changed in their models without breaking the PDR.
