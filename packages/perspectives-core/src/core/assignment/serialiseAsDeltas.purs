@@ -31,6 +31,7 @@ module Perspectives.Assignment.SerialiseAsDeltas
   , serialisedAsDeltasFor
   , serialisedAsDeltasForUserType
   , serialisedAsDeltasFor_
+  , usersForPropertyHistory
   ) where
 
 import Control.Monad.AvarMonadAsk (get) as AMA
@@ -39,7 +40,7 @@ import Control.Monad.Reader (runReaderT)
 import Control.Monad.State (StateT, gets, runStateT, modify)
 import Control.Monad.Trans.Class (lift)
 import Data.Array (cons, head) as ARR
-import Data.Array (elemIndex, filter, length, nub, null, snoc)
+import Data.Array (elemIndex, filter, filterA, length, nub, null, snoc)
 import Data.Array.NonEmpty (NonEmptyArray, singleton) as NA
 import Data.Array.NonEmpty (toArray)
 import Data.Either (Either(..))
@@ -62,6 +63,7 @@ import Perspectives.DependencyTracking.Array.Trans (ArrayT(..), runArrayT)
 import Perspectives.DomeinFile (defaultDomeinFileRecord)
 import Perspectives.Error.Boundaries (handlePerspectRolError')
 import Perspectives.Error.Pretty (humanizePerspectivesWarning)
+import Perspectives.Identifiers (isTypeUri)
 import Perspectives.InstanceRepresentation (PerspectContext(..), PerspectRol(..))
 import Perspectives.Instances.ObjectGetters (binding_, contextType_, roleType_)
 import Perspectives.Logging (debugSync, errorDelta, logWhen)
@@ -93,7 +95,7 @@ import Perspectives.Sync.Transaction (Transaction(..), createTransaction)
 import Perspectives.Sync.TransactionForPeer (TransactionForPeer(..), currentTransactionForPeer, withoutPredefinedContextScaffolding)
 import Perspectives.Types.ObjectGetters (isEnumeratedRoleType, perspectivesClosure_, propertiesInPerspective)
 import Perspectives.Warning (PerspectivesWarning(..))
-import Prelude (Unit, bind, discard, join, map, pure, show, unit, unless, void, ($), (<$>), (<<<), (<>), (==), (>=>), (>>=), (||), (<), (*>), (&&))
+import Prelude (Unit, bind, discard, join, map, not, pure, show, unit, unless, void, ($), (<$>), (<<<), (<>), (==), (>=>), (>>=), (||), (<), (*>), (&&))
 import Simple.JSON (unsafeStringify, write)
 
 noNewPeer :: Boolean
@@ -315,7 +317,7 @@ serialiseRoleInstancesAndPropertiesWith initialVisibility cid users object prope
           \(dep :: Dependency) ->
             serialisePropertyValues initialVisibility
               ( if isSelfOnlyProperty then unsafePartial case dep of
-                  R oneUserOnly -> [ oneUserOnly ]
+                  R oneUserOnly -> filter (_ == oneUserOnly) (toArray users)
                 else toArray users
               )
               pt
@@ -337,9 +339,10 @@ serialisePropertyValues initialVisibility users pt dep = do
           R role | isInPublicScheme (unwrap role) -> pure unit
           R role -> do
             for_ (allPaths path) (serialiseDependenciesWith initialVisibility users)
+            permitted <- lift $ usersForPropertyHistory role property users
             records <- lift $ getDeltasForResource (unwrap role <> "#" <> unwrap property)
-            if initialVisibility then for_ records $ addStoredDeltaForInitialVisibility users
-            else addStoredDeltas users records
+            if initialVisibility then for_ records $ addStoredDeltaForInitialVisibility permitted
+            else addStoredDeltas permitted records
           _ -> pure unit
     _ -> pure unit
 
@@ -430,7 +433,7 @@ serialiseDependency initialVisibility users mpreviousDependency currentDependenc
               padding <- lift transactionLevel
               log (padding <> "serialiseDependency finds two role dependencies without binding: " <> show mpreviousDependency <> ", " <> show currentDependency)
     Just (V ptypeString (Value val)), (R roleId) ->
-      if isInPublicScheme (unwrap roleId) then pure unit
+      if isInPublicScheme (unwrap roleId) || not (isTypeUri ptypeString) then pure unit
       else lift $ addPropertyDelta roleId ptypeString val
     _, _ -> pure unit
   pure $ Just currentDependency
@@ -458,8 +461,12 @@ serialiseDependency initialVisibility users mpreviousDependency currentDependenc
   -- | Query DeltaStore for property deltas of this role instance and property type.
   addPropertyDelta :: RoleInstance -> PropertyName -> String -> MonadPerspectivesTransaction Unit
   addPropertyDelta roleId ptypeString val = do
-    propertyDeltas <- lift $ getDeltasForResource (unwrap roleId <> "#" <> ptypeString)
-    addHistory propertyDeltas
+    let property = EnumeratedPropertyType ptypeString
+    permitted <- lift $ usersForPropertyHistory roleId property users
+    unless (null permitted) do
+      propertyDeltas <- lift $ getDeltasForResource (unwrap roleId <> "#" <> ptypeString)
+      if initialVisibility then for_ propertyDeltas $ addStoredDeltaForInitialVisibility permitted
+      else addStoredDeltas permitted propertyDeltas
 
   -- | Query DeltaStore for creation deltas of this role and its context.
   addDeltasForRole :: RoleInstance -> MonadPerspectivesTransaction Unit
@@ -472,3 +479,24 @@ serialiseDependency initialVisibility users mpreviousDependency currentDependenc
   withoutContext = false
 
 type PropertyName = String
+
+-- A private property on a filler is visible only to a recipient whose own
+-- telescope contains that exact property-bearing role.
+usersForPropertyHistory :: RoleInstance -> EnumeratedPropertyType -> Array RoleInstance -> MonadPerspectives (Array RoleInstance)
+usersForPropertyHistory role property users = do
+  authorOnly <- propertyTypeIsAuthorOnly (ENP property)
+  selfOnly <- propertyTypeIsSelfOnly (ENP property)
+  if authorOnly then pure []
+  else if selfOnly then filterA isOwnProperty users
+  else pure users
+  where
+  isOwnProperty user = checkTelescope user false
+
+  -- Unlike binding_, direct retrieval does not turn a broken telescope into Nothing.
+  checkTelescope :: RoleInstance -> Boolean -> MonadPerspectives Boolean
+  checkTelescope current found = do
+    PerspectRol { binding } <- getPerspectRol current
+    let found' = found || current == role
+    case binding of
+      Just filler -> checkTelescope filler found'
+      Nothing -> pure found'

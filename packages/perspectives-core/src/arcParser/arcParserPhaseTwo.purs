@@ -605,7 +605,7 @@ traverseEnumeratedPropertyE (PropertyE { id, range, propertyParts, propertyFacet
   handleParts (EnumeratedProperty propertyUnderConstruction) SelfonlyAttribute = pure (EnumeratedProperty $ propertyUnderConstruction { selfonly = true })
 
   -- AUTHORONLYATTRIBUTE
-  handleParts (EnumeratedProperty propertyUnderConstruction) AuthoronlyAttribute = pure (EnumeratedProperty $ propertyUnderConstruction { selfonly = true })
+  handleParts (EnumeratedProperty propertyUnderConstruction) AuthoronlyAttribute = pure (EnumeratedProperty $ propertyUnderConstruction { authoronly = true })
 
   handleParts (EnumeratedProperty propertyUnderConstruction) FullhistoryAttribute = pure (EnumeratedProperty $ propertyUnderConstruction { fullhistory = Just true })
 

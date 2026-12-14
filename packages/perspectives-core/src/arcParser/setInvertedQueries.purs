@@ -30,9 +30,9 @@ import Data.Map (Map) as Map
 import Data.Maybe (Maybe)
 import Perspectives.CoreTypes (MonadPerspectives)
 import Perspectives.Parsing.Arc.Position (ArcPosition)
-import Perspectives.Parsing.Arc.PhaseThree.StoreInvertedQueries (storeAnchoredInvertedQuery, storeInvertedQuery)
+import Perspectives.Parsing.Arc.PhaseThree.StoreInvertedQueries (storeAnchoredInvertedQuery, storeStateInvertedQuery)
 import Perspectives.Parsing.Arc.PhaseTwoDefs (PhaseTwo')
-import Perspectives.Query.Kinked (invert, invertWithAnchors)
+import Perspectives.Query.Kinked (invertWithAnchors)
 import Perspectives.Query.QueryTypes (QueryFunctionDescription)
 import Perspectives.Representation.Perspective (ModificationSummary)
 import Perspectives.Representation.TypeIdentifiers (PropertyType, RoleType, StateIdentifier)
@@ -54,9 +54,8 @@ setInvertedQueries
   -> WithModificationSummary Unit
 setInvertedQueries users statesPerProperty roleStates qfd selfOnly authorOnly perspectiveStartPosition = do
   -- log ("setInvertedQueries:" <> "\n users =" <> show users <> "\n states = " <> show roleStates <> "\n statesPerProperty = " <> showTree statesPerProperty <> "\n qfd = " <> show qfd)
+  zqs <- lift $ invertWithAnchors qfd
   if null users then do
-    zqs <- lift $ invert qfd
-    for_ zqs \qwk -> storeInvertedQuery qwk users roleStates statesPerProperty selfOnly authorOnly perspectiveStartPosition
+    for_ zqs \qwk -> storeStateInvertedQuery qwk users roleStates statesPerProperty selfOnly authorOnly perspectiveStartPosition
   else do
-    zqs <- lift $ invertWithAnchors qfd
     for_ zqs \qwk -> storeAnchoredInvertedQuery qwk users roleStates statesPerProperty selfOnly authorOnly perspectiveStartPosition

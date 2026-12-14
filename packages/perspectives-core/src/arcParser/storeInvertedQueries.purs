@@ -40,7 +40,7 @@ import Perspectives.InvertedQueryKey (RunTimeInvertedQueryKey(..), serializeInve
 import Perspectives.Parsing.Arc.PhaseTwoDefs (PhaseTwo', addStorableInvertedQuery, getsDF, lift2, throwError)
 import Perspectives.Parsing.Arc.Position (ArcPosition)
 import Perspectives.Parsing.Messages (PerspectivesError(..))
-import Perspectives.Query.Kinked (AnchoredQueryWithAKink, InvertedStep, PropertyAnchor(..), composeInvertedSteps, invert)
+import Perspectives.Query.Kinked (AnchoredQueryWithAKink, InvertedStep, PropertyAnchor(..), composeInvertedSteps, invert, invertWithAnchors)
 import Perspectives.Query.QueryTypes (Domain(..), QueryFunctionDescription(..), Range, RoleInContext(..), addTermOnRight, domain, domain2roleInContext, isRoleDomain, makeComposition, mandatory, range, roleInContext2Role)
 import Perspectives.Representation.ADT (allLeavesInADT)
 import Perspectives.Representation.Class.PersistentType (getCalculatedProperty, getEnumeratedProperty)
@@ -67,6 +67,25 @@ storeInvertedQuery
   -> WithModificationSummary Unit
 storeInvertedQuery qwk users roleStates statesPerProperty selfOnly authorOnly perspectiveStartPosition = storeInvertedQuery' qwk users roleStates statesPerProperty selfOnly authorOnly perspectiveStartPosition Nothing Nothing
 
+dependencyInversion :: AnchoredQueryWithAKink -> QueryWithAKink
+dependencyInversion { query, steps } = case head steps of
+  Just { propertyAnchor: Dependency } -> ZQ
+    (composeInvertedSteps $ filter (\step -> step.propertyAnchor /= ResultFilter) steps)
+    (forwards query)
+  _ -> query
+
+storeStateInvertedQuery
+  :: AnchoredQueryWithAKink
+  -> Array RoleType
+  -> Array StateIdentifier
+  -> Map.Map PropertyType (Array StateIdentifier)
+  -> Boolean
+  -> Boolean
+  -> Maybe ArcPosition
+  -> WithModificationSummary Unit
+storeStateInvertedQuery anchored users roleStates statesPerProperty selfOnly authorOnly perspectiveStartPosition =
+  storeInvertedQuery (dependencyInversion anchored) users roleStates statesPerProperty selfOnly authorOnly perspectiveStartPosition
+
 storeAnchoredInvertedQuery
   :: AnchoredQueryWithAKink
   -> Array RoleType
@@ -76,15 +95,8 @@ storeAnchoredInvertedQuery
   -> Boolean
   -> Maybe ArcPosition
   -> WithModificationSummary Unit
-storeAnchoredInvertedQuery { query, steps } users roleStates statesPerProperty selfOnly authorOnly perspectiveStartPosition = do
-  let
-    -- Dependency changes must remain detectable when a result filter becomes false.
-    dependencyQuery = case head steps of
-      Just { propertyAnchor: Dependency } -> ZQ
-        (composeInvertedSteps $ filter (\step -> step.propertyAnchor /= ResultFilter) steps)
-        (forwards query)
-      _ -> query
-  storeInvertedQuery dependencyQuery users roleStates statesPerProperty selfOnly authorOnly perspectiveStartPosition
+storeAnchoredInvertedQuery anchored@{ query, steps } users roleStates statesPerProperty selfOnly authorOnly perspectiveStartPosition = do
+  storeInvertedQuery (dependencyInversion anchored) users roleStates statesPerProperty selfOnly authorOnly perspectiveStartPosition
   case query of
     ZQ (Just _) Nothing -> storeAnchors [] steps
     _ -> pure unit
@@ -145,6 +157,17 @@ storeInvertedQuery' qwk@(ZQ backward forward) users roleStates statesPerProperty
   -- where x << y equals y >> x.
 
   case backward of
+    Just (BQD _ (BinaryCombinator ComposeF) selection@(UQD _ FilterF _ _ _ _) source _ _ _) ->
+      storeInvertedQuery'
+        (ZQ (Just source) forward)
+        users
+        roleStates
+        statesPerProperty
+        selfOnly
+        authorOnly
+        perspectiveStartPosition
+        (Just $ maybe selection (makeComposition selection) mfilter)
+        mCalcUserRoleType
     -- Think of this as: {first source step} << filter criterium << {last criterium step} (NOTICE the inverse composition step <<)
     Just (BQD _ (BinaryCombinator ComposeF) qfd1 qfd2 _ _ _) -> case qfd2 of
       -- qfd1 is the last step of the INVERTED criterium; 'criterium' in FilterF is the ORIGINAL criterium. 
@@ -584,8 +607,9 @@ storePropertyPerspectiveQueries qfd qWithAK users statesPerProperty selfOnly aut
             case propType of
               CP calcPropType -> do
                 propCalc <- lift $ lift2 $ (getCalculatedProperty >=> calculation) calcPropType
-                propInversions <- lift $ invert propCalc
-                for_ propInversions \(ZQ bwProp fwdProp) ->
+                propInversions <- lift $ invertWithAnchors propCalc
+                for_ propInversions \propInversion -> do
+                  let ZQ bwProp fwdProp = dependencyInversion propInversion
                   -- Only handle complete inversions (kink at the leaf enumerated property) to avoid
                   -- infinite recursion through nested calculated properties. The backwards path
                   -- `bwProp` ends at the perspective object (RDOM).

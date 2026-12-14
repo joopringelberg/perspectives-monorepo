@@ -26,9 +26,10 @@ import Prelude
 
 import Data.Array (filter, last, reverse, take)
 import Data.Foldable (intercalate)
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Maybe (Maybe(..), fromMaybe, maybe)
 import Data.Newtype (unwrap)
 import Data.String (Pattern(..), split)
+import Perspectives.Parsing.Arc.Position (ArcPosition)
 import Perspectives.Representation.InstanceIdentifiers (ContextInstance, RoleInstance, Value)
 import Perspectives.Representation.TypeIdentifiers (ContextType, EnumeratedPropertyType, EnumeratedRoleType, RoleType, StateIdentifier, roletype2string)
 import Perspectives.TypesForDeltas (RolePropertyDeltaType, UniverseContextDeltaType, UniverseRoleDeltaType)
@@ -47,6 +48,7 @@ data PerspectivesWarning
   | PropertyProvenanceIndexedContext RoleType String (Array EnumeratedPropertyType) ContextType (Array RoleType)
   | CalculatedRoleAuthorityUnverifiable RoleType String String EnumeratedRoleType (Array RoleType)
   | PeerPerspectiveOnIndexedRootContext RoleType ContextType
+  | OriginFilterSynchronizationIncomplete RoleType String (Maybe ArcPosition)
   | NotificationError StateIdentifier
   | AutomaticActionError StateIdentifier
   | ExternalFunctionError String
@@ -155,6 +157,7 @@ instance showPerspectivesWarning :: Show PerspectivesWarning where
   show (PropertyProvenanceIndexedContext author perspective properties context receivers) = "(PropertyProvenanceIndexedContext) Modifications to properties '" <> intercalate "', '" (map unwrap properties) <> "' by '" <> roletype2string author <> "' through perspective '" <> perspective <> "' require an indexed lookup of context '" <> unwrap context <> "'. These receivers evaluate that lookup using their own installation's index, which need not select the sender's instance:\n\t* " <> intercalate "\n\t* " (map roletype2string receivers) <> ". Transporting context construction does not preserve the sender's indexed-name resolution. Prefer an explicit shared reference or authority in the target context."
   show (CalculatedRoleAuthorityUnverifiable author perspective dependency role receivers) = "(CalculatedRoleAuthorityUnverifiable) Creating or filling roles by calculated user '" <> roletype2string author <> "' through perspective '" <> perspective <> "' depends on the " <> dependency <> " of '" <> unwrap role <> "'. These receivers lack a synchronizing path supplying it:\n\t* " <> intercalate "\n\t* " (map roletype2string receivers) <> ". Role operations currently use type-level authorization; this warning concerns reconstructing their instance-level authority, not a property-provenance rejection."
   show (PeerPerspectiveOnIndexedRootContext user context) = "(PeerPerspectiveOnIndexedRootContext) User role '" <> roletype2string user <> "' has a perspective with properties on a role of indexed root context '" <> unwrap context <> "'. This can lead to synchronization with peers and is not recommended. Use a calculated user role that reduces to 'me' for local-only access."
+  show (OriginFilterSynchronizationIncomplete user perspective position) = "(OriginFilterSynchronizationIncomplete) User role '" <> roletype2string user <> "' has a perspective on '" <> perspective <> "'" <> maybe "" (\p -> " at " <> show p) position <> " whose object or calculated subject uses an origin-dependent filter. Selected objects and subsequent updates may not synchronize reliably with other users."
   show (NotificationError stateId) = "(NotificationError) Error on notifying in state " <> unwrap stateId
   show (AutomaticActionError stateId) = "(AutomaticActionError) Error on executing automatic action in state " <> unwrap stateId
   show (ExternalFunctionError fname) = "(ExternalFunctionError) External library function '" <> fname <> "' resulted in an error."

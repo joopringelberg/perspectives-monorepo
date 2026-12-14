@@ -348,7 +348,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
         props (FirstName, LastName) verbs (Consult)
       perspective on Routes
         only (CreateAndFill, RemoveContext, Remove)
-        props (Name) verbs (Consult)
+        props (Name,Compleet) verbs (Consult)
       perspective on Routes >> binding >> context >> Ambassadeur
         only (Create, Fill, Remove)
       perspective on Ambassadeurs
@@ -550,7 +550,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
       property Description (String)
       property Kind (String)
       property Weekday (String)
-        enumeration = ("Maandag", "Dinsdag", "Woensdag", "Donderdag", "Vrijdag")
+        enumeration = ("Maandag", "Dinsdag", "Woensdag", "Donderdag", "Vrijdag", "Zaterdag", "Zondag")
       property StartTime (Time)
       property EndTime (Time)
     
@@ -864,10 +864,12 @@ domain model://joopringelberg.nl#Stadskamers@7.0
       
   ----------------------------------
   case Route
+    aspect sys:ContextWithNotification
     external
       property Name = context >> Deelnemer >> LastName
         readableName
       property KiesUitAdresboek (Boolean)
+      property Compleet = context >> Deelnemer >> StamgegevensCompleet
     
     on entry
       do for Ambassadeur
@@ -902,6 +904,10 @@ domain model://joopringelberg.nl#Stadskamers@7.0
     ----------------------------------
     -- Note that for now we do not require Deelnemer to be PerspectivesUsers. This must change when Deelnemers can use the app.
     user Deelnemer filledBy sys:SocialEnvironment$Persons
+      state OntzeggingVerloopt = sys:MySystem >> extern >> CurrentDate >= OntzeggingTot - 7 days
+        on entry
+          notify Begeleider
+            "De einddatum van de actieve ontzegging is over (minder dan) een week, op { callExternal util:FormatDateTime( OntzeggingTot, "nl-NL", "{\"dateStyle\": \"short\"}" ) returns String}"
       property WelkomstGesprek (String)
       property Vraag (String)
       property Verheldering (String)
@@ -914,10 +920,20 @@ domain model://joopringelberg.nl#Stadskamers@7.0
       property Dakloos (String)
       property DatumWelkomstGesprek (Date)
       property OntzeggingTot = (filter context >> Meldingen with (SoortRapportage == "Ontzegging")) >> TotDatum >>= maximum
+      property ToegangOntzegd (Boolean)
+      property StamgegevensCompleet = (exists Geboortedatum) and 
+        (exists NoodTelefoon) and 
+        (exists RelatieNoodTelefoon) and
+        (exists FirstName) and
+        (exists LastName) and
+        (exists Street) and
+        (exists HouseNumber) and
+        (exists PostalCode) and
+        (exists City)
       
 
       perspective on Deelnemer
-        props (FirstName, LastName, WelkomstGesprek, DatumWelkomstGesprek, Vraag, Verheldering) verbs (Consult)
+        props (FirstName, LastName, WelkomstGesprek, DatumWelkomstGesprek, Vraag, Verheldering, ToegangOntzegd) verbs (Consult)
         props (NoodTelefoon,RelatieNoodTelefoon) verbs (Consult, SetPropertyValue, DeleteProperty)
       perspective on RisicoInventarisatie
         only (Create, Fill)
@@ -929,6 +945,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
         props (FirstName, LastName) verbs (Consult)
       perspective on MyActivities
         props (Name) verbs (Consult)
+      perspective on MyActivities >> context >> Organizer
+        props (FirstName,LastName) verbs (Consult)
       screen
         who
           Ambassadeur
@@ -967,11 +985,12 @@ domain model://joopringelberg.nl#Stadskamers@7.0
 
     ----------------------------------
     user Begeleider filledBy Stadskamer$Employees
+      aspect sys:ContextWithNotification$NotifiedUser
       perspective on Begeleider
         props (FirstName, LastName) verbs (Consult)
       perspective on Deelnemer
-        props (FirstName, LastName,OntzeggingTot) verbs (Consult)
-        props (Vraag, Verheldering, Street, HouseNumber, PostalCode, City, Phone, Geboortedatum, NoodTelefoon, RelatieNoodTelefoon, Bijzonderheden,Dakloos,DatumWelkomstGesprek,NietGestartReden,WelkomstGesprek) verbs (Consult, SetPropertyValue, DeleteProperty)
+        props (FirstName, LastName,OntzeggingTot,StamgegevensCompleet) verbs (Consult)
+        props (Vraag, Verheldering, Street, HouseNumber, PostalCode, City, Phone, Geboortedatum, NoodTelefoon, RelatieNoodTelefoon, Bijzonderheden,Dakloos,DatumWelkomstGesprek,NietGestartReden,WelkomstGesprek,ToegangOntzegd) verbs (Consult, SetPropertyValue, DeleteProperty)
       perspective on Ambassadeur
         props (FirstName, LastName) verbs (Consult)
       perspective on RisicoInventarisatie
@@ -985,7 +1004,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
       perspective on MyActivities
         props (Name) verbs (Consult)
       perspective on MyActivities >> context >> Organizer
-        props (FirstName,LastName)
+        props (FirstName,LastName) verbs (Consult)
       perspective on Doorverwijzer
         only (Create, Fill, Remove)
         props (Organisatie, Phone, EmailAddress) verbs (Consult, SetPropertyValue)
@@ -1022,9 +1041,12 @@ domain model://joopringelberg.nl#Stadskamers@7.0
         what
           tab "Basisgegevens"
             row
-            markdown <### Een deelnemer die je begeleidt
-                      Hier zie je de vraag die de deelnemer heeft gesteld bij het intakegesprek.
-                      >
+              markdown <### Een deelnemer die je begeleidt
+                        Hier zie je de vraag die de deelnemer heeft gesteld bij het intakegesprek.
+                        >
+            when not Deelnemer >> StamgegevensCompleet
+              row 
+                markdown <**De stamgegevens zijn nog niet volledig ingevuld!**>
             row
               form Deelnemer
                 norolecard
@@ -1070,6 +1092,24 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                 Diagnose
                   minLines = 3
           tab "Meldingen"
+            when Deelnemer >> (not ToegangOntzegd and ((exists OntzeggingTot) and OntzeggingTot >= callExternal sensor:ReadSensor( "clock", "today" ) returns Date))
+              row 
+                markdown <### Beslis of deze deelnemer de toegang ontzegd wordt
+                          Er is een melding met ontzegging en een einddatum die nog niet is verstreken.
+                          >
+                form Deelnemer
+                  norolecard
+                  noidentifier
+                  with props (ToegangOntzegd, OntzeggingTot)
+            when Deelnemer >> ToegangOntzegd
+              row 
+                markdown <### Deze deelnemer is de toegang ontzegd
+                          >
+                form Deelnemer
+                  norolecard
+                  noidentifier
+                  with props (ToegangOntzegd, OntzeggingTot)
+                
             row
               markdown <### Meldingen
                         Hier kun je meldingen maken voor collega's.
@@ -1157,9 +1197,11 @@ domain model://joopringelberg.nl#Stadskamers@7.0
           tab "Basisgegevens"
             row 
               markdown <### Route van deelnemer
-
                         * Vul deelnemer gegevens in.
                         >
+            when not Deelnemer >> StamgegevensCompleet
+              row 
+                markdown <**De stamgegevens zijn nog niet volledig ingevuld!**>
             when not extern >> KiesUitAdresboek
               row
                 markdown <* Wil je iemand uit je adresboek kiezen, klik dan het vinkje aan.
@@ -1390,7 +1432,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             form External
               norolecard
               noidentifier
-              props (Datum, SoortRapportage)
+              with props (Datum, SoortRapportage)
 
           row
             when extern >> SoortRapportage == "Meldcode"
@@ -1421,7 +1463,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             when extern >> SoortRapportage == "Ontzegging"
               form External
                 norolecard
-                props (Datum, TotDatum, Inhoud)
+                with props (Datum, TotDatum, Inhoud)
                 fields 
                   Inhoud
                     minLines = 10

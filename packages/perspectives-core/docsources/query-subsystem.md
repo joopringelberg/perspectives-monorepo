@@ -820,6 +820,9 @@ Filter handling for affected-query detection is intentionally split over two sta
    - For origin-independent criteria, `invert_` for `FilterF` appends the filter step to matching inverted criterion paths (filter appears in the backwards part, not as a forwards step).
    - Origin-dependent criteria retain separate operand inversions without persisting a filter that closes over lexical `origin`.
    - In the `ComposeF` branch, `hasFilter` changes candidate generation: when the right side starts with a filter-shape, only comprehension variants are kept.
+   - A filter contributes an identity-preserving composition bridge for downstream
+     mutations, in addition to its criterion dependencies. Origin-dependent filters
+     use an unfiltered identity bridge so they do not capture an ambient `origin`.
    - `invertWithAnchors` retains compiler-only `InvertedStep` provenance:
      `PerspectiveResult`, `ResultFilter`, or `Dependency`. Criterion steps are
      dependencies, even when they visit the same role type as the result.
@@ -840,9 +843,10 @@ Filter handling for affected-query detection is intentionally split over two sta
      calls `storePropertyPerspectiveQueries` automatically.
    - Dependency queries retain `statesPerProperty` for synchronization; that map
      is not an instruction to read those properties from the dependency role.
-   - The lower-level `storeInvertedQuery'` still recognises the pattern where a
-     filter sits between inverted criterion and source. State queries retain
-     their ordinary `invert` / `storeInvertedQuery` entry path.
+   - State queries also retain provenance until dependency filters have been
+     bypassed, without expanding perspective properties. The lower-level
+     `storeInvertedQuery'` still recognizes the filter-between-criterion-and-source
+     pattern and carries leading nested filters into `mfilter`.
    - For **calculated-user detection queries** (`mCalcUserRoleType = Just _`) it stores a single filter-preserving variant:
      - `backward = filter >> source`
      - `forward = filter`

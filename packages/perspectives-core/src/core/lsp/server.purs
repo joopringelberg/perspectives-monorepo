@@ -69,12 +69,13 @@ import Perspectives.Data.EncodableMap (lookup, values) as EM
 import Perspectives.DomeinCache (retrieveDomeinFile)
 import Perspectives.DomeinFile (DomeinFile(..), DomeinFileRecord, defaultDomeinFileRecord)
 import Perspectives.Identifiers (modelUriVersion, typeUri2ModelUri, unversionedModelUri)
-import Perspectives.Lsp.Diagnostics (Diagnostic, LspRange, error2Diagnostic, provenanceWarning2Diagnostic, warning2Diagnostic)
+import Perspectives.Lsp.Diagnostics (Diagnostic, LspRange, error2Diagnostic, originFilterWarning2Diagnostic, provenanceWarning2Diagnostic, warning2Diagnostic)
 import Perspectives.Lsp.Resolve (Definition, Resolution(..), enclosingScope, indexedDeclaration, localName, nameAt, propertyListObjectAt, references, resolve, selectionRange)
 import Perspectives.Parsing.Arc (domain)
 import Perspectives.Parsing.Arc.AST (ContextE(..))
 import Perspectives.Parsing.Arc.IndentParser (runIndentParser)
 import Perspectives.Parsing.Arc.PhaseThree (phaseThree)
+import Perspectives.Parsing.Arc.PhaseThree.CheckPerspectivesModifiers (originFilterWarnings)
 import Perspectives.Parsing.Arc.PhaseTwo (traverseDomain)
 import Perspectives.Parsing.Arc.PhaseTwoDefs (runPhaseTwo_', toStableModelUri, withDomeinFile)
 import Perspectives.Parsing.Arc.CheckSynchronization (propertyProvenanceWarnings)
@@ -282,11 +283,15 @@ analyse rawText = catchError analyse_ (\e -> pure { errors: [ Custom (show e) ],
                     ( withDomeinFile correctedDFR.id (DomeinFile correctedDFR) do
                         void $ lift $ modify \s -> s { invertedQueries = queries }
                         warnings <- propertyProvenanceWarnings
-                        lift $ lift $ for warnings \warning -> do
+                        origins <- originFilterWarnings
+                        provenanceDiagnostics <- lift $ lift $ for warnings \warning -> do
                           readers <- filterA isOnlookerReceiver (fromMaybe [] $ provenanceReceivers warning)
                           readable <- humanizePerspectivesWarning warning
                           readableReaders <- traverse toReadable readers
                           pure $ provenanceWarning2Diagnostic readable readableReaders
+                        originDiagnostics <- lift $ lift $ for origins \warning ->
+                          originFilterWarning2Diagnostic <$> humanizePerspectivesWarning warning
+                        pure $ provenanceDiagnostics <> originDiagnostics
                     )
                     correctedDFR
                     empty

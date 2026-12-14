@@ -87,7 +87,9 @@ anchor :: QueryFunctionDescription -> InvertedStep
 anchor query = { query, propertyAnchor: PerspectiveResult }
 
 dependency :: InvertedStep -> InvertedStep
-dependency step = step { propertyAnchor = Dependency }
+dependency step = case step.propertyAnchor of
+  ResultFilter -> step
+  _ -> step { propertyAnchor = Dependency }
 
 -- | Reasons why inversion of a query branch is blocked.
 -- | Keep this extensible: more semantic blockers can be added over time.
@@ -227,12 +229,15 @@ invert_ q@(BQD dom (BinaryCombinator ComposeF) l r _ f m) = case l of
       let
         lefts = left.candidates
         rights = right.candidates
-      case lefts, rights of
+        -- A filter passes its input through, independently of the paths that
+        -- detect changes to its criterion. This bridge is never a trigger.
+        compositionLefts = lefts <> filterBridge l lefts
+      case compositionLefts, rights of
         [], _ -> pure $ unblocked rights
         _, [] -> pure $ unblocked lefts
         _, _ -> do
           -- A branch that already reaches the query origin must bypass all remaining source steps.
-          comprehension <- pure (comprehend lefts (filter isSourceCandidate rights))
+          comprehension <- pure (comprehend compositionLefts (filter isSourceCandidate rights))
           originCandidates <- pure (filter independentFilterCandidate rights)
           -- If the next step is a filter, just return the comprehension. This is because storeInvertedQueries will 
           -- re-create the lefts, but then with a condition. Criterion inversions that do not
@@ -254,6 +259,14 @@ invert_ q@(BQD dom (BinaryCombinator ComposeF) l r _ f m) = case l of
             }
 
   where
+  filterBridge :: QueryFunctionDescription -> Array QueryWithAKink_ -> Array QueryWithAKink_
+  filterBridge selection@(UQD filterDomain FilterF _ _ _ _) candidates =
+    if foldl (\found (ZQ_ _ _ target) -> found || target == QueryOrigin) false candidates then
+      [ ZQ_ [ dependency $ anchor $ SQD filterDomain (DataTypeGetter IdentityF) filterDomain True True ] Nothing FilterInput ]
+    else
+      [ ZQ_ [ { query: selection, propertyAnchor: ResultFilter } ] Nothing FilterInput ]
+  filterBridge _ _ = []
+
   comprehend :: Array QueryWithAKink_ -> Array QueryWithAKink_ -> Array QueryWithAKink_
   comprehend lefts rights = do
     (ZQ_ left_inverted_steps mLeft_forward leftTarget) <- lefts

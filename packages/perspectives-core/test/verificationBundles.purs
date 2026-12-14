@@ -30,6 +30,7 @@ import Effect.Exception as Exception
 import Foreign.Object as Object
 import Perspectives.Authenticate (signDelta)
 import Perspectives.Assignment.Update (shipPropertyDelta)
+import Perspectives.Assignment.SerialiseAsDeltas (serialisedAsDeltasFor_)
 import Perspectives.Checking.PropertyProvenance (findPropertyProvenance)
 import Perspectives.CoreTypes (MonadPerspectivesTransaction, (##=))
 import Perspectives.Instances.ObjectGetters (getProperty)
@@ -162,6 +163,25 @@ keyBootstrapSuite = suite "Signed identity-key bootstrap" do
 
 theSuite :: TestSuite
 theSuite = suite "Verification bundle identities" do
+  for_ [ false, true ] \authorOnly ->
+    test ("snapshot export respects perspective authoronly=" <> show authorOnly) $
+      withSigningFixture true \_ -> do
+        lift do
+          EnumeratedRole subject <- getEnumeratedRole Binding.userType
+          let
+            setAuthorOnly (Perspective p) = Perspective p
+              { authorOnly = if p.id == unwrap Binding.visibleType then authorOnly else p.authorOnly }
+          void $ cacheInDomeinFile Binding.userType $ EnumeratedRole subject
+            { perspectives = map setAuthorOnly subject.perspectives }
+        serialisedAsDeltasFor_ Binding.contextId Binding.userId (ENR Binding.userType) false
+        Transaction { deltas } <- AA.get
+        let sent = map (_.delta <<< unwrap) deltas
+        liftAff do
+          assert "The visible object baseline must follow perspective exportability" $
+            elem (Binding.roleDelta Binding.visibleId) sent == not authorOnly
+          assert "The visible property baseline must follow perspective exportability" $
+            elem Binding.visiblePropertyDelta sent == not authorOnly
+
   test "captures provenance without recipients and preserves it when history is exported later" $
     withSigningFixture true \_ -> do
       grantVisibleProperty

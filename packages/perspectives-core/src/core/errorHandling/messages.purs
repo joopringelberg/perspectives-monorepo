@@ -140,6 +140,8 @@ data PerspectivesError
   | PerspectiveCannotBeAuthorOnly String ArcPosition EnumeratedRoleType ArcPosition EnumeratedPropertyType
   | SelfOnlyNeedsTwoRoles String ArcPosition ArcPosition EnumeratedPropertyType
   | SelfOnlyShouldBeAuthorOnly String ArcPosition ArcPosition EnumeratedPropertyType
+  | PrivatePropertyInPerspectiveFilter RoleType (Maybe ArcPosition) EnumeratedPropertyType
+  | UncompiledPerspectiveFilterDependency RoleType (Maybe ArcPosition) String
   | StateDoesNotExist StateIdentifier ArcPosition ArcPosition
   | NoNotificationAspect ContextType ArcPosition ArcPosition
   | PublicRoleWithContextType String ContextType ArcPosition ArcPosition
@@ -296,6 +298,16 @@ instance showPerspectivesError :: Show PerspectivesError where
       \ is meaningless because either '"
     <> userRoleName
     <> "' is functional or there is no other user role that can change the property. In both cases `authoronly` is more appropriate."
+  show (PrivatePropertyInPerspectiveFilter role position (EnumeratedPropertyType property)) =
+    "(PrivatePropertyInPerspectiveFilter) The perspective of " <> show role <> " at " <> show position
+      <> " filters on private property '"
+      <> property
+      <> "'; its selection could reveal the property."
+  show (UncompiledPerspectiveFilterDependency role position dependency) =
+    "(UncompiledPerspectiveFilterDependency) Cannot check the perspective of " <> show role <> " at " <> show position
+      <> " because the calculation of '"
+      <> dependency
+      <> "' has not been compiled."
   show (StateDoesNotExist stateId start end) = "(StateDoesNotExist) The state '" <> show stateId <> "' is not modelled (between " <> show start <> " and " <> show end <> ")."
   show (NoNotificationAspect ctype start end) = "(NoNotificationAspect) The context type '" <> show ctype <> "' has no notification aspect: notifications will not be sent to the user " <> showPosition start end
   show (PublicRoleWithContextType ident ctype start end) = "(PublicRoleWithContextType) 'publicrole " <> ident <> "' asserts the context type '" <> show ctype <> "', which stands for its External role. But '" <> ident <> "' does not identify an External role. Use 'publicrole " <> ident <> "$External (" <> show ctype <> ")' or 'publiccontext " <> ident <> " (" <> show ctype <> ")' " <> showPosition start end

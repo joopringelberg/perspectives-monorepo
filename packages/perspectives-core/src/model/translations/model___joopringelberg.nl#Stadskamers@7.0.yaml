@@ -620,8 +620,8 @@ model://joopringelberg.nl#ud6o1wf5qr:
             en: "Participants with exclusion"
         Organizer:
           translations:
-            nl: "Organisator"
-            en: "Organizer"
+            nl: "Groepswerker"
+            en: "Group worker"
           markdowns:
             0:
               translations:

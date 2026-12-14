@@ -25,7 +25,7 @@ import Control.Monad.Error.Class (throwError)
 import Data.Array (any, concat, drop, filter, head, length, mapMaybe, nub, nubEq, null)
 import Data.Either (Either(..))
 import Data.Foldable (all, for_)
-import Data.Maybe (Maybe(..), isJust)
+import Data.Maybe (Maybe(..), isJust, maybe)
 import Data.Newtype (unwrap)
 import Data.String (joinWith)
 import Data.Traversable (for)
@@ -326,6 +326,112 @@ theSuite = suite "Perspective property anchors" do
       equal [ [], [ unwrap meetingId ], [] ] (map _.names results)
       equal [ [ unwrap meetingId ], [ unwrap meetingId ], [ unwrap meetingId ] ] (map _.dependencies results)
 
+  for_
+    [ { name: "local criterion and property", flagLocal: true, valueLocal: true }
+    , { name: "local criterion and inherited property", flagLocal: true, valueLocal: false }
+    , { name: "inherited criterion and local property", flagLocal: false, valueLocal: true }
+    , { name: "inherited criterion and property", flagLocal: false, valueLocal: false }
+    ]
+    \{ name, flagLocal, valueLocal } -> test ("State indexes filtered " <> name) $
+      withCompiledSource (filteredStateModel flagLocal valueLocal) \_ queries -> do
+        let
+          flag = property $ if flagLocal then "Meeting$Attendees$Eligible" else "Dossier$External$Eligible"
+          value = property $ if valueLocal then "Meeting$Attendees$ParticipantName" else "Dossier$External$ParticipantName"
+        assert "Criterion changes are indexed" $ hasPropertyKey flag queries
+        assert "Property changes after the filter are indexed" $ hasPropertyKey value queries
+
+  test "A filtered calculated date aggregate indexes its date and criterion" $
+    withCompiledSource filteredDateModel \_ queries -> do
+      assert "The filtered date is indexed" $ hasPropertyKey (property "Dossier$External$EndDate") queries
+      assert "The inherited criterion is indexed" $ hasPropertyKey (property "Dossier$External$Eligible") queries
+      assert "The clock property remains indexed" $ hasPropertyKey (property "Meeting$External$Today") queries
+
+  test "Navigation after an origin-dependent filter does not persist the filter" $
+    withCompiledSource originFilteredStateModel \_ queries -> do
+      let
+        relevant = filter
+          ( \entry -> any (\p -> matchesPropertyKey (property p) entry)
+              [ "Meeting$Viewer$Enabled", "Dossier$External$Eligible", "Dossier$External$ParticipantName" ]
+          )
+          queries
+      for_ [ "Meeting$Viewer$Enabled", "Dossier$External$Eligible", "Dossier$External$ParticipantName" ] \name ->
+        assert ("Missing dependency for " <> name) $ hasPropertyKey (property name) relevant
+      assert "Origin-dependent filters must not be evaluated in an ambient frame" $
+        all (\{ query: InvertedQuery { description: ZQ backward _ } } -> not $ maybe false containsFilter backward) relevant
+
+  test "Filtered state dependencies reach the owner after criterion and property changes" $
+    withCompiledSource (filteredStateModel false false) \dfr queries -> do
+      results <- runP do
+        void $ storeDomeinFileInCache (ModelUri modelName) (toStableDomeinFile $ DomeinFile dfr)
+        void $ cacheEntity meetingId $ PerspectContext defaultContextRecord
+          { id = meetingId
+          , pspType = ContextType (modelName <> "$Meeting")
+          , rolInContext = Object.fromFoldable
+              [ Tuple (unwrap $ role "Meeting$Attendees") [ attendeeId ]
+              , Tuple (unwrap $ role "Meeting$Viewer") [ viewerId ]
+              ]
+          }
+        void $ cacheEntity attendeeId $ PerspectRol defaultRolRecord
+          { id = attendeeId
+          , context = meetingId
+          , pspType = role "Meeting$Attendees"
+          , binding = Just dossierId
+          }
+        void $ cacheEntity viewerId $ PerspectRol defaultRolRecord
+          { id = viewerId, context = meetingId, pspType = role "Meeting$Viewer" }
+        for [ false, true, false ] \eligible -> do
+          dossier <- addRol_gevuldeRollen
+            ( PerspectRol defaultRolRecord
+                { id = dossierId
+                , context = ContextInstance "property-anchor-dossier"
+                , pspType = role "Dossier$External"
+                , properties = Object.fromFoldable
+                    [ Tuple (unwrap $ property "Dossier$External$Eligible") [ Value $ show eligible ]
+                    , Tuple (unwrap $ property "Dossier$External$ParticipantName") [ Value "Participant" ]
+                    ]
+                }
+            )
+            (ContextType (modelName <> "$Meeting"))
+            (role "Meeting$Attendees")
+            attendeeId
+          void $ cacheEntity dossierId dossier
+          flags <- evaluatePropertyQueries (property "Dossier$External$Eligible") queries
+          values <- evaluatePropertyQueries (property "Dossier$External$ParticipantName") queries
+          pure { flags, values }
+      equal [ [ unwrap viewerId ], [ unwrap viewerId ], [ unwrap viewerId ] ] (map _.flags results)
+      equal [ [], [ unwrap viewerId ], [] ] (map _.values results)
+
+  test "Perspective criterion remains reachable after navigation beyond a filter" $
+    withCompiledModel "(filter Attendees with binding >> Eligible) >> binding" \dfr queries -> do
+      results <- runP do
+        void $ storeDomeinFileInCache (ModelUri modelName) (toStableDomeinFile $ DomeinFile dfr)
+        void $ cacheEntity meetingId $ PerspectContext defaultContextRecord
+          { id = meetingId
+          , pspType = ContextType (modelName <> "$Meeting")
+          , rolInContext = Object.singleton (unwrap $ role "Meeting$Attendees") [ attendeeId ]
+          }
+        void $ cacheEntity attendeeId $ PerspectRol defaultRolRecord
+          { id = attendeeId
+          , context = meetingId
+          , pspType = role "Meeting$Attendees"
+          , binding = Just dossierId
+          }
+        for [ false, true, false ] \eligible -> do
+          dossier <- addRol_gevuldeRollen
+            ( PerspectRol defaultRolRecord
+                { id = dossierId
+                , context = ContextInstance "property-anchor-dossier"
+                , pspType = role "Dossier$External"
+                , properties = Object.singleton (unwrap $ property "Dossier$External$Eligible") [ Value $ show eligible ]
+                }
+            )
+            (ContextType (modelName <> "$Meeting"))
+            (role "Meeting$Attendees")
+            attendeeId
+          void $ cacheEntity dossierId dossier
+          evaluatePropertyQueries (property "Dossier$External$Eligible") queries
+      equal [ [ unwrap meetingId ], [ unwrap meetingId ], [ unwrap meetingId ] ] results
+
   test "Binder lookup includes every role and context specialising the requested aspects" $
     withCompiledModel "Attendees >> binding" \dfr _ -> do
       result <- runP do
@@ -515,6 +621,58 @@ allFilledModel = joinWith "\n"
   , "    state HasSelection = exists Selected"
   ]
 
+filteredStateModel :: Boolean -> Boolean -> String
+filteredStateModel flagLocal valueLocal = joinWith "\n" $
+  [ "domain " <> modelName
+  , "  case Meeting"
+  , "    user Viewer"
+  , "      state Expires = exists SelectedName"
+  , "      property SelectedName = (filter context >> Attendees with Eligible) >> ParticipantName"
+  , "    context Attendees (relational) filledBy Dossier"
+  ]
+    <> (if flagLocal then [ "      property Eligible (Boolean)" ] else [])
+    <> (if valueLocal then [ "      property ParticipantName (String)" ] else [])
+    <> [ "  case Dossier", "    external" ]
+    <> (if flagLocal then [] else [ "      property Eligible (Boolean)" ])
+    <> (if valueLocal then [] else [ "      property ParticipantName (String)" ])
+
+filteredDateModel :: String
+filteredDateModel = joinWith "\n"
+  [ "domain " <> modelName
+  , "  case Meeting"
+  , "    external"
+  , "      property Today (Date)"
+  , "    user Viewer"
+  , "      state Expires = context >> extern >> Today >= Latest"
+  , "      property Latest = (filter context >> Attendees with Eligible) >> EndDate >>= maximum"
+  , "    context Attendees (relational) filledBy Dossier"
+  , "  case Dossier"
+  , "    external"
+  , "      property Eligible (Boolean)"
+  , "      property EndDate (Date)"
+  ]
+
+originFilteredStateModel :: String
+originFilteredStateModel = joinWith "\n"
+  [ "domain " <> modelName
+  , "  case Meeting"
+  , "    user Viewer"
+  , "      property Enabled (Boolean)"
+  , "      state Expires = exists ((filter context >> Attendees with (Eligible == origin >> Enabled)) >> ParticipantName)"
+  , "    context Attendees (relational) filledBy Dossier"
+  , "  case Dossier"
+  , "    external"
+  , "      property Eligible (Boolean)"
+  , "      property ParticipantName (String)"
+  ]
+
+containsFilter :: QueryFunctionDescription -> Boolean
+containsFilter (UQD _ FilterF _ _ _ _) = true
+containsFilter (UQD _ _ query _ _ _) = containsFilter query
+containsFilter (BQD _ _ left right _ _ _) = containsFilter left || containsFilter right
+containsFilter (MQD _ _ args _ _ _) = any containsFilter args
+containsFilter _ = false
+
 meetingRoleId :: RoleInstance
 meetingRoleId = RoleInstance "allfilledroles-second"
 
@@ -552,6 +710,9 @@ meetingId = ContextInstance "property-anchor-meeting"
 
 attendeeId :: RoleInstance
 attendeeId = RoleInstance "property-anchor-attendee"
+
+viewerId :: RoleInstance
+viewerId = RoleInstance "property-anchor-viewer"
 
 dossierId :: RoleInstance
 dossierId = RoleInstance "property-anchor-dossier-external"
