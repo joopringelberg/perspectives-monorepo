@@ -50,6 +50,29 @@ import Perspectives.Utilities (class PrettyPrint, prettyPrint')
 import Simple.JSON (class ReadForeign, class WriteForeign, read', readJSON', writeImpl, writeJSON)
 
 --------------------------------------------------------------------------------
+---- IDENTITY ANNOTATIONS
+--------------------------------------------------------------------------------
+-- | A modeller's decision about the stable identity of a declared type, written
+-- | directly after its name as `<previously: Name>` or `<<new>>`.
+data IdentityAnnotation = PreviouslyNamed String | NewIdentity
+
+derive instance Generic IdentityAnnotation _
+instance Show IdentityAnnotation where
+  show = genericShow
+
+instance Eq IdentityAnnotation where
+  eq = genericEq
+
+-- | `declaration` is the position recorded for the declaration itself; `start` and `end` delimit the annotation.
+type IdentityAnnotationE =
+  { declaration :: ArcPosition
+  , name :: String
+  , annotation :: IdentityAnnotation
+  , start :: ArcPosition
+  , end :: ArcPosition
+  }
+
+--------------------------------------------------------------------------------
 ---- CONTEXT
 --------------------------------------------------------------------------------
 newtype ContextE = ContextE

@@ -71,11 +71,11 @@ import Perspectives.Data.EncodableMap (lookup, values) as EM
 import Perspectives.DomeinCache (retrieveDomeinFile)
 import Perspectives.DomeinFile (DomeinFile(..), DomeinFileRecord, defaultDomeinFileRecord)
 import Perspectives.Identifiers (isModelUri, modelUri2ModelUrl, modelUriVersion, typeUri2ModelUri, unversionedModelUri)
-import Perspectives.Lsp.Diagnostics (Diagnostic, LspRange, error2Diagnostic, originFilterWarning2Diagnostic, provenanceWarning2Diagnostic, warning2Diagnostic)
+import Perspectives.Lsp.Diagnostics (Diagnostic, LspRange, arcPosition2LspPosition, error2Diagnostic, originFilterWarning2Diagnostic, provenanceWarning2Diagnostic, warning2Diagnostic)
 import Perspectives.Lsp.Resolve (Definition, Resolution(..), enclosingScope, indexedDeclaration, localName, nameAt, propertyListObjectAt, references, resolve, selectionRange)
 import Perspectives.Parsing.Arc (domain)
 import Perspectives.Parsing.Arc.AST (ContextE(..))
-import Perspectives.Parsing.Arc.IndentParser (runIndentParser)
+import Perspectives.Parsing.Arc.IndentParser (runIndentParser, runIndentParserWithIdentityAnnotations)
 import Perspectives.Parsing.Arc.PhaseThree (phaseThree)
 import Perspectives.Parsing.Arc.PhaseThree.CheckPerspectivesModifiers (originFilterWarnings)
 import Perspectives.Parsing.Arc.PhaseTwo (traverseDomain)
@@ -231,10 +231,18 @@ handleLspMessage message = case readJSON_ message :: Maybe Incoming of
       Just ({ manifest, modelUri, source } :: { manifest :: String, modelUri :: String, source :: String }) ->
         catchError
           ( do
-              errors <- preflightSave (RoleInstance manifest) modelUri source
-              pure [ respond id { errors } ]
+              { errors, diagnostics } <- preflightSave (RoleInstance manifest) modelUri source
+              pure [ respond id { errors, diagnostics } ]
           )
           (\e -> pure [ respondError id (-32603) ("Cannot validate this save: " <> Exception.message e) ])
+      Nothing -> pure [ respondError id (-32602) "Invalid params" ]
+    -- The ranges of the identity annotations in a source, for the editor's cleanup action.
+    Just "perspectives/identityAnnotations", Just id -> case params' params of
+      Just ({ source } :: { source :: String }) -> do
+        Tuple parsed annotations <- liftAff $ runIndentParserWithIdentityAnnotations (normalizeTrailingWhitespace source) domain
+        case parsed of
+          Left e -> pure [ respondError id (-32602) ("The source does not parse: " <> show e) ]
+          Right _ -> pure [ respond id (annotations <#> \a -> { range: { start: arcPosition2LspPosition a.start, end: arcPosition2LspPosition a.end } }) ]
       Nothing -> pure [ respondError id (-32602) "Invalid params" ]
     Just "perspectives/identityLocations", Just id -> case params' params of
       Just ({ uri, source } :: { uri :: String, source :: String }) -> do
@@ -291,7 +299,7 @@ preflightInputs manifest = do
     Just value -> pure value
     Nothing -> throwError $ Exception.error ("The manifest has no " <> description <> ".")
 
-preflightSave :: RoleInstance -> String -> String -> MonadPerspectives (Array String)
+preflightSave :: RoleInstance -> String -> String -> MonadPerspectives { errors :: Array String, diagnostics :: Array Diagnostic }
 preflightSave manifest expectedModelUri source = do
   before <- preflightInputs manifest
   when (before.modelUri /= expectedModelUri)
@@ -306,8 +314,8 @@ preflightSave manifest expectedModelUri source = do
   case result of
     Left errors -> do
       rendered <- renderMultiplePerspectivesErrors errors
-      pure [ rendered ]
-    Right _ -> pure []
+      pure { errors: [ rendered ], diagnostics: error2Diagnostic <$> errors }
+    Right _ -> pure { errors: [], diagnostics: [] }
 
 -----------------------------------------------------------
 -- DIAGNOSTICS

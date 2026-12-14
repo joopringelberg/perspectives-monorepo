@@ -36,12 +36,14 @@
 * <<keyword-letE,letE>>
 * <<state_declarations-timing-modifiers,maximally>>
 * <<keyword-me, me>>
+* <<keyword-new-identity,`&lt;&lt;new&gt;&gt;` (identity annotation)>>
 * <<concept-standard-variables,notifieduser>>
 * <<keyword-notify,notify>>
 * <<concept-standard-variables,origin>>
 * <<keyword-role,party>>
 * <<keyword-orElse,orElse>>
 * <<keyword-perspective,perspective>>
+* <<keyword-previously,`&lt;previously: Name&gt;` (identity annotation)>>
 * <<keyword-property,property>>
 * <<keyword-publiccontext,publiccontext>>
 * <<keyword-publicrole,publicrole>>

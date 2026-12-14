@@ -20,7 +20,7 @@ import { parseLaunchParams } from "./launchParams.ts";
 import { contextQualifiedRoleName, diagnosticToMarker, DocumentSync, localTypeName, LspClient, lspRangeToRange, modelUriOfSourceUri, visibleDiagnostic, type LspCompletionList, type LspDiagnostic, type LspLocation, type LspMembers, type LspPerspectivesOn, type LspRange } from "./lspClient.ts";
 import { NavigationHistory } from "./navigation.ts";
 import { feedbackEntries } from "./feedback.ts";
-import { isNewReport, parseIdentityReport, preflightSourceSave, type IdentityChange, type IdentityReport } from "./identityChanges.ts";
+import { annotationRemovals, annotationsConfirmed, isNewReport, parseIdentityReport, preflightSourceSave, type IdentityChange, type IdentityReport } from "./identityChanges.ts";
 import { setupFeedbackSplitter } from "./feedbackSplitter.ts";
 import { enclosingContextOfRole } from "./structure.ts";
 import { classifyFeedback, ManifestSession, type ProxyLike, type WatchedProperty } from "./manifestSession.ts";
@@ -29,6 +29,7 @@ import { classifyFeedback, ManifestSession, type ProxyLike, type WatchedProperty
 
 const $ = (id: string) => document.getElementById(id)!;
 const saveButton = $("save") as HTMLButtonElement;
+const removeAnnotationsButton = $("removeIdentityAnnotations") as HTMLButtonElement;
 
 function notice(text: string | undefined, kind: "error" | "info" = "error") {
   const n = $("notice");
@@ -91,6 +92,8 @@ function refreshControls() {
   editor.updateOptions({ readOnly: !session || !!reason || !showingMain });
   ($("back") as HTMLButtonElement).disabled = !history.canGoBack() && showingMain;
   ($("forward") as HTMLButtonElement).disabled = !history.canGoForward();
+  removeAnnotationsButton.hidden = !annotationsConfirmed(displayedIdentityReport, mainModel.getValue());
+  removeAnnotationsButton.disabled = !session || !!reason || saving;
 }
 
 editor.onDidChangeModelContent(refreshControls);
@@ -407,7 +410,42 @@ monaco.editor.registerEditorOpener({
   },
 });
 
-mainModel.onDidChangeContent(() => mainSync?.changed());
+mainModel.onDidChangeContent(() => {
+  mainSync?.changed();
+  monaco.editor.setModelMarkers(mainModel, "preflight", []);
+});
+
+function showPreflightDiagnostics(diagnostics: LspDiagnostic[]) {
+  monaco.editor.setModelMarkers(mainModel, "preflight",
+    diagnostics.map(d => diagnosticToMarker(d, n => mainModel.getLineContent(n), mainModel.getLineCount())));
+}
+
+// After a stored compilation of exactly this source, its identity annotations are confirmed and can be removed.
+async function removeConfirmedAnnotations() {
+  const report = displayedIdentityReport;
+  const source = mainModel.getValue();
+  if (!lsp || !annotationsConfirmed(report, source)) {
+    notice("Identity annotations can only be removed from the source of the latest stored compilation.", "info");
+    return;
+  }
+  try {
+    const found = await lsp.request<{ range: LspRange }[]>("perspectives/identityAnnotations", { source });
+    if (mainModel.getValue() !== source) {
+      notice("The source changed; no annotations were removed.", "info");
+      return;
+    }
+    if (!found.length) {
+      notice("This source has no identity annotations.", "info");
+      return;
+    }
+    const removals = annotationRemovals(source.split("\n"), found.map(item => item.range));
+    mainModel.pushEditOperations([], removals.map(range => ({ range: lspRangeToRange(range), text: "" })), () => null);
+    notice(`Removed ${removals.length} confirmed identity annotation${removals.length === 1 ? "" : "s"}. Save to store the cleaned source.`, "info");
+  } catch (e) {
+    notice(`Could not remove identity annotations: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  refreshControls();
+}
 
 async function startLsp(proxy: { lsp(message: object): Promise<object[]> }) {
   try {
@@ -519,6 +557,7 @@ function showIdentityReport(report: IdentityReport, source: string | undefined) 
     row([change.kind, change.current, change.identity], 1)));
   $("identityUnchanged").hidden = !unchanged.length;
   if (report.baselineAvailable && !changed.length) status.textContent += " No identity changes detected.";
+  refreshControls();
   if (lsp && mainModel.getValue() === report.source && targets.length) {
     void addIdentityLinks(report, targets, displayVersion);
   }
@@ -530,6 +569,7 @@ function clearIdentityReport(message: string) {
   $("identityStatus").textContent = message;
   $("identityTable").hidden = true;
   $("identityUnchanged").hidden = true;
+  refreshControls();
 }
 
 async function addIdentityLinks(report: IdentityReport, targets: { cell: HTMLTableCellElement; name: string; kind: string }[], displayVersion: number) {
@@ -610,10 +650,12 @@ async function save() {
     const currentSession = session;
     const isCurrent = () => mainModel.getValue() === source && savedSource === sourceBeforeSave &&
       session === currentSession && session.state.VersionedModelURI === modelUri;
+    showPreflightDiagnostics([]);
     await preflightSourceSave(
       () => withTimeout(client.request<unknown>("perspectives/preflightSave", { manifest: currentSession.manifestId, modelUri, source }),
         120000, "Save validation timed out"),
-      isCurrent);
+      isCurrent,
+      diagnostics => { if (mainModel.getValue() === source) showPreflightDiagnostics(diagnostics); });
     const store = session.state.Store;
     const canTrack = session.state.AutoUpload === "true" && (store === "Repository" || store === "Locally");
     let previousId: string | null = null;
@@ -649,6 +691,7 @@ async function save() {
 }
 
 saveButton.addEventListener("click", save);
+removeAnnotationsButton.addEventListener("click", () => void removeConfirmedAnnotations());
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, save);
 
 function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {

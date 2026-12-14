@@ -1,3 +1,5 @@
+import type { LspDiagnostic, LspRange } from "./lspClient.ts";
+
 export type IdentityChange = {
   kind: string;
   previous: string;
@@ -47,8 +49,36 @@ export function parseSavePreflight(value: unknown): string[] {
   return value.errors;
 }
 
-export async function preflightSourceSave(request: () => Promise<unknown>, isCurrent: () => boolean): Promise<void> {
-  const errors = parseSavePreflight(await request());
+// Positioned compiler errors, if the server provided them.
+export function preflightDiagnostics(value: unknown): LspDiagnostic[] {
+  return value && typeof value === "object" && "diagnostics" in value && Array.isArray(value.diagnostics)
+    ? value.diagnostics as LspDiagnostic[]
+    : [];
+}
+
+export async function preflightSourceSave(
+  request: () => Promise<unknown>,
+  isCurrent: () => boolean,
+  onDiagnostics: (diagnostics: LspDiagnostic[]) => void = () => {},
+): Promise<void> {
+  const response = await request();
+  const errors = parseSavePreflight(response);
+  onDiagnostics(preflightDiagnostics(response));
   if (errors.length) throw new Error(errors.join("\n"));
   if (!isCurrent()) throw new Error("The source or manifest changed during validation; retry the save.");
+}
+
+// The annotations in a source are confirmed once that exact source was compiled and stored.
+export function annotationsConfirmed(report: IdentityReport | undefined, text: string): boolean {
+  return report !== undefined && report.source === text;
+}
+
+// Each identity annotation together with the spaces that separate it from the declared name.
+export function annotationRemovals(lines: string[], ranges: LspRange[]): LspRange[] {
+  return ranges.map(range => {
+    const line = lines[range.start.line] ?? "";
+    let character = range.start.character;
+    while (character > 0 && line[character - 1] === " ") character--;
+    return { start: { line: range.start.line, character }, end: range.end };
+  });
 }

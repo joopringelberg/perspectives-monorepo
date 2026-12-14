@@ -55,7 +55,9 @@ module Perspectives.Parsing.Arc.IndentParser
   , protectOnExit
   , protectSubject
   , put'
+  , recordIdentityAnnotation
   , runIndentParser
+  , runIndentParserWithIdentityAnnotations
   , sameOrOutdented'
   , setLabel
   , setObject
@@ -75,19 +77,21 @@ import Prim.Row
 
 import Control.Alt (void, (<|>))
 import Control.Monad.Error.Class (catchError, throwError)
-import Control.Monad.State (StateT, evalStateT, lift, modify)
+import Control.Monad.State (StateT, evalStateT, lift, modify, runStateT)
 import Control.Monad.State.Trans (get, put)
 import Data.Either (Either)
+import Data.Array (fromFoldable, nubByEq, reverse) as Array
 import Data.List (List(..), many, singleton, some)
 import Data.Maybe (Maybe(..), isNothing)
 import Data.Newtype (unwrap)
 import Data.String (Pattern(..), indexOf)
 import Data.Symbol (class IsSymbol, reflectSymbol)
+import Data.Tuple (Tuple(..))
 import Effect.Aff (Aff)
 import Parsing (ParseError, ParseState(..), fail, getParserT, runParserT, Position)
 import Parsing.Indent.Monadic (IndentParser, checkIndent, runIndent, sameLine, withPos)
 import Parsing.String (eof)
-import Perspectives.Parsing.Arc.AST (RoleIdentification, StateSpecification(..), StateTransitionE(..))
+import Perspectives.Parsing.Arc.AST (IdentityAnnotationE, RoleIdentification, StateSpecification(..), StateTransitionE(..))
 import Perspectives.Parsing.Arc.Position (ArcPosition(..))
 import Perspectives.Representation.TypeIdentifiers (ContextType(..))
 import Prelude (class Monad, Unit, bind, discard, flip, not, pure, show, unit, ($), (&&), (*>), (<), (<*), (<<<), (<=), (<>), (==), (>), (>>=), (||), (>=), (<$>))
@@ -121,6 +125,8 @@ type ArcParserState =
   , state :: StateSpecification
   , onEntry :: Maybe StateTransitionE
   , onExit :: Maybe StateTransitionE
+  -- Identity annotations survive leaving a scope, but not backtracking out of it.
+  , identityAnnotations :: List IdentityAnnotationE
   }
 
 type ArcParser = StateT ArcParserState Aff
@@ -136,6 +142,7 @@ initialArcParserState =
   , state: ContextState (ContextType "") Nothing
   , onEntry: Nothing
   , onExit: Nothing
+  , identityAnnotations: Nil
   }
 
 getArcParserState :: IP ArcParserState
@@ -155,9 +162,9 @@ withScopedArcParserState update restore parser = do
   oldState <- getArcParserState
   void $ modifyArcParserState update
   result <- catchError parser \err -> do
-    void $ modifyArcParserState (restore oldState)
+    void $ modifyArcParserState \current -> (restore oldState current) { identityAnnotations = oldState.identityAnnotations }
     throwError err
-  void $ modifyArcParserState (restore oldState)
+  void $ modifyArcParserState \current -> (restore oldState current) { identityAnnotations = current.identityAnnotations }
   pure result
 
 getCurrentContext :: IP ContextType
@@ -206,6 +213,7 @@ setLabel
        , state :: StateSpecification
        , onEntry :: Maybe StateTransitionE
        , onExit :: Maybe StateTransitionE
+       , identityAnnotations :: List IdentityAnnotationE
        )
   => Proxy l
   -> a
@@ -238,6 +246,7 @@ protectLabel
        , state :: StateSpecification
        , onEntry :: Maybe StateTransitionE
        , onExit :: Maybe StateTransitionE
+       , identityAnnotations :: List IdentityAnnotationE
        )
   => Proxy l
   -> IP b
@@ -276,6 +285,16 @@ setOnExit stateId = do
 -- | Apply a parser, keeping only the parsed result.
 runIndentParser :: forall a. String -> IP a -> Aff (Either ParseError a)
 runIndentParser s p = flip evalStateT initialArcParserState (runIndent (runParserT s p))
+
+-- | Apply a parser and also return the identity annotations, in source order.
+-- | ArcPosition equality ignores positions, so duplicates are detected on the raw positions.
+runIndentParserWithIdentityAnnotations :: forall a. String -> IP a -> Aff (Tuple (Either ParseError a) (Array IdentityAnnotationE))
+runIndentParserWithIdentityAnnotations s p = do
+  Tuple result state <- flip runStateT initialArcParserState (runIndent (runParserT s p))
+  pure $ Tuple result (Array.nubByEq (\a b -> unwrap a.start == unwrap b.start) (Array.reverse (Array.fromFoldable state.identityAnnotations)))
+
+recordIdentityAnnotation :: IdentityAnnotationE -> IP Unit
+recordIdentityAnnotation annotation = void $ modifyArcParserState \s -> s { identityAnnotations = Cons annotation s.identityAnnotations }
 
 onSameLine :: forall m s a. Monad m => IndentParser m s a -> IndentParser m s a
 onSameLine p = withPos (p <* sameLine)

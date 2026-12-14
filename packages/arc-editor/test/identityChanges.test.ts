@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { isNewReport, parseIdentityReport, parseSavePreflight, preflightSourceSave } from "../src/identityChanges.ts";
+import { annotationRemovals, annotationsConfirmed, isNewReport, parseIdentityReport, parseSavePreflight, preflightSourceSave } from "../src/identityChanges.ts";
 
 test("accepts only a newer report for the saved source", () => {
   const report = parseIdentityReport(JSON.stringify({
@@ -43,4 +43,30 @@ test("compiler errors and edits during validation prevent saving", async () => {
   current = true;
   await save({ errors: [] });
   assert.equal(saves, 1);
+});
+
+test("positioned preflight diagnostics are reported before the save is refused", async () => {
+  const diagnostic = { range: { start: { line: 2, character: 4 }, end: { line: 2, character: 4 } }, severity: 1, code: "IdentityDecisionRequired", source: "pdr", message: "Uncertain identity" };
+  let shown: unknown[] = [];
+  await assert.rejects(
+    preflightSourceSave(async () => ({ errors: ["Uncertain identity"], diagnostics: [diagnostic] }), () => true, d => { shown = d; }),
+    /Uncertain identity/);
+  assert.deepEqual(shown, [diagnostic]);
+});
+
+test("annotations are confirmed only for the exact stored source and are removed with their separating spaces", () => {
+  const report = parseIdentityReport(JSON.stringify({ id: "r", revision: "1-a", source: "text", baselineAvailable: true, changes: [] }));
+  assert.equal(annotationsConfirmed(report, "text"), true);
+  assert.equal(annotationsConfirmed(report, "edited"), false);
+  assert.equal(annotationsConfirmed(undefined, "text"), false);
+
+  const lines = ["    user Groepswerker <previously: Regisseur> (relational)", "    thing Notitie  <<new>>"];
+  const removals = annotationRemovals(lines, [
+    { start: { line: 0, character: 22 }, end: { line: 0, character: 45 } },
+    { start: { line: 1, character: 19 }, end: { line: 1, character: 26 } },
+  ]);
+  const remove = (line: string, { start, end }: { start: { character: number }; end: { character: number } }) =>
+    line.slice(0, start.character) + line.slice(end.character);
+  assert.equal(remove(lines[0], removals[0]), "    user Groepswerker (relational)");
+  assert.equal(remove(lines[1], removals[1]), "    thing Notitie");
 });
