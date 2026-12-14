@@ -38,10 +38,10 @@ module Perspectives.Lsp.Server
 
 import Prelude
 
-import Control.Monad.Error.Class (catchError)
+import Control.Monad.Error.Class (catchError, throwError)
 import Control.Monad.State (modify)
 import Control.Monad.Trans.Class (lift)
-import Data.Array (all, any, catMaybes, concat, delete, elem, filter, filterA, find, foldl, head, last, null, snoc, uncons, (!!))
+import Data.Array (all, any, catMaybes, concat, delete, elem, filter, filterA, find, foldl, head, last, length, null, snoc, uncons, (!!))
 import Data.Either (Either(..), hush)
 import Data.Foldable (for_)
 import Data.Traversable (for, traverse)
@@ -56,19 +56,21 @@ import Data.String (length) as String
 import Data.Tuple (Tuple(..))
 import Effect.Aff.Class (liftAff)
 import Effect.Class (liftEffect)
+import Effect.Exception (error, message) as Exception
 import Effect.Ref (Ref, modify_, new)
 import Effect.Ref (read) as Ref
 import Effect.Unsafe (unsafePerformEffect)
 import Foreign (Foreign)
 import Foreign.Object (Object, empty, insert, toUnfoldable)
 import Foreign.Object (delete, lookup) as OBJ
+import Partial.Unsafe (unsafePartial)
 import Perspectives.Checking.PerspectivesTypeChecker (checkDomeinFile)
-import Perspectives.CoreTypes (MonadPerspectives)
+import Perspectives.CoreTypes (MonadPerspectives, (##=), (##>), (##>>))
 import Perspectives.Data.EncodableMap (EncodableMap)
 import Perspectives.Data.EncodableMap (lookup, values) as EM
 import Perspectives.DomeinCache (retrieveDomeinFile)
 import Perspectives.DomeinFile (DomeinFile(..), DomeinFileRecord, defaultDomeinFileRecord)
-import Perspectives.Identifiers (modelUriVersion, typeUri2ModelUri, unversionedModelUri)
+import Perspectives.Identifiers (isModelUri, modelUri2ModelUrl, modelUriVersion, typeUri2ModelUri, unversionedModelUri)
 import Perspectives.Lsp.Diagnostics (Diagnostic, LspRange, error2Diagnostic, provenanceWarning2Diagnostic, warning2Diagnostic)
 import Perspectives.Lsp.Resolve (Definition, Resolution(..), enclosingScope, indexedDeclaration, localName, nameAt, propertyListObjectAt, references, resolve, selectionRange)
 import Perspectives.Parsing.Arc (domain)
@@ -78,11 +80,15 @@ import Perspectives.Parsing.Arc.PhaseThree (phaseThree)
 import Perspectives.Parsing.Arc.PhaseTwo (traverseDomain)
 import Perspectives.Parsing.Arc.PhaseTwoDefs (runPhaseTwo_', toStableModelUri, withDomeinFile)
 import Perspectives.Parsing.Arc.CheckSynchronization (propertyProvenanceWarnings)
-import Perspectives.Error.Pretty (humanizePerspectivesWarning)
+import Perspectives.Error.Pretty (humanizePerspectivesWarning, renderMultiplePerspectivesErrors)
 import Perspectives.ModelDependencies (onlookers)
+import Perspectives.ModelDependencies (modelURIReadable, versionedModelManifestModelCuid, versionedModelURI) as MD
 import Perspectives.Parsing.Arc.Position (ArcPosition(..))
 import Perspectives.Parsing.Messages (PerspectivesError(..))
+import Perspectives.Persistence.API (fromBlob, getAttachment)
+import Perspectives.Persistent (modelDatabaseName)
 import Perspectives.Query.QueryTypes (Calculation(..), Domain(..), RoleInContext(..), range)
+import Perspectives.Query.UnsafeCompiler (getPropertyValues, getRoleInstances)
 import Perspectives.Representation.ExplicitSet (ExplicitSet(..))
 import Perspectives.Representation.Perspective (Perspective(..), PropertyVerbs(..))
 import Perspectives.Representation.CalculatedRole (CalculatedRole(..))
@@ -90,13 +96,17 @@ import Perspectives.Representation.ADT (ADT(..))
 import Perspectives.Representation.Class.PersistentType (getCalculatedProperty, getCalculatedRole, getContext, getEnumeratedProperty, getEnumeratedRole)
 import Perspectives.Representation.Context (Context(..))
 import Perspectives.Representation.EnumeratedRole (EnumeratedRole(..))
+import Perspectives.Representation.InstanceIdentifiers (RoleInstance(..), Value(..))
 import Perspectives.PerspectivesState (getWarnings, resetWarnings, setWarnings)
 import Perspectives.Representation.TypeIdentifiers (CalculatedPropertyType(..), CalculatedRoleType(..), ContextType(..), EnumeratedPropertyType(..), EnumeratedRoleType(..), PropertyType(..), RoleType(..), ViewType(..), propertytype2string, roletype2string)
 import Perspectives.SideCar.PhantomTypedNewtypes (Readable)
 import Perspectives.Sidecar.NormalizeTypeNames (StableIdMappingForModel, getinstalledModelCuids)
 import Perspectives.Sidecar.ToReadable (toReadable)
 import Perspectives.Sidecar.StableIdMapping (ModelUri(..), Stable, fromLocalModels)
-import Perspectives.TypePersistence.LoadArc (normalizeTrailingWhitespace, parseError2PerspectivesError)
+import Perspectives.Sidecar.ToStable as Sidecar
+import Perspectives.Instances.ObjectGetters (binding, context)
+import Perspectives.RunMonadPerspectivesTransaction (runSterileTransaction)
+import Perspectives.TypePersistence.LoadArc (loadAndCompileArcFile_, normalizeTrailingWhitespace, parseError2PerspectivesError)
 import Perspectives.TCP.Configuration (bindingEqualsOrSpecialisesOnlookers, toOnlookerCR)
 import Perspectives.Warning (provenanceReceivers)
 import Simple.JSON (class ReadForeign, class WriteForeign, read, readJSON_, writeJSON)
@@ -115,7 +125,7 @@ type Analysis =
   , provenanceDiagnostics :: Array Diagnostic
   }
 
-type Document = { text :: String, version :: Int, analysis :: Maybe Analysis }
+type Document = { text :: String, version :: Int, analysis :: Maybe Analysis, analysisText :: Maybe String }
 
 -- | Open documents, by URI. There is one PDR per worker, so a module-level store suffices.
 documents :: Ref (Object Document)
@@ -203,10 +213,100 @@ handleLspMessage message = case readJSON_ message :: Maybe Incoming of
         msrc <- catchError (modelSource uri) (\_ -> pure Nothing)
         pure [ respond id (maybe N.null (\text -> N.notNull { text }) msrc) ]
       Nothing -> pure [ respondError id (-32602) "Invalid params" ]
+    Just "perspectives/identityChanges", Just id -> case params' params of
+      Just ({ modelUri, store } :: { modelUri :: String, store :: String })
+        | isModelUri modelUri && isJust (modelUriVersion modelUri) && length (split (Pattern ".") (fromMaybe "" (head (split (Pattern "#") modelUri)))) >= 2 && (store == "Repository" || store == "Locally") ->
+            catchError
+              ( do
+                  let split = unsafePartial $ modelUri2ModelUrl (if store == "Locally" then unversionedModelUri modelUri else modelUri)
+                  database <- if store == "Locally" then modelDatabaseName else pure split.repositoryUrl
+                  report <- getAttachment database split.documentName "identityChanges.json"
+                  text <- traverse (liftAff <<< fromBlob) report
+                  pure [ respond id (maybe N.null N.notNull text) ]
+              )
+              (\e -> pure [ respondError id (-32603) ("Cannot read identity report: " <> Exception.message e) ])
+      _ -> pure [ respondError id (-32602) "Invalid model URI or storage destination" ]
+    Just "perspectives/preflightSave", Just id -> case params' params of
+      Just ({ manifest, modelUri, source } :: { manifest :: String, modelUri :: String, source :: String }) ->
+        catchError
+          ( do
+              errors <- preflightSave (RoleInstance manifest) modelUri source
+              pure [ respond id { errors } ]
+          )
+          (\e -> pure [ respondError id (-32603) ("Cannot validate this save: " <> Exception.message e) ])
+      Nothing -> pure [ respondError id (-32602) "Invalid params" ]
+    Just "perspectives/identityLocations", Just id -> case params' params of
+      Just ({ uri, source } :: { uri :: String, source :: String }) -> do
+        docs <- liftEffect $ Ref.read documents
+        let
+          locations = case OBJ.lookup uri docs of
+            Just { text, analysisText: Just analysed, analysis: Just a } | text == source && analysed == source ->
+              let
+                lines = split (Pattern "\n") text
+                ordinary = a.definitions <#> \d ->
+                  { name: d.name, kind: d.kind, range: selectionRange lines d }
+                indexed = a.indexedNames <#> \d ->
+                  { name: d.name, kind: d.kind, range: fromMaybe (selectionRange lines d) (indexedDeclaration lines (d.line - 1) d.name) }
+              in
+                ordinary <> indexed
+            _ -> []
+        pure [ respond id locations ]
+      Nothing -> pure [ respondError id (-32602) "Invalid params" ]
     -- Other requests are not supported.
     Just m, Just id -> pure [ respondError id (-32601) ("Method not found: " <> m) ]
     -- Other notifications (initialized, exit, $/cancelRequest, ...) are ignored.
     _, _ -> pure []
+
+type PreflightInputs =
+  { modelUri :: String
+  , modelCuid :: String
+  , modelUriReadable :: String
+  , basedOnVersion :: Maybe String
+  }
+
+-- Resolve the same manifest arguments as ProcessArc, rather than guessing the baseline in the client.
+preflightInputs :: RoleInstance -> MonadPerspectives PreflightInputs
+preflightInputs manifest = do
+  Value modelUri <- (manifest ##> getPropertyValues (CP $ CalculatedPropertyType MD.versionedModelURI)) >>= required "versioned model URI"
+  Value modelCuid <- (manifest ##> getPropertyValues (CP $ CalculatedPropertyType MD.versionedModelManifestModelCuid)) >>= required "model CUID"
+  Value modelUriReadable <- (manifest ##> getPropertyValues (CP $ CalculatedPropertyType MD.modelURIReadable)) >>= required "readable model URI"
+  let readableBasedOn = EnumeratedRoleType "model://perspectives.domains#CouchdbManagement$VersionedModelManifest$BasedOnVersion"
+  basedOnType <- Sidecar.toStable readableBasedOn
+  when (basedOnType == readableBasedOn)
+    $ throwError
+    $ Exception.error "Cannot resolve the manifest's BasedOnVersion role."
+  manifestContext <- manifest ##>> context
+  basedOnRoles <- manifestContext ##= getRoleInstances (ENR basedOnType)
+  basedOnVersion <- case basedOnRoles of
+    [] -> pure Nothing
+    [ basedOnRole ] -> do
+      Value version <- (basedOnRole ##> (binding >=> getPropertyValues (CP $ CalculatedPropertyType MD.versionedModelURI))) >>= required "BasedOnVersion's versioned model URI"
+      pure $ Just version
+    _ -> throwError $ Exception.error "The manifest has multiple BasedOnVersion roles."
+  pure { modelUri, modelCuid, modelUriReadable, basedOnVersion }
+  where
+  required :: forall a. String -> Maybe a -> MonadPerspectives a
+  required description = case _ of
+    Just value -> pure value
+    Nothing -> throwError $ Exception.error ("The manifest has no " <> description <> ".")
+
+preflightSave :: RoleInstance -> String -> String -> MonadPerspectives (Array String)
+preflightSave manifest expectedModelUri source = do
+  before <- preflightInputs manifest
+  when (before.modelUri /= expectedModelUri)
+    $ throwError
+    $ Exception.error "The manifest's model URI changed; retry the save."
+  result <- runSterileTransaction $
+    loadAndCompileArcFile_ (ModelUri before.modelUri) source false before.modelCuid before.modelUriReadable before.basedOnVersion
+  after <- preflightInputs manifest
+  when (before /= after)
+    $ throwError
+    $ Exception.error "The manifest or its baseline changed during validation; retry the save."
+  case result of
+    Left errors -> do
+      rendered <- renderMultiplePerspectivesErrors errors
+      pure [ rendered ]
+    Right _ -> pure []
 
 -----------------------------------------------------------
 -- DIAGNOSTICS
@@ -215,12 +315,12 @@ handleLspMessage message = case readJSON_ message :: Maybe Incoming of
 -- | unless a newer version of the document arrived while we were analysing.
 updateAndAnalyse :: String -> String -> Int -> MonadPerspectives (Array String)
 updateAndAnalyse uri text version = do
-  liftEffect $ modify_ (\docs -> insert uri { text, version, analysis: _.analysis =<< OBJ.lookup uri docs } docs) documents
+  liftEffect $ modify_ (\docs -> insert uri { text, version, analysis: _.analysis =<< OBJ.lookup uri docs, analysisText: _.analysisText =<< OBJ.lookup uri docs } docs) documents
   { errors, warnings, analysis } <- analyseWithWarnings text
   docs <- liftEffect $ Ref.read documents
   case OBJ.lookup uri docs of
     Just doc | doc.version == version -> do
-      liftEffect $ modify_ (insert uri doc { analysis = maybe doc.analysis Just analysis }) documents
+      liftEffect $ modify_ (insert uri doc { analysis = maybe doc.analysis Just analysis, analysisText = maybe doc.analysisText (const $ Just text) analysis }) documents
       pure [ publishDiagnostics uri version ((error2Diagnostic <$> errors) <> warnings) ]
     _ -> pure []
 

@@ -10,14 +10,11 @@ This document explains how stable identifiers are handled during ARC compilation
 
 ### When is it used?
 
-The mapping is applied after Phase Two and before Phase Three of the ARC pipeline.
+The normal source compilation pipeline loads the previous sidecar, runs Phase Two and Phase Three, then compares the corrected DFR with the snapshot and assigns stable IDs. The resulting mapping normalizes the compiled model and is persisted alongside the DomeinFile when the model is stored. The sidecar-aware helpers also support applying aliases to a readable DFR.
 
-1) Phase Two produces a `DomeinFileRecord` (DFR).
-2) We load the sidecar (creating an empty one if missing).
-3) We merge heuristically to augment alias maps based on the last-seen snapshot vs the current DFR.
-4) We apply aliases into the DFR (contexts, enumerated roles, enumerated properties) without changing canonical keys.
-5) Phase Three runs as usual on the alias-augmented DFR.
-6) After Phase Three, CUIDs are assigned and the updated sidecar is persisted alongside the DomeinFile document.
+**Interim restriction:** a canonical or indexed-name deletion by itself is permitted; its historical CUID remains in the sidecar and is not reassigned to an already-identified sibling. When a deletion coincides with a same-category addition, normal sidecar-aware source compilation rejects the uncertain mapping and lists current candidates. Reused historical type names, known changes in role declaration kind, and current types against CUID-bearing sidecars with no canonical snapshots are also rejected. These diagnostics do not confirm a match. Inline identity annotations are not implemented yet, so a rename that needs continuity still cannot be resolved in the source. Repository upload now captures the target document revision before compilation and uses it for the document write, so a concurrent update to that target causes a conflict instead of replacing the compiled baseline. This is not a multi-document transaction: when a new release derives its mapping from a separate `basedOnVersion` document, that source document is not atomically protected by the target revision. Other direct mapping helpers and local storage paths also need review; do not rely on this interim check as a complete identity-safety workflow.
+
+For manifest-driven local and repository storage, `identityChanges.json` records the source and a comparison of the exact old and new canonical snapshots. It is written only after storage and after checking that the stored source and mapping still match; a revision conflict prevents attaching a report to a concurrent update. A missing baseline is reported explicitly. The report compares full stable identities, flags ambiguous assignments and retains unchanged identities for review. It does not infer a modeller's intention: exchanging definitions under unchanged names can leave the old identities assigned without appearing as a rename.
 
 ### Data model
 
@@ -54,8 +51,12 @@ The sidecar stores two things:
 
 - Keys: `ContextKey`, `RoleKey`, `PropertyKey`, `ViewKey` capture identifying features.
 - Scoring: weighted similarity with `rank` and `rankBest` to match previous keys to current candidates.
-- Thresholds: conservative cutoffs per category (contexts/roles ≥ 0.5; properties/views ≥ 0.7).
+- Enumerated-role keys include the declared filler restriction's role leaves and declared role aspects. These sets provide similarity evidence; they do not capture the full AND/OR structure of a filler restriction or establish type equivalence.
+- Role snapshots record the role kind and whether the declaration is enumerated, calculated, or public; older snapshots leave these fields unknown.
+- Older snapshots contain empty binding and aspect arrays, so the extra evidence is not available until a snapshot with those fields populated is stored. The first rename against an older snapshot cannot benefit from it.
+- Thresholds: contexts/roles ≥ 0.5; properties/views ≥ 0.7. Scores are weighted, not normalized; sharing a role's declaring context alone scores 50.
 - Result: If a previous key best-matches a new key above the threshold, we add the previous FQN as an alias to the new FQN.
+- Alias candidates exclude types that already have a CUID, but the low-level heuristic helpers do not establish identity with certainty or request confirmation. Do not rely on them to decide ambiguous renames.
 
 ### Alias application
 
@@ -89,13 +90,13 @@ Pruning is applied **automatically** at the start of every `mergeStableIdMapping
 
 ### Design notes
 
-- Placement: Alias application is performed between Phase Two and Phase Three to maximize stability while keeping Phase Three unaware of the source of aliases.
+- Placement: The normal storage path assigns IDs after Phase Three; alias-application helpers are also available for readable DFRs.
 - Growth control: Aliases accumulate over time but are automatically pruned when a previously-aliased FQN re-appears as a canonical type in the current model (see "Cleanup / pruning" above).
-- Persistence: The updated sidecar (aliases + refreshed snapshots + CUIDs) is persisted as an attachment on the DomeinFile document after each successful compilation.
+- Persistence: The updated sidecar (aliases + refreshed snapshots + CUIDs) is persisted as an attachment on the DomeinFile document when the compiled model is stored.
 
 ### Operational guarantees
 
 - Empty sidecar is a no-op.
-- A sidecar with snapshots but no aliases only starts adding aliases when a high-confidence rename is detected.
+- Heuristic alias helpers do not establish high-confidence identity; their results require independent validation.
 - Canonical identifiers are never rewritten — only supplemented.
-- Stale aliases (alias key now canonical) are removed automatically on each compile.
+- The low-level planner prunes stale aliases; normal sidecar-aware source compilation instead rejects their reintroduction.

@@ -38,3 +38,12 @@ body { display: flex; flex-direction: column; }
 #feedback button { display: block; width: 100%; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: #0645ad; background: none; border: 0; padding: 0; cursor: pointer; }
 #feedback button:hover { text-decoration: underline; }
 #feedback button:focus-visible { outline: 2px solid #0645ad; outline-offset: -2px; }
+#identityPanel { margin: .8em 0; font-size: 12px; }
+#identityPanel > summary { font-size: 14px; font-weight: 600; cursor: pointer; }
+#identityPanel p { margin: .5em 0; }
+#identityPanel table { border-collapse: collapse; width: 100%; text-align: left; }
+#identityPanel th, #identityPanel td { border-bottom: 1px solid #ddd; padding: .3em .6em .3em 0; overflow-wrap: anywhere; vertical-align: top; }
+#identityPanel td button { font: inherit; color: #0645ad; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+#identityPanel td button:hover { text-decoration: underline; }
+#identityPanel td button:focus-visible { outline: 2px solid #0645ad; }
+#identityUnchanged { margin: .5em 0; }

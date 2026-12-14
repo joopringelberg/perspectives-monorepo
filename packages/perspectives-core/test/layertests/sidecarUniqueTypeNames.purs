@@ -10,17 +10,27 @@ import Prelude
 
 import Control.Monad.Free (Free)
 import Data.Array (null)
+import Data.Either (Either(..))
 import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
 import Effect.Aff.Class (liftAff)
 import Foreign.Object as OBJ
-import Perspectives.Sidecar.StableIdMapping (emptyStableIdMapping)
+import Foreign (MultipleErrors)
+import Perspectives.Sidecar.StableIdMapping (RoleKeySnapshot, emptyStableIdMapping)
 import Perspectives.Sidecar.UniqueTypeNames (planCuidAssignments)
+import Simple.JSON (readJSON)
 import Test.Unit (TestF, suite, test)
 import Test.Unit.Assert (assert)
 
 theSuite :: Free TestF Unit
 theSuite = suite "Test.SidecarUniqueTypeNames" do
+  test "old role snapshots without role-kind metadata remain readable" do
+    let legacy = """{"fqn":"model://example.org#Model$Role","declaringContextFqn":"model://example.org#Model","properties":[],"bindingTypes":[],"aspects":[]}"""
+    liftAff $ case (readJSON legacy :: Either MultipleErrors RoleKeySnapshot) of
+      Left _ -> assert "legacy snapshot should decode" false
+      Right snapshot -> assert "legacy role kind and declaration kind are unknown" $
+        snapshot.roleKind == Nothing && snapshot.declarationKind == Nothing
+
   test "planCuidAssignments does not create action self-aliases for unchanged actions" do
     let
       actionFqn = "model://perspectives.domains#System$SocialEnvironment$Me$Cancel"

@@ -37,6 +37,7 @@ import Data.Newtype (over, unwrap)
 import Data.String.Regex (Regex, replace) as Regex
 import Data.String.Regex.Flags (noFlags)
 import Data.String.Regex.Unsafe (unsafeRegex)
+import Data.String.Common (joinWith)
 import Data.Tuple (Tuple(..))
 import Data.Unit (unit)
 import Effect.Class (liftEffect)
@@ -65,6 +66,7 @@ import Perspectives.PerspectivesState (clearQueryCache)
 import Perspectives.ResourceIdentifiers (resourceIdentifier2WriteDocLocator, takeGuid)
 import Perspectives.SideCar.PhantomTypedNewtypes (Readable)
 import Perspectives.Sidecar.NormalizeTypeNames (StableIdMappingForModel, getinstalledModelCuids, normalizeInvertedQueries, normalizeTypes)
+import Perspectives.Sidecar.IdentitySafety (identitySafetyErrors)
 import Perspectives.Sidecar.StableIdMapping (ContextUri(..), ModelUri(..), Stable, StableIdMapping, fromLocalModels, fromRepository, idUriForContext, loadStableMapping)
 import Perspectives.Sidecar.UniqueTypeNames as UTN
 import Prelude (bind, discard, pure, show, ($), (/=), (<<<), (<>), (==), (>=>), (<$>))
@@ -89,6 +91,12 @@ type Source = String
 -- | modelUriReadable should be the Readable ModelUri with version for error reporting.
 loadAndCompileArcFile_ :: ModelUri Stable -> Source -> Boolean -> String -> String -> Maybe String -> MonadPerspectivesTransaction (Either (Array PerspectivesError) (Tuple (DomeinFile Stable) (Tuple StoredQueries StableIdMapping)))
 loadAndCompileArcFile_ dfid text saveInCache modelCuid modelUriReadable mbasedOnVersion = do
+  Tuple _ result <- loadAndCompileArcFileWithBaseline_ dfid text saveInCache modelCuid modelUriReadable mbasedOnVersion
+  pure result
+
+-- | Return the exact sidecar used for compilation along with the compilation result.
+loadAndCompileArcFileWithBaseline_ :: ModelUri Stable -> Source -> Boolean -> String -> String -> Maybe String -> MonadPerspectivesTransaction (Tuple (Maybe StableIdMapping) (Either (Array PerspectivesError) (Tuple (DomeinFile Stable) (Tuple StoredQueries StableIdMapping))))
+loadAndCompileArcFileWithBaseline_ dfid text saveInCache modelCuid modelUriReadable mbasedOnVersion = do
   -- Retrieve existing sidecar (if any) from repository. domeinFilename should be Stable.
   mMapping <- lift $ loadStableMapping dfid fromRepository
   version <- case modelUriVersion (unwrap dfid) of
@@ -104,9 +112,12 @@ loadAndCompileArcFile_ dfid text saveInCache modelCuid modelUriReadable mbasedOn
         Nothing -> lift $ loadStableMapping (over ModelUri unversionedModelUri dfid) fromLocalModels
       -- In this case, we generate new CUIDs. Most likely this is the first version ever for this model.
       -- Nothing -> pure Nothing
-      loadAndCompileArcFileWithSidecar_ (over ModelUri unversionedModelUri dfid) text saveInCache mmapping modelCuid modelUriReadable (Just version)
+      result <- loadAndCompileArcFileWithSidecar_ (over ModelUri unversionedModelUri dfid) text saveInCache mmapping modelCuid modelUriReadable (Just version)
+      pure $ Tuple mmapping result
     -- The case below is when we've compiled this version before.
-    Just _ -> loadAndCompileArcFileWithSidecar_ (over ModelUri unversionedModelUri dfid) text saveInCache mMapping modelCuid modelUriReadable (Just version)
+    Just _ -> do
+      result <- loadAndCompileArcFileWithSidecar_ (over ModelUri unversionedModelUri dfid) text saveInCache mMapping modelCuid modelUriReadable (Just version)
+      pure $ Tuple mMapping result
 
 -- | Parses and compiles the ARC file and persists all compilation products locally:
 -- | 1. the DomeinFile in the local models database,
@@ -209,6 +220,11 @@ loadAndCompileArcFileWithSidecar_ dfid@(ModelUri stableModelUri) rawText saveInC
           case x' of
             Left e -> pure $ Left e
             Right (Tuple correctedDFR invertedQueries) -> do
+              case mMapping of
+                Nothing -> pure unit
+                Just previous -> case identitySafetyErrors (UTN.extractKeysFromDfr correctedDFR) previous of
+                  [] -> pure unit
+                  errors -> throwError $ error $ joinWith "\n" errors
               -- Compute updated StableIdMapping (with cuids and individuals) in one call
               mapping2 <- UTN.updateStableMappingForModel dfid modelCuid correctedDFR mMapping
 
