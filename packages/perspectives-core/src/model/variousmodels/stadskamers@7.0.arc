@@ -430,37 +430,37 @@ domain model://joopringelberg.nl#Stadskamers@7.0
       aspect sys:Addressable
       aspect sys:RoleWithName
     user Initializer = extern >> binder Kamers >> context >> Administrators
-      perspective on Regisseur
+      perspective on Groepswerker
         only (Create, Fill, Remove)
         props (FirstName, LastName) verbs (Consult)
       screen 
         who
-          Regisseur
+          Groepswerker
             master
               fillfrom extern >> binder Kamers >> context >> Employees
               without props (FirstName)
             detail
         what
           row
-            markdown <### Dit activiteitencentrum heeft nog geen Regisseur
-                      Hier kun je de Regisseur benoemen.
-                      De Regisseur organiseert de activiteiten.
+            markdown <### Dit activiteitencentrum heeft nog geen Groepswerker
+                      Hier kun je de Groepswerker benoemen.
+                      De Groepswerker organiseert de activiteiten.
 
-                      * maak een lege rol aan onder 'Wie' - Regisseur
+                      * maak een lege rol aan onder 'Wie' - Groepswerker
                       * vul met een Medewerker-rol op het clipboard of selecteer uit de lijst.
                       >
-                    when not exists Regisseur >> binding
-            markdown <### Dit activiteitencentrum heeft al een Regisseur
-                      Je hebt eerder een Regisseur benoemd.
+                    when not exists Groepswerker >> binding
+            markdown <### Dit activiteitencentrum heeft al een Groepswerker
+                      Je hebt eerder een Groepswerker benoemd.
                       >
-                    when exists Regisseur >> binding
+                    when exists Groepswerker >> binding
         where
     
-    user Regisseur (relational) filledBy Employees 
+    user Groepswerker (relational) filledBy Employees 
       perspective on Activities
         only (CreateAndFill, Remove)
         props (Name) verbs (Consult, SetPropertyValue)
-      perspective on Regisseur
+      perspective on Groepswerker
         only (Create, Fill, Remove)
         props (FirstName, LastName) verbs (Consult)
       perspective on ActivityDeelnemers
@@ -473,7 +473,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
         props (Name) verbs (Consult)
       screen
         who
-          Regisseur
+          Groepswerker
             master
               without props (FirstName)
             detail
@@ -492,7 +492,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                       * maak een Activiteit aan onder 'Wat' - Activiteiten
                       * open de activiteit die je hebt aangemaakt
 
-                      Alle Regisseurs van dit activiteitencentrum zijn automatisch Organisator van de activiteit.
+                      Alle Groepswerkers van dit activiteitencentrum zijn automatisch Organisator van de activiteit.
                       >
           row
             form External
@@ -532,7 +532,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             detail
     context Activities (relational) filledBy (Activity, EenmaligeActiviteit)
 
-    context ActivityCases = Regisseur >> binding >> binder Begeleider >> context >> extern 
+    -- context ActivityCases = Groepswerker >> binding >> binder Begeleider >> context >> extern 
+    context ActivityCases = extern >> binder LocationsOfThisRoute >> context >> extern
 
     context RecenteMeldingen = filter ActivityCases >> context >> Meldingen >> binding with Datum + 28 days > callExternal sensor:ReadSensor( "clock", "today" ) returns Date
     
@@ -585,7 +586,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                   minLines = 3
         where
 
-    user Organizer (default) = extern >> binder Activities >> context >> Regisseur
+    user Organizer (default) = extern >> binder Activities >> context >> Groepswerker
       perspective on External
         props (Name, Description, Weekday, StartTime, EndTime, Kind) verbs (Consult, SetPropertyValue)
       perspective on Organizer
@@ -705,7 +706,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                   minLines = 3
         where
 
-    user Organizer (default) = extern >> binder Activities >> context >> Regisseur
+    user Organizer (default) = extern >> binder Activities >> context >> Groepswerker
       perspective on External
         props (Name, Description, StartTime, EndTime, Kind) verbs (Consult, SetPropertyValue)
       perspective on Organizer
@@ -898,7 +899,6 @@ domain model://joopringelberg.nl#Stadskamers@7.0
           remove role CreatedUser >> binding
           -- The CreatedUser instance
           remove role CreatedUser
-
     
     user CreatedUser filledBy sys:TheWorld$NonPerspectivesUsers
     ----------------------------------
@@ -1180,7 +1180,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             detail
           Begeleider
             master
-              fillfrom selectFrom LocationsOfThisRoute >> binding >> context just Kamer >> Regisseur >> binding 
+              fillfrom selectFrom LocationsOfThisRoute >> binding >> context just Kamer >> Groepswerker >> binding 
               without props (FirstName)
             detail
           Deelnemer
@@ -1273,7 +1273,92 @@ domain model://joopringelberg.nl#Stadskamers@7.0
               fillfrom Ambassadeur >> binding >> context >> Kamers >> binding
               without props (Street, HouseNumber, PostalCode, City)
             detail
-
+    ----------------------------------
+    user KamerMedewerker = LocationsOfThisRoute >> binding >> context >> Groepswerker
+      perspective on Begeleider
+        props (FirstName, LastName) verbs (Consult)
+      perspective on Deelnemer
+        props (FirstName, LastName,OntzeggingTot,StamgegevensCompleet) verbs (Consult)
+        props (Vraag, Verheldering, Street, HouseNumber, PostalCode, City, Phone, Geboortedatum, NoodTelefoon, RelatieNoodTelefoon, Bijzonderheden,Dakloos,DatumWelkomstGesprek,NietGestartReden,WelkomstGesprek,ToegangOntzegd) verbs (Consult)
+      perspective on MyActivities
+        props (Name) verbs (Consult)
+      perspective on MyActivities >> context >> Organizer
+        only ()
+        props (FirstName) verbs (Consult)
+      perspective on Meldingen
+        only (CreateAndFill, RemoveContext)
+        props (Datum, SoortRapportage,Inhoud) verbs (Consult)
+      screen
+        who
+          Begeleider
+            master
+              with props (LastName)
+            detail
+          Deelnemer
+            master
+              with props (LastName)
+            detail
+              with props (FirstName,LastName,OntzeggingTot)
+        what
+          tab "Basisgegevens"
+            row
+              markdown <### Een deelnemer die je begeleidt
+                        Hier zie je de vraag die de deelnemer heeft gesteld bij het intakegesprek.
+                        >
+            when not Deelnemer >> StamgegevensCompleet
+              row 
+                markdown <**De stamgegevens zijn nog niet volledig ingevuld!**>
+            row
+              form Deelnemer
+                norolecard
+                noidentifier
+                with props (FirstName,LastName,DatumWelkomstGesprek,Street,HouseNumber,PostalCode,City,Phone,Geboortedatum,NoodTelefoon,RelatieNoodTelefoon,Dakloos)
+                fillproperty Dakloos from Stadskamer >> context >> Woonsituatie >> Dakloosheidsstatus
+                fillproperty RelatieNoodTelefoon from Stadskamer >> context >> RelatieSoort >> Name 
+          tab "Route"
+            form Deelnemer
+              norolecard
+              noidentifier
+              with props (LastName,DatumWelkomstGesprek,WelkomstGesprek,Vraag,Bijzonderheden,NietGestartReden)
+              fields
+                WelkomstGesprek
+                  minLines = 3
+                Vraag
+                  minLines = 3
+                Verheldering
+                  minLines = 3
+                Bijzonderheden
+                  minLines = 3
+          tab "Meldingen"
+            when Deelnemer >> (not ToegangOntzegd and ((exists OntzeggingTot) and OntzeggingTot >= callExternal sensor:ReadSensor( "clock", "today" ) returns Date))
+              row 
+                markdown <### Beslis of deze deelnemer de toegang ontzegd wordt
+                          Er is een melding met ontzegging en een einddatum die nog niet is verstreken.
+                          >
+                form Deelnemer
+                  norolecard
+                  noidentifier
+                  with props (ToegangOntzegd, OntzeggingTot)
+            when Deelnemer >> ToegangOntzegd
+              row 
+                markdown <### Deze deelnemer is de toegang ontzegd
+                          >
+                form Deelnemer
+                  norolecard
+                  noidentifier
+                  with props (ToegangOntzegd, OntzeggingTot)
+                
+            row
+              markdown <### Meldingen
+                        Hier kun je meldingen maken voor collega's.
+                        >
+              table Meldingen
+                with props (Datum,SoortRapportage,Inhoud)
+                fields
+                  Inhoud
+                    minLines = 4
+                    columnWeight = 3
+        where    
     ----------------------------------
     thing Financiering
       property Naam = context >> Deelnemer >> LastName
