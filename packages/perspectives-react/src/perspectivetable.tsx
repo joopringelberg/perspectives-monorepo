@@ -26,6 +26,7 @@ const TableItemContextMenuWithOpen: React.FC<{
   roleOnClipboard?: any;
   systemExternalRole: RoleInstanceT;
   mode?: "all" | "addOnly" | "rowOnly";
+  onCreated?: (roleInstance: RoleInstanceT) => void;
 }> = ({ eventKey, ...rest }) => {
   const ctx = useContext(AccordionContext);
   const active = ctx?.activeEventKey;
@@ -218,6 +219,8 @@ interface PerspectiveTableState
   , contextMenuRole?: RoleInstanceT
   , contextMenuPosition?: { x: number; y: number }
   , contextMenuVisible?: boolean
+  , pendingCreatedRow?: RoleInstanceT
+  , editCreatedRow?: RoleInstanceT
   }
 
 export default class PerspectiveTable extends PerspectivesComponent<PerspectiveTableProps, PerspectiveTableState>
@@ -226,6 +229,7 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
   private eventDiv: React.RefObject<HTMLTableSectionElement>;
   private propertyNames: string[];
   private orderedProperties: SerialisedProperty[];
+  private addControl = createRef<HTMLDivElement>();
 
   constructor (props : PerspectiveTableProps)
   {
@@ -345,6 +349,16 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
 
   componentDidUpdate(prevProps : PerspectiveTableProps)
   {
+    if (this.state.pendingCreatedRow && this.props.perspective.roleInstances[this.state.pendingCreatedRow])
+    {
+      const row = this.state.pendingCreatedRow;
+      this.setState({
+        row,
+        column: this.props.perspective.identifyingProperty,
+        pendingCreatedRow: undefined,
+        editCreatedRow: row
+      }, () => this.dispatchShowDetailsEvent(row));
+    }
     // True iff the arrays are not equal.
     function unequalArrays (arr1 : string[], arr2 : string[])
     {
@@ -368,7 +382,8 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
       return found || arr1.length > 0;
     }
     // If the selected row has been deleted, set `row` to the first row.
-    if (this.state.row && !this.props.perspective.roleInstances[this.state.row])
+    if (this.state.row && !this.props.perspective.roleInstances[this.state.row] &&
+        !(this.state.pendingCreatedRow && this.props.perspective.roleInstances[this.state.pendingCreatedRow]))
     {
       this.setState({row: Object.keys( this.props.perspective.roleInstances )[0] as RoleInstanceT});
     }
@@ -406,6 +421,17 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
   {
     const component = this;
 
+    if (event.key === "Insert" && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey)
+    {
+      const trigger = this.addControl.current?.querySelector<HTMLElement>('[data-table-add-trigger], .accordion-menu .dropdown-toggle');
+      if (trigger)
+      {
+        event.preventDefault();
+        event.stopPropagation();
+        trigger.click();
+      }
+      return;
+    }
     // When focus is inside a dropdown (e.g. the fillers dropdown in a card
     // cell), let react-bootstrap handle arrow keys and ESC, and do not
     // perform table-level row/column navigation.
@@ -532,6 +558,8 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
                     openContextOnClick={component.props.openContextOnClick}
                     typeAheadFillFromCandidates={component.props.typeAheadFillFromCandidates}
                     fieldConstraints={component.props.fieldConstraints}
+                    editCard={component.state.editCreatedRow === roleId}
+                    onEditCardHandled={() => component.setState({ editCreatedRow: undefined })}
                     />)
               }
             </tbody>
@@ -577,6 +605,7 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
                 {canAdd && (
                   <div
                     className="d-flex align-items-center ms-2 accordion-actions" /* reuse class for potential styling */
+                    ref={component.addControl}
                     onClick={(e) => e.stopPropagation()}
                     onMouseDown={(e) => e.stopPropagation()}
                   >
@@ -589,6 +618,7 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
                           roleOnClipboard={roleOnClipboard}
                           systemExternalRole={systemExternalRole}
                           mode="addOnly"
+                          onCreated={row => component.setState({ pendingCreatedRow: row })}
                         />
                       }
                     </AppContext.Consumer>
@@ -619,10 +649,11 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
           (<>
             {component.constructTable()}
             {component.props.showcontrolsandcaption !== false ? 
-              <TableControls
+              <div ref={component.addControl}><TableControls
                 perspective={perspective}
                 selectedroleinstance={component.state.row}
-              /> 
+                onCreated={row => component.setState({ pendingCreatedRow: row })}
+              /></div>
               : 
               null}
             <RowContextMenu

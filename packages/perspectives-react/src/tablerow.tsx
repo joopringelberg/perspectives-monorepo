@@ -42,6 +42,8 @@ interface TableRowProps
   , openContextOnClick?: boolean
   , typeAheadFillFromCandidates?: FilterValueEntry[]
   , fieldConstraints?: FieldDisplayConstraint[]
+  , editCard?: boolean
+  , onEditCardHandled?: () => void
   }
 
 export default class TableRow extends PerspectivesComponent<TableRowProps>
@@ -235,6 +237,8 @@ export default class TableRow extends PerspectivesComponent<TableRowProps>
                   cancelled={roleInstanceWithProps.cancelled}
                   typeAheadFillFromCandidates={serialisedProperty.id === component.props.cardcolumn ? component.props.typeAheadFillFromCandidates : undefined}
                   fieldConstraint={component.props.fieldConstraints?.find(c => c.propertyType.value === serialisedProperty.id)}
+                  editOnMount={component.props.editCard && serialisedProperty.id === component.props.cardcolumn}
+                  onEditRequestHandled={component.props.onEditCardHandled}
                 /> )
             }</tr>;
   }
