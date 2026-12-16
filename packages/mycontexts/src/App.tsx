@@ -17,7 +17,9 @@ import WWWComponent from './www.js';
 import { getInstalledVersion, runUpgrade, setMyContextsVersion, toWWW } from './dataUpgrade.js';
 import LoadingScreen from './loadingScreen.js';
 import UpdateNotification from './updateNotification.js';
+import { initializeThemes } from './themeManagement';
 
+await initializeThemes();
 await initI18next();
 
 interface AppState {

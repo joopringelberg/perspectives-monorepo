@@ -1,5 +1,8 @@
 {
-  "app_opencontext_title": "Opening a context"
+  "theme_title": "Theme"
+  , "theme_choice": "Choose a theme (saved on this device)"
+  , "theme_error": "Could not save your theme preference."
+  , "app_opencontext_title": "Opening a context"
   , "app_opencontext_message": "Cannot open a context for {{- context}}"
   , "app_application_loads": "Please wait while the application loads..."
   , "app_contextactions_title": "Context actions unavailable"

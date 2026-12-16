@@ -2,6 +2,16 @@
 
 Some short hints for developing this project.
 
+### Appearance themes
+Use **Theme** in the main hamburger menu to choose **Classic** (the original
+Spacelab appearance) or **Business** (the compact green appearance). Changes apply
+immediately and are saved on this browser/device. Business is the default.
+`src/themeManagement.ts` enables or disables the separate
+`src/styles/wwwgen-theme.css` override layer; the canonical styles remain intact.
+Both themes are bundled locally, without external theme downloads.
+Run `node --test test/themeManagement.test.mjs` to check switching, restoring the
+saved choice, and handling storage failures.
+
 ### Clipboard and recent history
 `PerspectivesSystem.WWWUser` owns clipboard and recent-history reads and writes,
 including history pruning and automatic deselection of the previous clipboard

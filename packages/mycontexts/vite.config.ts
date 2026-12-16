@@ -119,6 +119,7 @@ export default defineConfig(async ({ mode }) => {
       fs: {
         allow: [
           '..', 
+          resolve(monorepoRoot, 'node_modules'),
           '/Users/joopringelberg/Code/perspectives-monorepo/node_modules',
           '/Users/joopringelberg/Code/perspectives-monorepo/packages/perspectives-core/output'
         ]
