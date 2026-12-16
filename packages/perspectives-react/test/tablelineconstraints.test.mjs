@@ -45,6 +45,7 @@ function load(filename) {
   return exports;
 }
 
+modules['./perspectivesComponent'] = load('perspectivesComponent.tsx');
 modules['./smartfieldcontrol.js'] = load('smartfieldcontrol.tsx');
 const cellModule = load('tablecell.tsx');
 modules['./tablecell.js'] = cellModule;
@@ -123,12 +124,13 @@ function synchronousState(component) {
 
 test('a created row is selected when its subscription arrives, even if the response arrived first', () => {
   const perspective = {
-    id: 'table', identifyingProperty: 'Title',
+    id: 'table', identifyingProperty: 'Title', verbs: [],
     properties: { Title: { id: 'Title' } }, roleInstances: {}
   };
   const table = new PerspectiveTable({ perspective });
   synchronousState(table);
   table.state.pendingCreatedRow = 'new-row';
+  assert.notEqual(table.render(), null);
   table.componentDidUpdate({ perspective });
   assert.equal(table.state.pendingCreatedRow, 'new-row');
   perspective.roleInstances['new-row'] = { roleId: 'new-row', propertyValues: {} };
@@ -137,9 +139,12 @@ test('a created row is selected when its subscription arrives, even if the respo
   assert.equal(table.state.column, 'Title');
   assert.equal(table.state.editCreatedRow, 'new-row');
   assert.equal(table.state.pendingCreatedRow, undefined);
+  assert.notEqual(table.render(), null);
+  table.state.editCreatedRow = undefined;
+  assert.notEqual(table.render(), null);
 });
 
-test('Alt+Insert activates the table add control without intercepting other keys', () => {
+test('Alt+Insert and Command+Option+N activate the table add control without intercepting other keys', () => {
   const table = new PerspectiveTable({ perspective: {
     properties: { Title: { id: 'Title' } }, identifyingProperty: 'Title', roleInstances: {}
   } });
@@ -152,8 +157,12 @@ test('Alt+Insert activates the table add control without intercepting other keys
   table.handleKeyDown(event);
   assert.equal(clicks, 1);
   assert.equal(prevented, 1);
+  table.handleKeyDown({ ...event, key: 'Dead', code: 'KeyN', metaKey: true });
+  assert.equal(clicks, 2);
+  assert.equal(prevented, 2);
   table.handleKeyDown({ ...event, altKey: false, ctrlKey: true, target: null });
-  assert.equal(clicks, 1);
+  table.handleKeyDown({ ...event, key: 'n', code: 'KeyN', metaKey: true, shiftKey: true, target: null });
+  assert.equal(clicks, 2);
 });
 
 test('new editable card enters edit mode and Enter restores focus to the selected cell', () => {

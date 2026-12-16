@@ -421,7 +421,9 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
   {
     const component = this;
 
-    if (event.key === "Insert" && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey)
+    const addRowShortcut = event.altKey && !event.ctrlKey && !event.shiftKey &&
+      ((!event.metaKey && event.key === "Insert") || (event.metaKey && event.code === "KeyN"));
+    if (addRowShortcut)
     {
       const trigger = this.addControl.current?.querySelector<HTMLElement>('[data-table-add-trigger], .accordion-menu .dropdown-toggle');
       if (trigger)
@@ -570,7 +572,7 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
   {
     const component = this,
       perspective = component.props.perspective;
-    if (component.stateIsComplete(["row", "contextMenuRole", "contextMenuPosition", "contextMenuVisible"])) {    
+    if (component.stateIsComplete(["row", "contextMenuRole", "contextMenuPosition", "contextMenuVisible", "pendingCreatedRow", "editCreatedRow"])) {
       const canAdd = !perspective.isCalculated &&
         (perspective.verbs.includes("Create") ||
          (perspective.roleKind == "ContextRole" && perspective.verbs.includes("CreateAndFill"))) &&
