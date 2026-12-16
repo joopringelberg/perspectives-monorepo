@@ -42,6 +42,7 @@ interface TableControlsProps
 {
   perspective: Perspective;
   selectedroleinstance: RoleInstanceT;
+  onCreated?: (roleInstance: RoleInstanceT) => void;
 }
 
 export default class TableControls extends PerspectivesComponent<TableControlsProps>
@@ -78,7 +79,9 @@ export default class TableControls extends PerspectivesComponent<TableControlsPr
             roleType,                                                   // qualified role name
             component.props.perspective.contextIdToAddRoleInstanceTo,   // the context instance to add to.
             component.props.perspective.userRoleType)
-          .then(contextAndExternalRole => contextAndExternalRole[1])
+          .then(contextAndExternalRole => {
+            if (contextAndExternalRole[1]) component.props.onCreated?.(contextAndExternalRole[1]);
+          })
           .catch(e => UserMessagingPromise.then( um => 
             um.addMessageForEndUser(
               { title: i18next.t("createContext_title", { ns: 'preact' }) 
@@ -94,7 +97,10 @@ export default class TableControls extends PerspectivesComponent<TableControlsPr
             component.props.perspective.contextIdToAddRoleInstanceTo,
             roleType,
             component.props.perspective.userRoleType)
-          .then( receiveResponse )
+          .then(roleInstance => {
+            receiveResponse(roleInstance);
+            component.props.onCreated?.(roleInstance);
+          })
           .catch(e => UserMessagingPromise.then( um => 
             um.addMessageForEndUser(
               { title: i18next.t("createRole_title", { ns: 'preact' }) 

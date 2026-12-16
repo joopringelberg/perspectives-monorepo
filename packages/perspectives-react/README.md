@@ -75,6 +75,8 @@ an existing filler.
 
 We use the name **prop** to indicate React properties (keys on the props object) and **Property** to indicate Perspectives Properties. Components require some props to be provided as attributes on the Component. Such mandatory attributes are listed below in the tables of Attributes.
 
+In a Perspectives table, **Alt+Insert** or **Command+Option+N** activates the add control when it is available. If adding a row requires a context type, choose it from the menu.
+
 ### How to build a GUI
 Construct a tree of Perspectives React Components. These must be understood as *container components* that provide data to other container components and ultimately to *display components*. Write display components that make use of the props passed on by the container components. These React props correspond to Perspectives Properties. In other words, only the programmers' display components will actually create visible elements.  Display components can only be nested inside components that provide Properties (explained below)!
 

@@ -55,6 +55,7 @@ interface TableItemContextMenuProps {
   // OpenContext event when navigating to the context of a calculated role.
   // When absent, we fall back to dispatching from this component's own ref.
   onOpenContextOfRole?: (roleInstance: RoleInstanceT) => void;
+  onCreated?: (roleInstance: RoleInstanceT) => void;
 }
 
 interface TableItemContextMenuState {
@@ -523,7 +524,9 @@ export default class TableItemContextMenu extends Component<TableItemContextMenu
             roleType,                                                   // qualified role name
             component.props.perspective.contextIdToAddRoleInstanceTo,   // the context instance to add to.
             component.props.perspective.userRoleType)
-          .then(contextAndExternalRole => contextAndExternalRole[1])
+          .then(contextAndExternalRole => {
+            if (contextAndExternalRole[1]) component.props.onCreated?.(contextAndExternalRole[1]);
+          })
           .catch(e => UserMessagingPromise.then( um => 
             um.addMessageForEndUser(
               { title: i18next.t("createContext_title", { ns: 'preact' }) 
@@ -539,6 +542,7 @@ export default class TableItemContextMenu extends Component<TableItemContextMenu
             component.props.perspective.contextIdToAddRoleInstanceTo,
             roleType,
             component.props.perspective.userRoleType)
+          .then(roleInstance => component.props.onCreated?.(roleInstance))
           .catch(e => UserMessagingPromise.then( um => 
             um.addMessageForEndUser(
               { title: i18next.t("createRole_title", { ns: 'preact' }) 

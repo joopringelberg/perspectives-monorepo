@@ -127,6 +127,8 @@ interface TableCellProps
   cancelled: boolean;
   typeAheadFillFromCandidates?: FilterValueEntry[];
   fieldConstraint?: FieldDisplayConstraint;
+  editOnMount?: boolean;
+  onEditRequestHandled?: () => void;
 }
 
 interface TableCellState
@@ -158,6 +160,15 @@ export default class TableCell extends PerspectivesComponent<TableCellProps, Tab
 
   componentDidMount()
   {
+    if (this.props.isselected && this.props.editOnMount)
+    {
+      if (this.canEdit())
+      {
+        this.setState({ editable: true }, this.props.onEditRequestHandled);
+        return;
+      }
+      this.props.onEditRequestHandled?.();
+    }
     // Only claim focus on initial mount if nothing else currently has focus (avoid stealing from another table/input).
     if (this.props.isselected &&
         typeof document !== 'undefined' &&
@@ -176,6 +187,17 @@ export default class TableCell extends PerspectivesComponent<TableCellProps, Tab
   {
     const component = this;
 
+    if (component.props.isselected && component.props.editOnMount && !prevProps.editOnMount)
+    {
+      if (component.canEdit())
+      {
+        component.setState({ editable: true }, component.props.onEditRequestHandled);
+      }
+      else
+      {
+        component.props.onEditRequestHandled?.();
+      }
+    }
     // Always move focus to the newly selected cell when selection status changes to true, so arrow navigation continues to work.
     if (component.props.isselected && !prevProps.isselected)
     {
@@ -187,16 +209,10 @@ export default class TableCell extends PerspectivesComponent<TableCellProps, Tab
       component.setState({editable: false});
     }
 
-    // When we just entered editable mode for a dropdown-capable card cell,
-    // move focus to the dropdown toggle so keyboard navigation (ESC, arrows)
-    // is handled by react-bootstrap.
-    if (!prevState.editable && component.state.editable && component.fillFromDropdownAllowed())
+    // Editing a card can replace its display control with a new input or dropdown.
+    if (!prevState.editable && component.state.editable)
     {
-      const toggle = component.inputRef.current as any;
-      if (toggle && typeof toggle.focus === 'function')
-      {
-        try { toggle.focus(); } catch (_) { /* ignore */ }
-      }
+      component.setFocus();
     }
 
 
@@ -262,11 +278,11 @@ export default class TableCell extends PerspectivesComponent<TableCellProps, Tab
           // We stop editing with value change from the PDR!
           case "Enter":
           case "Escape":
-            component.setState({editable: false});
+            component.setState({editable: false}, () => component.setFocus());
             break;
         }
       }
-      else if (!event.shiftKey && (!component.propertyOnlyConsultable()) || component.fillFromDropdownAllowed() || component.typeAheadFillFromAllowed() || component.fillFromTypeAheadAllowed())
+      else if (!event.shiftKey && component.canEdit())
       {
         switch(event.key){
           case "Enter":
@@ -277,6 +293,12 @@ export default class TableCell extends PerspectivesComponent<TableCellProps, Tab
           }
       }
     }
+  }
+
+  canEdit()
+  {
+    return !this.propertyOnlyConsultable() || (this.props.iscard &&
+      (this.fillFromDropdownAllowed() || this.typeAheadFillFromAllowed() || this.fillFromTypeAheadAllowed()));
   }
 
   propertyOnlyConsultable()
@@ -590,7 +612,7 @@ export default class TableCell extends PerspectivesComponent<TableCellProps, Tab
         else
         {
           return (
-            <td onKeyDown={component.handleKeyDown} role="gridcell" aria-selected={true}>
+            <td className="table-cell-viewing" onKeyDown={component.handleKeyDown} role="gridcell" aria-selected={true}>
               <RoleInstance
                 roleinstance={component.props.roleinstance}
                 contextinstance={component.props.perspective.contextInstance}
@@ -623,7 +645,7 @@ export default class TableCell extends PerspectivesComponent<TableCellProps, Tab
       else
       {
         return (
-      <td role="gridcell" aria-selected={component.props.isselected}>
+      <td className="table-cell-viewing" role="gridcell" aria-selected={component.props.isselected}>
               <component.props.roleRepresentation
                 externalRef={component.inputRef as React.RefObject<HTMLElement>}
                 key={component.props.roleinstance}
@@ -643,6 +665,7 @@ export default class TableCell extends PerspectivesComponent<TableCellProps, Tab
     {
       return (
         <td
+          className={component.state.editable ? undefined : "table-cell-viewing"}
           onClick={component.handleClick}
          onKeyDown={component.handleKeyDown}
         >

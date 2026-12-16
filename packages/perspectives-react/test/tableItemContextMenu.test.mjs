@@ -104,3 +104,18 @@ for (const replacing of [false, true]) {
     assert.equal(items[0].props.children, 'Vul met de onderliggende vuller van Alice (Persoon)');
   });
 }
+
+test('creation reports the new table role, not the new context external role', async () => {
+  const { menu, proxy } = await loadMenu();
+  const created = [];
+  menu.props.onCreated = role => created.push(role);
+  proxy.createRole = async () => 'new-role';
+  proxy.createContext = async () => ['external-role', 'context-role'];
+  menu.createRole('JustTheRole');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(created, ['new-role']);
+  menu.props.perspective.roleKind = 'ContextRole';
+  menu.createRole('ContextType');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(created, ['new-role', 'context-role']);
+});

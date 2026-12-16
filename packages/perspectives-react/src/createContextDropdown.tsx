@@ -64,6 +64,7 @@ export default class CreateContextDropDown extends Component<CreateContextDropDo
     {
       return  <div
                 className="btn btn-link p-0 me-2"
+                data-table-add-trigger
                 tabIndex={0}
                 // Note that the parameter passed to create is ignored. In this case, this component was handed a create function that only creates a role.
                 onClick={ e => {
@@ -128,6 +129,7 @@ const CustomToggle = forwardRef<HTMLAnchorElement, CustomToggleProps>(({ childre
   <a
     href=""
     ref={ref}
+    data-table-add-trigger
     className={disabled ? "disabledIcon" : "iconStyle"}
     onClick={(e) => {
       e.preventDefault();
