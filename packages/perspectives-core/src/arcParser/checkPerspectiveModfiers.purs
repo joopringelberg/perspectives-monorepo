@@ -55,7 +55,7 @@ import Perspectives.Representation.EnumeratedProperty (EnumeratedProperty(..))
 import Perspectives.Representation.EnumeratedRole (EnumeratedRole(..))
 import Perspectives.Representation.ExplicitSet (ExplicitSet(..))
 import Perspectives.Representation.Perspective (Perspective(..), perspectiveSupportsPropertyWithOneofVerbs)
-import Perspectives.Representation.QueryFunction (FunctionName(..), QueryFunction(BinaryCombinator, BindVariable, DataTypeGetter, FilterF, PropertyGetter, RolGetter, VariableLookup, WithFrame))
+import Perspectives.Representation.QueryFunction (FunctionName(..), QueryFunction(BinaryCombinator, BindVariable, DataTypeGetter, FilterF, SortF, PropertyGetter, RolGetter, VariableLookup, WithFrame))
 import Perspectives.Representation.TypeIdentifiers (CalculatedPropertyType, CalculatedRoleType, EnumeratedPropertyType, EnumeratedRoleType, PropertyType(..), RoleKind(..), RoleType(..))
 import Perspectives.Representation.Verbs (PropertyVerb(..))
 import Perspectives.Types.ObjectGetters (equalsOrGeneralisesRoleType_, propertiesInPerspective, propertyAliases)
@@ -142,6 +142,9 @@ checkPrivatePerspectiveFilters = do
     UQD _ (BindVariable _) _ _ _ _ -> pure unit
     UQD _ FilterF predicate _ _ _ ->
       checkQuery role position true roles properties bindings variables predicate
+    BQD _ (SortF _) source key _ _ _ -> do
+      checkQuery role position inside roles properties bindings variables source
+      checkQuery role position true roles properties bindings variables key
     UQD _ _ expression _ _ _ ->
       checkQuery role position inside roles properties bindings variables expression
     BQD _ _ left right _ _ _ -> do

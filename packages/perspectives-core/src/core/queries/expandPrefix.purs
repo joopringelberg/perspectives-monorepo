@@ -115,6 +115,7 @@ instance containsPrefixesUnaryStep :: ScanSymbols UnaryStep where
   scan (ContextIndividual pos tp s) = ContextIndividual pos <$> f tp <*> scan s
   scan (RoleIndividual pos tp s) = RoleIndividual pos <$> f tp <*> scan s
   scan (TypeFilterStep pos pos2 s tc) = TypeFilterStep pos pos2 <$> scan s <*> scan tc
+  scan (SortStep pos pos2 s descending key) = SortStep pos pos2 <$> scan s <*> pure descending <*> traverse scan key
 
 instance ScanSymbols TypeCombination where
   scan (Alternatives as) = Alternatives <$> traverse scan as

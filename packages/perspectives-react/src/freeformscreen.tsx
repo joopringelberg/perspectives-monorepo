@@ -37,6 +37,7 @@ import RoleTypeAheadFiller from "./roletypeaheadfiller.js";
 import RoleTypeAheadForm from "./roletypeaheadform.js";
 import { externalRole } from './urifunctions.js';
 import ModelDependencies from './modelDependencies';
+import { orderedRoleInstances } from "./utilities";
 
 interface FreeFormProps
 {
@@ -342,7 +343,7 @@ export function buildMarkDown(contextinstance : ContextInstanceT, myroletype : R
     // This must be excluded, too.
     const markDownProperty = Object.keys( perspective.properties ).filter( prop => prop != conditionProperty  && prop != ModelDependencies.roleWithIdProp )[0] as PropertyType;  
     return  <Container>{
-              Object.values( perspective.roleInstances )
+              orderedRoleInstances( perspective )
                 .filter( roleInstance => conditionProperty ? roleInstance.propertyValues[ conditionProperty ].values[0] == "true" : true)
                 .map( roleInstance => 
                 <Row key= { roleInstance.roleId }>

@@ -36,6 +36,7 @@ import {MarkDownWidget} from './markdownWidget.js';
 import SmartFieldControl from './smartfieldcontrol.js';
 import {ChatComponent} from './chatcomponent.js';
 import { externalRole } from './urifunctions.js';
+import { orderedRoleInstances } from "./utilities";
 import {  } from 'perspectives-proxy';
 
 interface ScreenDefinitionInterpreterProps
@@ -424,7 +425,7 @@ export default class ScreenDefinitionInterpreter extends PerspectivesComponent<S
     const conditionProperty = cprop ? cprop.value : undefined;
     const markDownProperty = Object.keys( perspective.properties ).filter( prop => prop != conditionProperty )[0] as PropertyType;  
     return  <Container>{
-              Object.values( perspective.roleInstances )
+              orderedRoleInstances( perspective )
                 .filter( roleInstance => conditionProperty ? roleInstance.propertyValues[ conditionProperty ].values[0] == "true" : true)
                 .map( roleInstance => 
                 <Row key= { roleInstance.roleId }>

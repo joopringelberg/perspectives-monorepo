@@ -18,7 +18,14 @@
 // Full text of this license can be found in the LICENSE file in the projects root.
 // END LICENSE
 
-import { InputType, Perspective, SerialisedProperty } from "perspectives-proxy/dist/perspectivesshape";
+import { InputType, Perspective, Roleinstancewithprops, SerialisedProperty } from "perspectives-proxy/dist/perspectivesshape";
+
+export function orderedRoleInstances(perspective: Perspective): Roleinstancewithprops[]
+{
+  return perspective.roleInstanceOrder
+    ? perspective.roleInstanceOrder.map(id => perspective.roleInstances[id]).filter((role): role is Roleinstancewithprops => role !== undefined)
+    : Object.values(perspective.roleInstances);
+}
 
 // Use this function to open a page relative to the origin of the application.
 // Don't rely on the website root (/), as we may serve the app from a subdirectory like "/remotetest/"

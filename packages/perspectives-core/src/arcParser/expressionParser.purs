@@ -55,13 +55,13 @@ import Perspectives.Representation.Class.PersistentType (ContextType(..))
 import Perspectives.Representation.QueryFunction (FunctionName(..))
 import Perspectives.Representation.Range (Duration_(..), Range(..))
 import Perspectives.Time (date2String, dateTime2String, time2String)
-import Prelude (bind, not, pure, show, ($), (&&), (*>), (+), (<), (<$>), (<*), (<*>), (<<<), (>), (>>=), (<>), eq, (/=), discard, (==))
+import Prelude (bind, negate, not, pure, show, ($), (&&), (*>), (+), (<), (<$>), (<*), (<*>), (<<<), (>), (>>=), (<>), eq, (/=), discard, (==))
 
 step :: IP Step
 step = defer \_ -> step_ false
 
 step_ :: Boolean -> IP Step
-step_ parenthesised = stepAtPrecedence parenthesised 0
+step_ parenthesised = stepAtPrecedence parenthesised (-1)
 
 stepAtPrecedence :: Boolean -> Int -> IP Step
 stepAtPrecedence parenthesised minimumPrecedence = do
@@ -96,7 +96,18 @@ stepAtPrecedence parenthesised minimumPrecedence = do
       Nothing -> do
         duration <- optionMaybe (unsafePartial durationOperator)
         case duration of
-          Nothing -> pure left'
+          Nothing ->
+            if minimumPrecedence < 0 then do
+              sorted <- optionMaybe (lookAhead (reserved "sorted"))
+              case sorted of
+                Nothing -> pure left'
+                Just _ -> do
+                  reserved "sorted"
+                  descending <- option false ((reserved "descending" *> pure true) <|> (reserved "ascending" *> pure false))
+                  key <- optionMaybe (reserved "by" *> stepAtPrecedence false 0)
+                  end <- getPosition
+                  continue start true (Unary (SortStep start end left' descending key))
+            else pure left'
           Just op -> pure $ durationStep start left' op
 
   leftSide :: IP Step
@@ -483,6 +494,7 @@ startOf stp = case stp of
   startOfUnary (ContextIndividual p _ _) = p
   startOfUnary (RoleIndividual p _ _) = p
   startOfUnary (TypeFilterStep p _ _ _) = p
+  startOfUnary (SortStep p _ _ _ _) = p
 
 endOf :: Step -> ArcPosition
 endOf stp = case stp of
@@ -533,6 +545,7 @@ endOf stp = case stp of
   endOfUnary (ContextIndividual _ _ step') = endOf step'
   endOfUnary (RoleIndividual _ _ step') = endOf step'
   endOfUnary (TypeFilterStep _ end _ _) = end
+  endOfUnary (SortStep _ end _ _ _) = end
 
   col_ :: ArcPosition -> Int
   col_ (ArcPosition { column }) = column

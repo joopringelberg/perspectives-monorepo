@@ -86,6 +86,7 @@ data UnaryStep
   | ContextIndividual ArcPosition String Step
   | RoleIndividual ArcPosition String Step
   | TypeFilterStep ArcPosition ArcPosition Step TypeCombination
+  | SortStep ArcPosition ArcPosition Step Boolean (Maybe Step)
 
 data TypeCombination
   = Alternatives (NonEmptyList FilledByAttribute)
@@ -261,6 +262,8 @@ instance prettyPrintUnaryStep :: PrettyPrint UnaryStep where
   prettyPrint' t (ContextIndividual _ tp s) = "contextindividual (" <> tp <> ") " <> prettyPrint' t s
   prettyPrint' t (RoleIndividual _ tp s) = "roleindividual (" <> tp <> ") " <> prettyPrint' t s
   prettyPrint' t (TypeFilterStep _ _ s tc) = "TypeFilterStep " <> prettyPrint' t s <> " " <> show tc
+  prettyPrint' t (SortStep _ _ s descending key) =
+    "SortStep " <> prettyPrint' t s <> (if descending then " descending" else " ascending") <> maybe "" (\k -> " by " <> prettyPrint' t k) key
 
 derive instance genericPureLetStep :: Generic PureLetStep _
 instance showPureLetStep :: Show PureLetStep where

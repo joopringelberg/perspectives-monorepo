@@ -25,6 +25,24 @@ import Test.Unit.Assert (assert)
 
 theSuite :: Free TestF Unit
 theSuite = suite "Perspectives.Parsing.Arc.Expression" do
+  test "Sorting applies to the whole filtered query" do
+    result <- runIndentParser "filter Participants with Active sorted descending by (binding >> Name)" step
+    case result of
+      Right (Unary (SortStep _ _ (Binary (BinaryStep { operator: Filter _ })) true (Just (Binary (BinaryStep { operator: Compose _ }))))) -> pure unit
+      _ -> assert ("Expected filtered roles sorted by a property query, got " <> show result) false
+
+  test "Sorting values defaults to ascending" do
+    result <- runIndentParser "Names sorted" step
+    case result of
+      Right (Unary (SortStep _ _ (Simple (ArcIdentifier _ "Names")) false Nothing)) -> pure unit
+      _ -> assert ("Expected ascending value sort, got " <> show result) false
+
+  test "Parenthesized role sorting can be followed by navigation" do
+    result <- runIndentParser "(Participants sorted by Name) >> binding" step
+    case result of
+      Right (Binary (BinaryStep { operator: Compose _, left: Unary (SortStep _ _ _ false (Just _)) })) -> pure unit
+      _ -> assert ("Expected navigation after role sorting, got " <> show result) false
+
   test "Difference binds less tightly than navigation" do
     result <- runIndentParser "RoleA difference RoleB >> binding" step
     case result of

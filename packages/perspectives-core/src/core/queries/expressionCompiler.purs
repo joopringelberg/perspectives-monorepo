@@ -787,6 +787,36 @@ warnPhaseThree e = lift2 do
   addWarning { message: rendered, error: "", externalRoleId: "", contextName: "" }
 
 compileUnaryStep :: Domain -> UnaryStep -> FD
+compileUnaryStep currentDomain (SortStep start end sourceStep descending keyStep) = do
+  source <- compileStep currentDomain sourceStep
+  case range source, keyStep of
+    VDOM valueRange _, Nothing -> do
+      ensureSortable valueRange
+      pure $ UQD currentDomain (QF.SortF descending) source (range source) (functional source) (mandatory source)
+    RDOM _, Just key -> do
+      keyQuery <- compileStep (range source) key
+      if pessimistic $ functional keyQuery then pure unit
+      else throwError $ NotFunctional (startOf key) (endOf key) key
+      case range keyQuery of
+        VDOM valueRange _ -> do
+          ensureSortable valueRange
+          pure $ BQD currentDomain (QF.SortF descending) source keyQuery (range source) (functional source) (mandatory source)
+        _ -> throwError $ Custom "The sort key must be a property value."
+    RDOM _, Nothing -> throwError $ Custom "A role query requires a sort key introduced by 'by'."
+    VDOM _ _, Just _ -> throwError $ Custom "A property query cannot specify a sort key."
+    _, _ -> throwError $ Custom "Only role or property queries can be sorted."
+  where
+  ensureSortable :: Range -> PhaseThree Unit
+  ensureSortable valueRange = case valueRange of
+    PString -> pure unit
+    PNumber -> pure unit
+    PBool -> pure unit
+    PDate -> pure unit
+    PDateTime -> pure unit
+    PTime -> pure unit
+    PEmail -> pure unit
+    PDuration _ -> pure unit
+    _ -> throwError $ Custom ("Cannot sort values of range " <> show valueRange <> ".")
 compileUnaryStep currentDomain (LogicalNot pos s) = do
   -- First compile s. Then check that the resulting QueryFunctionDescription is a (VDOM PBool _) range value.
   descriptionOfs <- compileStep currentDomain s

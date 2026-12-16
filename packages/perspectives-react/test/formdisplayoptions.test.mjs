@@ -25,7 +25,10 @@ function loadForm() {
     './roleinstance.js': component('RoleInstance'),
     './smartfieldcontrolgroup.js': component('SmartFieldControlGroup'),
     './formcontrols.js': component('FormControls'),
-    './utilities': { orderPropertiesByPerspective: perspective => Object.values(perspective.properties) },
+    './utilities': {
+      orderPropertiesByPerspective: perspective => Object.values(perspective.properties),
+      orderedRoleInstances: perspective => Object.values(perspective.roleInstances)
+    },
     'react-bootstrap': { Card: 'Card', Form: 'Form' },
     './userMessaging.js': {},
     'i18next': {},

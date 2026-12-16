@@ -65,6 +65,7 @@
 * <<keyword-selfonly,selfonly (perspective)>>
 * <<keyword-selfonly-property,selfonly (property)>>
 * <<keyword-specialisesRoleType,specialisesRoleType>>
+* <<keyword-sorted,sorted, ascending, descending, by>>
 * <<concept-screen,screen>>
 * <<keyword-columnWeight,columnWeight>>
 * <<keyword-norolecard,norolecard>>

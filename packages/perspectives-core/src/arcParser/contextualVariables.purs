@@ -55,6 +55,8 @@ stepContainsVariableReference varName (Unary (Exists _ s)) = stepContainsVariabl
 stepContainsVariableReference varName (Unary (FilledBy _ s)) = stepContainsVariableReference varName s
 stepContainsVariableReference varName (Unary (Fills _ s)) = stepContainsVariableReference varName s
 stepContainsVariableReference varName (Unary (Available _ s)) = stepContainsVariableReference varName s
+stepContainsVariableReference varName (Unary (SortStep _ _ s _ key)) =
+  stepContainsVariableReference varName s || maybe false (stepContainsVariableReference varName) key
 
 stepContainsVariableReference varName (PureLet (PureLetStep { bindings, body })) = stepContainsVariableReference varName body ||
   ala Disj foldMap

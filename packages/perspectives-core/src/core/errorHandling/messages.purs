@@ -302,9 +302,9 @@ instance showPerspectivesError :: Show PerspectivesError where
     <> "' is functional or there is no other user role that can change the property. In both cases `authoronly` is more appropriate."
   show (PrivatePropertyInPerspectiveFilter role position (EnumeratedPropertyType property)) =
     "(PrivatePropertyInPerspectiveFilter) The perspective of " <> show role <> " at " <> show position
-      <> " filters on private property '"
+      <> " filters or sorts on private property '"
       <> property
-      <> "'; its selection could reveal the property."
+      <> "'; its selection or order could reveal the property."
   show (UncompiledPerspectiveFilterDependency role position dependency) =
     "(UncompiledPerspectiveFilterDependency) Cannot check the perspective of " <> show role <> " at " <> show position
       <> " because the calculation of '"

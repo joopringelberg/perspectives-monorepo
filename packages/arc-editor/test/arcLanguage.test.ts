@@ -34,8 +34,8 @@ test("ARC tokens are classified", () => {
   assert.equal(firstToken("markdown <### Title"), "keyword.perspective");
 });
 
-test("set operators are operator keywords, not identifier prefixes", () => {
-  for (const operator of ["union", "intersection", "difference"]) {
+test("set and sorting operators are operator keywords, not identifier prefixes", () => {
+  for (const operator of ["union", "intersection", "difference", "sorted", "ascending", "descending", "by"]) {
     assert.equal(firstToken(`${operator} OtherRole`), "keyword.operator");
     assert.equal(firstToken(`${operator}Count`), "identifier");
   }

@@ -5,6 +5,13 @@ import { runInNewContext } from 'node:vm';
 import React from 'react';
 import ts from 'typescript';
 
+const utilitiesSource = readFileSync(new URL('../src/utilities.ts', import.meta.url), 'utf8');
+const utilitiesCode = ts.transpileModule(utilitiesSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS }
+}).outputText;
+const utilities = {};
+runInNewContext(utilitiesCode, { exports: utilities });
+
 function loadTable() {
   const source = readFileSync(new URL('../src/perspectivetable.tsx', import.meta.url), 'utf8');
   const code = ts.transpileModule(source, {
@@ -22,9 +29,7 @@ function loadTable() {
     './adorningComponentWrapper': {},
     './reactcontexts': {},
     './tableItemContextMenu': component('TableItemContextMenu'),
-    './utilities': {
-      orderPropertiesByPerspective: p => p.propertyOrder.map(id => p.properties[id]).filter(Boolean)
-    }
+    './utilities': utilities
   };
   const exports = {};
   runInNewContext(code, {
@@ -85,4 +90,27 @@ test('weights do not activate fixed layout when no visible column specifies one'
 
 test('a single weighted column occupies the full table width', () => {
   assert.deepEqual(columns(renderTable([constraint('Title', 3)], ['Title'])).map(col => col.props.style.width), ['100%']);
+});
+
+test('table rendering, initial selection and keyboard navigation follow query order', () => {
+  const instance = id => ({ roleId: id, propertyValues: {} });
+  const table = new PerspectiveTable({
+    perspective: {
+      id: 'table', roleInstances: { a: instance('a'), b: instance('b') },
+      roleInstanceOrder: ['b', 'a'], identifyingProperty: 'Title',
+      propertyOrder: ['Title'], properties: { Title: { id: 'Title', displayName: 'Title' } }
+    }
+  });
+  assert.equal(table.state.row, 'b');
+  table.getCardRepresentation = () => 'RoleCard';
+  const body = React.Children.toArray(table.constructTable().props.children).find(child => child.type === 'tbody');
+  assert.deepEqual(React.Children.toArray(body.props.children).map(row => row.props.roleinstance), ['b', 'a']);
+  table.setState = update => { table.state = { ...table.state, ...update }; };
+  table.handleKeyDown({ key: 'ArrowDown', target: null, preventDefault() {} });
+  assert.equal(table.state.row, 'a');
+});
+
+test('older perspectives without a role order retain their existing order', () => {
+  const instances = { a: { roleId: 'a' }, b: { roleId: 'b' } };
+  assert.deepEqual(Array.from(utilities.orderedRoleInstances({ roleInstances: instances }), role => role.roleId), ['a', 'b']);
 });

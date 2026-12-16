@@ -62,6 +62,7 @@ type SerialisedPerspective' =
   -- If the object of the perspective is outside the context of the user role, this is the context of that object.
   , contextIdToAddRoleInstanceTo :: Maybe ContextInstance
   , roleInstances :: Object RoleInstanceWithProperties
+  , roleInstanceOrder :: Array String
   ----
   ---- State dependent properties
   ----
