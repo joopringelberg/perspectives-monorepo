@@ -46,6 +46,7 @@ function load(filename) {
   return exports;
 }
 
+modules['./perspectivesComponent'] = load('perspectivesComponent.tsx');
 modules['./smartfieldcontrol.js'] = load('smartfieldcontrol.tsx');
 const cellModule = load('tablecell.tsx');
 modules['./tablecell.js'] = cellModule;
@@ -113,4 +114,84 @@ test('table fields without line constraints retain their single-line controls', 
     assert.equal(control.as, 'input');
     assert.equal(control.rows, undefined);
   }
+});
+
+function synchronousState(component) {
+  component.setState = (change, callback) => {
+    Object.assign(component.state, change);
+    callback?.();
+  };
+}
+
+test('a created row is selected when its subscription arrives, even if the response arrived first', () => {
+  const perspective = {
+    id: 'table', identifyingProperty: 'Title', verbs: [],
+    properties: { Title: { id: 'Title' } }, roleInstances: {}
+  };
+  const table = new PerspectiveTable({ perspective });
+  synchronousState(table);
+  table.state.pendingCreatedRow = 'new-row';
+  assert.notEqual(table.render(), null);
+  table.componentDidUpdate({ perspective });
+  assert.equal(table.state.pendingCreatedRow, 'new-row');
+  perspective.roleInstances['new-row'] = { roleId: 'new-row', propertyValues: {} };
+  table.componentDidUpdate({ perspective });
+  assert.equal(table.state.row, 'new-row');
+  assert.equal(table.state.column, 'Title');
+  assert.equal(table.state.editCreatedRow, 'new-row');
+  assert.equal(table.state.pendingCreatedRow, undefined);
+  assert.notEqual(table.render(), null);
+  table.state.editCreatedRow = undefined;
+  assert.notEqual(table.render(), null);
+});
+
+test('Alt+Insert and Command+Option+N activate the table add control without intercepting other keys', () => {
+  const table = new PerspectiveTable({ perspective: {
+    properties: { Title: { id: 'Title' } }, identifyingProperty: 'Title', roleInstances: {}
+  } });
+  let clicks = 0, prevented = 0;
+  table.addControl.current = { querySelector: () => ({ click: () => clicks++ }) };
+  const event = {
+    key: 'Insert', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false,
+    preventDefault: () => prevented++, stopPropagation() {}
+  };
+  table.handleKeyDown(event);
+  assert.equal(clicks, 1);
+  assert.equal(prevented, 1);
+  table.handleKeyDown({ ...event, key: 'Dead', code: 'KeyN', metaKey: true });
+  assert.equal(clicks, 2);
+  assert.equal(prevented, 2);
+  table.handleKeyDown({ ...event, altKey: false, ctrlKey: true, target: null });
+  table.handleKeyDown({ ...event, key: 'n', code: 'KeyN', metaKey: true, shiftKey: true, target: null });
+  assert.equal(clicks, 2);
+});
+
+test('new editable card enters edit mode and Enter restores focus to the selected cell', () => {
+  const cell = new cellModule.default({
+    propertyname: 'Title', iscard: true, isselected: true, editOnMount: true,
+    serialisedProperty: { id: 'Title', range: 'PString' },
+    propertyValues: { values: [], propertyVerbs: ['Consult', 'SetPropertyValue'] },
+    perspective: { verbs: [], possibleFillers: [] }
+  });
+  synchronousState(cell);
+  let focused = 0;
+  cell.setFocus = () => focused++;
+  cell.componentDidMount();
+  assert.equal(cell.state.editable, true);
+  cell.handleKeyDown({ key: 'Enter' });
+  assert.equal(cell.state.editable, false);
+  assert.equal(focused, 1);
+});
+
+test('new consult-only cards do not enter edit mode', () => {
+  const cell = new cellModule.default({
+    iscard: true, isselected: true, editOnMount: true,
+    serialisedProperty: { id: 'Title', range: 'PString' },
+    propertyValues: { values: [], propertyVerbs: ['Consult'] },
+    perspective: { verbs: [], possibleFillers: [] }
+  });
+  synchronousState(cell);
+  cell.setFocus = () => {};
+  cell.componentDidMount();
+  assert.equal(cell.state.editable, false);
 });

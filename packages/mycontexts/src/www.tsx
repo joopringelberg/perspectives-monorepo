@@ -36,6 +36,7 @@ import ConversationEditor from './conversationEditor';
 import { HelpModeContext, type HelpActivation, type HelpTarget } from './helpTypes';
 import FindContext from './findContext';
 import { summarizeProvenanceWarnings } from './warningNotifications';
+import ThemeSelector from './themeSelector';
 
 const mycontextStartPage = __STARTPAGE__ as RoleInstanceT; 
 
@@ -53,6 +54,7 @@ interface WWWComponentState {
   showNotifications: boolean;
   showFindContext: boolean;
   showPendingTransactions: boolean;
+  showThemeSelector: boolean;
   leftPanelContent: 'about' | 'me' | 'settings' | 'apps' | 'myroles' | false;
   activeSection: Section;
   systemIdentifier: ContextInstanceT;
@@ -114,6 +116,7 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
       , showNotifications: false
       , showFindContext: false
       , showPendingTransactions: false
+      , showThemeSelector: false
       , leftPanelContent: false
       , activeSection: 'what' 
       , systemIdentifier: '' as ContextInstanceT
@@ -934,6 +937,7 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
         <NavDropdown.Item onClick={() => component.setState({leftPanelContent: 'apps'})}>Apps</NavDropdown.Item>
         <NavDropdown.Item onClick={() => component.setState({showFindContext: true})}>{i18next.t("findContext_menu", {ns: 'mycontexts'})}</NavDropdown.Item>
         <NavDropdown.Item onClick={() => component.setState({leftPanelContent: 'settings'})}>Settings</NavDropdown.Item>
+        <NavDropdown.Item onClick={() => component.setState({showThemeSelector: true})}>{i18next.t('theme_title', { ns: 'mycontexts' })}</NavDropdown.Item>
         <NavDropdown.Item onClick={() => component.setState({showPendingTransactions: true, leftPanelContent: false})}>{i18next.t("pendingTransactions_title", {ns: 'mycontexts'})}</NavDropdown.Item>
         { component.state.openContext ? <NavDropdown.Item onClick={ () => component.setState( {leftPanelContent: 'myroles'} ) }>{ i18next.t("www_myroles", {ns: 'mycontexts'}) }</NavDropdown.Item> : null }
       </NavDropdown>
@@ -1545,6 +1549,10 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
               { this.state.openContext ? this.state.isSmallScreen ? this.renderMobile() : this.renderDesktop() : null }
               {this.notificationsAndClipboard()}
               {this.leftPanel()}
+              {this.state.showThemeSelector ? <ThemeSelector
+                onClose={() => this.setState({showThemeSelector: false})}
+                onThemeChanged={this.checkScreenSize}
+              /> : null}
               {this.state.showPendingTransactions ? (
                 <Modal
                   show

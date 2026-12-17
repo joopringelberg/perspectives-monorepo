@@ -65,6 +65,7 @@ export interface BehaviourComponentProps {
 export interface BehaviourComponent extends React.Component<BehaviourComponentProps> {
   context: PSRolType;
   addedBehaviour: string[];
+  requestRemovalConfirmation: (message: string, remove: () => Promise<void>) => void;
 }
 
 // All the functions that add a behaviour have type BehaviourAdder.
@@ -350,14 +351,20 @@ export const addRemoveFiller : BehaviourAdder = (domEl, component) => {
 // REMOVE ROLE FROM CONTEXT
 ////////////////////////////////////////
 // Makes the Card draggable, so it can be dropped in the Trash.
-// Adds keydown behaviour for shift-delete.
+// Adds keydown behaviour for Backspace.
 export const addRemoveRoleFromContext : BehaviourAdder = (domEl, component) => {
   function handleKeyDown(event: KeyboardEvent) {
     switch (event.key) {
       case 'Backspace':
+        if (event.shiftKey && component.addedBehaviour.includes("removeFiller")) return;
         event.preventDefault();
         event.stopPropagation();
-        component.context.removerol();
+        if (!event.repeat) {
+          component.requestRemovalConfirmation(
+            i18next.t("swipe_remove_role_confirm", { ns: "preact" }),
+            component.context.removerol
+          );
+        }
     }
   }
 
@@ -394,14 +401,20 @@ export const addRemoveRoleFromContext : BehaviourAdder = (domEl, component) => {
 ////////////////////////////////////////
 
 // Makes the Card draggable, so it can be dropped in the Trash.
-// Adds keydown behaviour for shift-delete.
+// Adds keydown behaviour for Backspace.
 export const addRemoveContext : BehaviourAdder = (domEl, component) => {
   function handleKeyDown(event: KeyboardEvent) {
     switch (event.key) {
       case "Backspace": // Backspace
+        if (event.shiftKey && component.addedBehaviour.includes("removeFiller")) return;
         event.preventDefault();
         event.stopPropagation();
-        component.context.removecontext();
+        if (!event.repeat) {
+          component.requestRemovalConfirmation(
+            i18next.t("swipe_remove_context_confirm", { ns: "preact" }),
+            component.context.removecontext
+          );
+        }
     }
   }
 

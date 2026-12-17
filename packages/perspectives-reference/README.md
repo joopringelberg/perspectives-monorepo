@@ -27,6 +27,7 @@ From the monorepo root:
 pnpm --filter perspectives-reference... build
 pnpm --filter perspectives-reference test
 pnpm --filter perspectives-reference build:pdf
+pnpm --filter perspectives-reference build:sources
 ```
 
 The trailing `...` builds the workspace dependency `perspectives-highlightjs`
@@ -40,6 +41,10 @@ is written to `output-pdf/overview.pdf`. All AsciiDoc includes, images and the
 Colony stylesheet are contained in this package. The HTML build bundles
 highlight.js and the workspace ARC language definition locally; it does not
 load syntax-highlighting scripts from a CDN. Build warnings fail the command.
+
+The source archive is written to `output-sources/perspectives-reference-sources.zip`.
+It contains the AsciiDoc files, images and stylesheets, and requires the `zip`
+command.
 
 Edit [overview.adoc](overview.adoc) to change the chapter structure, and the
 included `.adoc` files for the text. Assets live in [images](images),

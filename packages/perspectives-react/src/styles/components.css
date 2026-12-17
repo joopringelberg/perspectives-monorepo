@@ -19,6 +19,11 @@
   overflow-x: auto;
 }
 
+.table-cell-viewing input[readonly],
+.table-cell-viewing textarea[readonly] {
+  caret-color: transparent;
+}
+
 /* Ensure placeholders have good contrast */
 ::placeholder {
   color: var(--bs-input-placeholder-color) !important;

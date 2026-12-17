@@ -1,0 +1,877 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Equans</title>
+<style>
+:root {
+  --fs-base: 12.5px; --fs-table: 12px; --fs-small: 10.5px; --fs-head: 11px; --fs-title: 15.5px;
+  --gap: 6px; --pad: 7px; --cell: 3px; --radius: 5px;
+  --primary: #14532D; --primary-light: #E7EFE6;
+  --border: #CBD5E1; --muted: #64748B; --bg: #F8FAFC; --surface: #FFFFFF; --text: #1E293B;
+  --success: #3F6B4F; --warning: #B45309; --error: #B91C1C; --accent: var(--primary);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { font: var(--fs-base)/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); display: flex; flex-direction: column; overflow-x: hidden; }
+button, input, select { font: inherit; }
+button { cursor: pointer; }
+
+#titlebar { background: var(--primary); color: var(--surface); text-align: center; font-size: var(--fs-title); font-weight: 600; padding: 9px var(--pad); min-height: 56px; box-sizing: border-box; }
+@media (min-width: 701px) {
+  #titlebar { min-height: 0; }
+}
+#breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px var(--gap); background: var(--surface); border-bottom: 1px solid var(--border); font-size: var(--fs-small); }
+#breadcrumb button { border: 0; background: none; color: var(--accent); padding: 2px 4px; border-radius: 3px; }
+#breadcrumb button:hover { background: var(--primary-light); }
+#breadcrumb button[aria-current="page"] { color: var(--text); font-weight: 600; cursor: default; }
+#breadcrumb .sep { color: var(--muted); }
+
+#tabbar { display: none; background: var(--surface); border-bottom: 1px solid var(--border); }
+#tabbar button { flex: 1; min-height: 44px; border: 0; background: none; font-weight: 600; border-bottom: 3px solid transparent; }
+#tabbar button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); }
+
+#columns { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 2fr 1fr; gap: var(--gap); padding: var(--gap); }
+.col { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.col > h2 { margin: 0; padding: 5px; text-align: center; font-size: var(--fs-head); letter-spacing: .08em; text-transform: uppercase; background: var(--primary-light); border-bottom: 1px solid var(--border); border-radius: var(--radius) var(--radius) 0 0; }
+.col > .body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--pad); }
+.split { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.split > .top { flex: 2 1 0; min-height: 0; overflow-y: auto; padding: var(--pad); }
+.split > .bottom { flex: 3 1 0; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+.subhead { text-align: center; font-size: var(--fs-head); color: var(--muted); padding: 3px; font-weight: 600; }
+.bottom > .scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--pad) var(--pad); }
+
+/* WIE */
+.role { width: 100%; text-align: left; display: block; border: 1px solid var(--border); background: var(--surface); border-radius: var(--radius); padding: 4px 6px; margin-bottom: var(--gap); min-height: 28px; }
+.role:hover { background: var(--primary-light); }
+.role[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.role .rn { font-weight: 600; }
+.role .rm { font-size: var(--fs-small); opacity: .85; }
+#chatLog { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--pad); display: flex; flex-direction: column; gap: 4px; }
+.msg { max-width: 88%; display: flex; align-items: flex-start; gap: 5px; padding: 3px 6px; border-radius: 6px; background: var(--bg); align-self: flex-start; overflow-wrap: anywhere; }
+.msg.mine { align-self: flex-end; background: var(--accent); color: var(--surface); }
+.msg .faceWrap { flex: none; line-height: 0; }
+.msg .face { width: 24px; height: 24px; display: block; }
+.msg .txt { min-width: 0; }
+.msg .meta { font-size: var(--fs-small); opacity: .8; }
+#chatForm { display: flex; gap: 4px; padding: var(--pad); }
+#chatInput { flex: 1; min-width: 0; height: 26px; border: 1px solid var(--border); border-radius: 4px; padding: 0 6px; }
+#chatForm button { height: 26px; border: 0; background: var(--accent); color: var(--surface); border-radius: 4px; padding: 0 8px; }
+
+/* WAT */
+.card { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--pad); margin-bottom: var(--gap); background: var(--surface); }
+.card h3 { margin: 0 0 4px; font-size: var(--fs-base); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.card h4 { margin: 6px 0 3px; font-size: var(--fs-table); color: var(--muted); }
+.tag { font-size: var(--fs-small); font-weight: 400; color: var(--muted); border: 1px solid var(--border); border-radius: 10px; padding: 0 6px; }
+.hint { font-size: var(--fs-small); color: var(--muted); font-style: italic; margin: 3px 0 0; }
+.nested { margin-top: 6px; padding: 5px; background: var(--bg); border: 1px dashed var(--border); border-radius: var(--radius); }
+.scrollx { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: var(--fs-table); }
+th, td { padding: var(--cell) 4px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+th { font-size: var(--fs-small); color: var(--muted); font-weight: 600; white-space: nowrap; }
+tr[data-sel="true"] td { background: var(--primary-light); }
+tr.selectable { cursor: pointer; }
+td input[type=text], td input[type=number], td input[type=date], td select, .form input[type=text], .form input[type=number], .form input[type=date], .form select { width: 100%; min-width: 80px; height: 24px; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; background: var(--surface); }
+.form { display: grid; grid-template-columns: max-content 1fr; gap: 4px 8px; align-items: center; }
+.form label { font-size: var(--fs-table); color: var(--muted); }
+.ro { padding: 2px 0; }
+.btn { min-height: 24px; border: 1px solid var(--accent); background: var(--surface); color: var(--accent); border-radius: 4px; padding: 0 8px; margin: 4px 4px 0 0; }
+.btn:hover { background: var(--primary-light); }
+.btn.primary { background: var(--accent); color: var(--surface); }
+.btn.del { border-color: var(--error); color: var(--error); padding: 0 6px; margin: 0; }
+.actionbar { margin-bottom: var(--gap); }
+
+/* WAAR */
+.nav { display: block; width: 100%; text-align: left; min-height: 26px; border: 0; background: none; color: var(--accent); padding: 3px 4px; border-radius: 4px; }
+.nav:hover { background: var(--primary-light); }
+.ghead { font-size: var(--fs-small); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 6px 0 2px; }
+#struct { width: 100%; max-width: 290px; display: block; }
+#struct g.node { cursor: pointer; }
+#struct g.node:focus { outline: none; }
+#struct g.node:focus rect.box, #struct g.node:hover rect.box { fill: var(--tint); }
+#struct g.node.cur:hover rect.box, #struct g.node.cur:focus rect.box { fill: var(--accent-c); }
+
+@media (max-width: 700px) {
+  #tabbar { display: flex; position: sticky; top: 0; z-index: 5; }
+  #columns { display: block; padding: var(--gap); }
+  .col { display: none; height: calc(100vh - 150px); min-height: 300px; }
+  .col.active { display: flex; }
+  .role, .nav, .btn, .btn.del, #chatForm button { min-height: 44px; }
+  #chatInput { height: 44px; }
+  td input, td select { height: 36px !important; }
+  body { font-size: 12px; }
+}
+</style>
+</head>
+<body>
+<header id="titlebar" aria-live="polite"></header>
+<nav id="breadcrumb" aria-label="Broodkruimelpad"></nav>
+<div id="tabbar" role="tablist" aria-label="Kolommen">
+  <button role="tab" id="tab-wie" aria-controls="col-wie" aria-selected="false" data-tab="wie">Wie</button>
+  <button role="tab" id="tab-wat" aria-controls="col-wat" aria-selected="true" data-tab="wat">Wat</button>
+  <button role="tab" id="tab-waar" aria-controls="col-waar" aria-selected="false" data-tab="waar">Waar</button>
+</div>
+<main id="columns">
+  <section class="col" id="col-wie" role="tabpanel" aria-labelledby="tab-wie">
+    <h2>Wie</h2>
+    <div class="split">
+      <div class="top" id="roles"></div>
+      <div class="bottom">
+        <div class="subhead">Chat</div>
+        <div id="chatLog" aria-live="polite"></div>
+        <form id="chatForm" autocomplete="off">
+          <input id="chatInput" type="text" aria-label="Bericht">
+          <button type="submit">Verstuur</button>
+        </form>
+      </div>
+    </div>
+  </section>
+  <section class="col" id="col-wat" role="tabpanel" aria-labelledby="tab-wat">
+    <h2>Wat</h2>
+    <div class="body" id="what"></div>
+  </section>
+  <section class="col" id="col-waar" role="tabpanel" aria-labelledby="tab-waar">
+    <h2>Waar</h2>
+    <div class="split">
+      <div class="top" id="nav"></div>
+      <div class="bottom">
+        <div class="subhead">Structuur</div>
+        <div class="scroll" id="structWrap"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+/* =====================================================================
+   MODEL (afgeleid uit Equans.arc) — contexten, rollen, perspectieven
+   ===================================================================== */
+const PERSON_PROPS = { FirstName: { type: 'String' }, LastName: { type: 'String' } };
+const CFR = ['Create', 'Fill', 'Remove'];
+const MODEL = {
+  root: 'EquansApp',
+  types: {
+    EquansApp: {
+      label: 'Equans', icon: '🏢',
+      external: {},
+      users: { CommercialEmployee: { me: true, mandatory: true, relational: false } },
+      contextRoles: { MarketSegments: { filledBy: 'MarketSegment', relational: true } },
+      things: {}, states: {},
+      perspectives: {
+        CommercialEmployee: [
+          { on: 'MarketSegments', props: ['MarketSegmentName', 'SegmentStatus', 'Region'], edit: true, only: ['CreateAndFill', 'Remove'] },
+          { on: 'MarketSegments', nested: 'CommercialEmployee', only: CFR }
+        ]
+      },
+      actions: { CommercialEmployee: [
+        { name: 'CreateMarketSegment', in: 'MarketSegments', type: 'MarketSegment', bindMe: 'CommercialEmployee' }
+      ] },
+      chat: [['CommercialEmployee', 'Welkom bij Equans. Hier houden we de marktsegmenten bij.'], ['CommercialEmployee', 'Nieuwe segmenten leg ik hier vast, bijvoorbeeld Healthcare of Datacenters.']]
+    },
+    MarketSegment: {
+      label: 'Market Segment', icon: '🌐',
+      external: {
+        MarketSegmentName: { type: 'String', mandatory: true, readable: true },
+        Description: { type: 'String' },
+        Region: { type: 'String' },
+        SegmentStatus: { type: 'String', enum: ['Active', 'Exploring', 'Paused'] },
+        AnnualRevenueTarget: { type: 'Number' },
+        StrategicFocus: { type: 'Boolean' }
+      },
+      users: { CommercialEmployee: { mandatory: true, relational: false } },
+      contextRoles: { Customers: { filledBy: 'Customer', relational: true } },
+      things: {}, states: {},
+      perspectives: {
+        CommercialEmployee: [
+          { on: 'External', props: ['MarketSegmentName', 'Description', 'Region', 'SegmentStatus', 'AnnualRevenueTarget', 'StrategicFocus'], edit: true },
+          { on: 'Customers', props: ['CustomerName', 'CustomerType', 'City'], edit: true, only: ['CreateAndFill', 'Remove'] },
+          { on: 'Customers', nested: 'CommercialEmployee', only: CFR }
+        ]
+      },
+      actions: { CommercialEmployee: [
+        { name: 'CreateCustomer', in: 'Customers', type: 'Customer', bindMe: 'CommercialEmployee' }
+      ] },
+      chat: [['CommercialEmployee', 'Nieuwe klanten in dit marktsegment leggen we hier vast.'], ['CommercialEmployee', 'Let op: key accounts bellen we elk kwartaal.']]
+    },
+    Customer: {
+      label: 'Customer', icon: '🏥',
+      external: {
+        CustomerName: { type: 'String', mandatory: true, readable: true },
+        CustomerNumber: { type: 'String' },
+        CustomerType: { type: 'String', enum: ['Public', 'Private', 'SemiPublic'] },
+        ContactPerson: { type: 'String' },
+        Email: { type: 'String' },
+        Phone: { type: 'String' },
+        City: { type: 'String' },
+        CustomerSince: { type: 'DateTime' },
+        KeyAccount: { type: 'Boolean' }
+      },
+      users: { CommercialEmployee: { mandatory: true, relational: false } },
+      contextRoles: { Opportunities: { filledBy: 'Opportunity', relational: true } },
+      things: {}, states: {},
+      perspectives: {
+        CommercialEmployee: [
+          { on: 'External', props: ['CustomerName', 'CustomerNumber', 'CustomerType', 'ContactPerson', 'Email', 'Phone', 'City', 'CustomerSince', 'KeyAccount'], edit: true },
+          { on: 'Opportunities', props: ['OpportunityName', 'BidDecision'], edit: true, only: ['CreateAndFill', 'Remove'] },
+          { on: 'Opportunities', nested: 'CommercialEmployee', only: CFR }
+        ]
+      },
+      actions: { CommercialEmployee: [
+        { name: 'CreateOpportunity', in: 'Opportunities', type: 'Opportunity', bindMe: 'CommercialEmployee', set: { BidDecision: 'Undecided' } }
+      ] },
+      chat: [['CommercialEmployee', 'De klant heeft interesse in een renovatie. Ik leg de opportunities vast.'], ['CommercialEmployee', 'Offerte volgt na het gesprek van volgende week.']]
+    },
+    Opportunity: {
+      label: 'Opportunity', icon: '💡',
+      external: {
+        OpportunityName: { type: 'String', mandatory: true, readable: true },
+        BidDecision: { type: 'String', enum: ['Undecided', 'Approved', 'Rejected'] }
+      },
+      users: { CommercialEmployee: { mandatory: true, relational: false } },
+      contextRoles: { Project: { filledBy: 'Project', relational: false } },
+      things: {},
+      states: { ReadyForProject: c => c.props.BidDecision === 'Approved' && c.roles.Project.length === 0 },
+      perspectives: {
+        CommercialEmployee: [
+          { on: 'External', props: ['OpportunityName', 'BidDecision'], edit: true },
+          { on: 'Project', props: ['ProjectName'] },
+          { on: 'Project', nested: 'ProjectLeader', props: ['FirstName', 'LastName'], only: CFR },
+          { on: 'Project', state: 'ReadyForProject', props: ['ProjectName'], edit: true, only: ['CreateAndFill'] },
+          { on: 'Project', nested: 'CommercialEmployee', state: 'ReadyForProject', only: CFR }
+        ]
+      },
+      actions: { CommercialEmployee: [
+        { name: 'CreateProject', in: 'Project', state: 'ReadyForProject', type: 'Project', bindMe: 'CommercialEmployee', createRoles: ['ProjectLeader'] }
+      ] },
+      chat: [['CommercialEmployee', 'Het Bid-NoBid-besluit leggen we hier vast. Bij Approved kan een project starten.'], ['CommercialEmployee', 'Zodra het besluit er is, maak ik het project aan.']]
+    },
+    Project: {
+      label: 'Project', icon: '📐',
+      external: { ProjectName: { type: 'String', mandatory: true, readable: true } },
+      users: {
+        CommercialEmployee: { mandatory: true, relational: false },
+        ProjectLeader: { mandatory: true, relational: false }
+      },
+      contextRoles: { WorkOrders: { filledBy: 'WorkOrder', relational: true } },
+      things: {}, states: {},
+      perspectives: {
+        CommercialEmployee: [
+          { on: 'External', props: ['ProjectName'], edit: true },
+          { on: 'ProjectLeader', props: ['FirstName', 'LastName'], only: CFR },
+          { on: 'WorkOrders', props: ['WorkOrderName', 'TechnicianType', 'Material', 'Location'] }
+        ],
+        ProjectLeader: [
+          { on: 'External', props: ['ProjectName'], edit: true },
+          { on: 'WorkOrders', props: ['WorkOrderName', 'TechnicianType', 'Material', 'Location'], edit: true, only: ['CreateAndFill', 'Remove'] },
+          { on: 'WorkOrders', nested: 'ProjectLeader', only: CFR },
+          { on: 'WorkOrders', nested: 'WorkPreparer', props: ['FirstName', 'LastName'], only: CFR },
+          { on: 'WorkOrders', nested: 'Technician', props: ['FirstName', 'LastName'], only: CFR }
+        ]
+      },
+      actions: { ProjectLeader: [
+        { name: 'CreateWorkOrder', in: 'WorkOrders', type: 'WorkOrder', bindMe: 'ProjectLeader', createRoles: ['WorkPreparer', 'Technician'] }
+      ] },
+      chat: [
+        ['ProjectLeader', 'Ik voer de regie over de werkorders van dit project.'],
+        ['CommercialEmployee', 'Top, laat het weten als de klant iets wil bijsturen.']
+      ]
+    },
+    WorkOrder: {
+      label: 'Work Order', icon: '🛠️',
+      external: {
+        WorkOrderName: { type: 'String', mandatory: true, readable: true },
+        TechnicianType: { type: 'String' },
+        Material: { type: 'String' },
+        Location: { type: 'String' }
+      },
+      users: {
+        ProjectLeader: { mandatory: true, relational: false },
+        WorkPreparer: { mandatory: false, relational: true },
+        Technician: { mandatory: false, relational: true }
+      },
+      contextRoles: { PurchaseRequests: { filledBy: 'PurchaseRequest', relational: true } },
+      things: {}, states: {},
+      perspectives: {
+        ProjectLeader: [
+          { on: 'External', props: ['WorkOrderName', 'TechnicianType', 'Material', 'Location'], edit: true },
+          { on: 'WorkPreparer', props: ['FirstName', 'LastName'], only: CFR },
+          { on: 'Technician', props: ['FirstName', 'LastName'], only: CFR },
+          { on: 'PurchaseRequests', props: ['RequestName', 'RequestedMaterial'] }
+        ],
+        WorkPreparer: [
+          { on: 'External', props: ['WorkOrderName', 'TechnicianType', 'Material', 'Location'], edit: true },
+          { on: 'PurchaseRequests', props: ['RequestName', 'RequestedMaterial'], edit: true, only: ['CreateAndFill'] },
+          { on: 'PurchaseRequests', nested: 'Requester', only: CFR },
+          { on: 'PurchaseRequests', nested: 'Purchaser', props: ['FirstName', 'LastName'], only: CFR }
+        ],
+        Technician: [
+          { on: 'External', props: ['WorkOrderName', 'TechnicianType', 'Material', 'Location'] },
+          { on: 'PurchaseRequests', props: ['RequestName', 'RequestedMaterial'], edit: true, only: ['CreateAndFill'] },
+          { on: 'PurchaseRequests', nested: 'Requester', only: CFR },
+          { on: 'PurchaseRequests', nested: 'Purchaser', props: ['FirstName', 'LastName'], only: CFR }
+        ]
+      },
+      actions: {
+        WorkPreparer: [{ name: 'CreatePurchaseRequest', in: 'PurchaseRequests', type: 'PurchaseRequest', bindMe: 'Requester', createRoles: ['Purchaser'] }],
+        Technician: [{ name: 'CreatePurchaseRequest', in: 'PurchaseRequests', type: 'PurchaseRequest', bindMe: 'Requester', createRoles: ['Purchaser'] }]
+      },
+      chat: [
+        ['WorkPreparer', 'Locatie en materiaal staan klaar. Ik vraag de filters aan bij Inkoop.'],
+        ['Technician', 'Ik ben morgenochtend op locatie.'],
+        ['ProjectLeader', 'Prima, houd me op de hoogte.']
+      ]
+    },
+    PurchaseRequest: {
+      label: 'Purchase Request', icon: '🧾',
+      external: {
+        RequestName: { type: 'String', mandatory: true, readable: true },
+        RequestedMaterial: { type: 'String' }
+      },
+      users: {
+        Requester: { mandatory: true, relational: false },
+        Purchaser: { mandatory: true, relational: false }
+      },
+      contextRoles: {},
+      things: {
+        Orders: { relational: true, props: {
+          OrderName: { type: 'String', mandatory: true, readable: true },
+          Supplier: { type: 'String' }
+        } }
+      },
+      states: {},
+      perspectives: {
+        Requester: [
+          { on: 'External', props: ['RequestName', 'RequestedMaterial'], edit: true },
+          { on: 'Purchaser', props: ['FirstName', 'LastName'], only: CFR },
+          { on: 'Orders', props: ['OrderName', 'Supplier'] }
+        ],
+        Purchaser: [
+          { on: 'External', props: ['RequestName', 'RequestedMaterial'] },
+          { on: 'Orders', props: ['OrderName', 'Supplier'], edit: true, only: ['Create', 'Remove'] }
+        ]
+      },
+      actions: {},
+      chat: [
+        ['Requester', 'Graag bestellen: 12 HEPA-filters H14.'],
+        ['Purchaser', 'Ontvangen, ik plaats de bestelling bij de leverancier.']
+      ]
+    }
+  }
+};
+
+/* =====================================================================
+   VOORBEELDDATA — alles in één object, vrij aan te passen
+   ===================================================================== */
+const D = { persons: {}, ctx: {}, chat: {} };
+let seq = 0;
+const uid = p => p + (++seq);
+const Person = (FirstName, LastName) => { const id = uid('p'); D.persons[id] = { FirstName, LastName }; return id; };
+
+function mk(type, props, roles) {
+  const T = MODEL.types[type], id = uid('c');
+  const c = { id, type, props: props || {}, roles: {} };
+  [T.users, T.contextRoles, T.things].forEach(g => Object.keys(g).forEach(r => c.roles[r] = []));
+  for (const [r, v] of Object.entries(roles || {})) {
+    if (T.users[r]) c.roles[r] = v.map(p => ({ id: uid('r'), person: p }));
+    else if (T.contextRoles[r]) c.roles[r] = v.map(x => ({ id: uid('r'), ctx: x }));
+    else c.roles[r] = v.map(pr => ({ id: uid('r'), props: pr }));
+  }
+  D.ctx[id] = c;
+  return id;
+}
+
+(function seed() {
+  const anna = Person('Anna', 'Jansen'), daan = Person('Daan', 'Mulder');
+  const pieter = Person('Pieter', 'Bakker'), fatima = Person('Fatima', 'Yilmaz');
+  const sanne = Person('Sanne', 'Visser'), jeroen = Person('Jeroen', 'Peters');
+  const mohamed = Person('Mohamed', 'El Amrani'), lars = Person('Lars', 'de Groot');
+  const ingrid = Person('Ingrid', 'Smit');
+
+  const pr1 = mk('PurchaseRequest', { RequestName: 'ATB-001 Luchtfilters', RequestedMaterial: '12x HEPA-filter H14' },
+    { Requester: [sanne], Purchaser: [ingrid], Orders: [{ OrderName: 'Bestelling 4711', Supplier: 'Technische Unie' }] });
+  const pr2 = mk('PurchaseRequest', { RequestName: 'ATB-002 Kabelgoten', RequestedMaterial: '40 m kabelgoot 200 mm' },
+    { Requester: [lars], Purchaser: [ingrid], Orders: [{ OrderName: 'Bestelling 4712', Supplier: 'Rexel' }] });
+  const wo1 = mk('WorkOrder', { WorkOrderName: 'WO-001 Luchtbehandeling OK-3', TechnicianType: 'Monteur luchtbehandeling', Material: 'HEPA-filters, flexibele kanalen', Location: 'OK-complex, bouwdeel B, 2e verdieping' },
+    { ProjectLeader: [pieter], WorkPreparer: [sanne], Technician: [mohamed, lars], PurchaseRequests: [pr1, pr2] });
+  const pr3 = mk('PurchaseRequest', { RequestName: 'ATB-003 Armaturen', RequestedMaterial: '24x LED-armatuur 60x60' },
+    { Requester: [jeroen], Purchaser: [ingrid], Orders: [] });
+  const wo2 = mk('WorkOrder', { WorkOrderName: 'WO-002 Elektrische installatie OK-3', TechnicianType: 'Monteur elektrotechniek', Material: 'Kabelgoten, groepenkast', Location: 'OK-complex, bouwdeel B, 2e verdieping' },
+    { ProjectLeader: [pieter], WorkPreparer: [jeroen], Technician: [lars], PurchaseRequests: [pr3] });
+  const wo3 = mk('WorkOrder', { WorkOrderName: 'WO-003 Brandmeldinstallatie OK-3', TechnicianType: 'Monteur beveiliging', Material: 'Rookmelders, centrale', Location: 'OK-complex, bouwdeel A, begane grond' },
+    { ProjectLeader: [pieter], WorkPreparer: [sanne], Technician: [mohamed], PurchaseRequests: [] });
+  const project = mk('Project', { ProjectName: 'Renovatie OK-complex' },
+    { CommercialEmployee: [anna], ProjectLeader: [pieter], WorkOrders: [wo1, wo2, wo3] });
+
+  const op1 = mk('Opportunity', { OpportunityName: 'Renovatie OK-complex', BidDecision: 'Approved' }, { CommercialEmployee: [anna], Project: [project] });
+  const op2 = mk('Opportunity', { OpportunityName: 'Vervanging luchtbehandeling', BidDecision: 'Undecided' }, { CommercialEmployee: [anna] });
+  const op3 = mk('Opportunity', { OpportunityName: 'Nieuwe brandmeldinstallatie', BidDecision: 'Approved' }, { CommercialEmployee: [anna] });
+  const op4 = mk('Opportunity', { OpportunityName: 'Onderhoudscontract koeling', BidDecision: 'Rejected' }, { CommercialEmployee: [daan] });
+  const op5 = mk('Opportunity', { OpportunityName: 'Energiebesparing locatie Breda', BidDecision: 'Undecided' }, { CommercialEmployee: [daan] });
+  const op6 = mk('Opportunity', { OpportunityName: 'Warmteterugwinning', BidDecision: 'Undecided' }, { CommercialEmployee: [anna] });
+
+  const op7 = mk('Opportunity', { OpportunityName: 'Uitbreiding koelinstallatie', BidDecision: 'Undecided' }, { CommercialEmployee: [daan] });
+  const op8 = mk('Opportunity', { OpportunityName: 'Procesverwarming hal 3', BidDecision: 'Approved' }, { CommercialEmployee: [anna] });
+  const op9 = mk('Opportunity', { OpportunityName: 'Koeling serverhal 2', BidDecision: 'Undecided' }, { CommercialEmployee: [anna] });
+  const op10 = mk('Opportunity', { OpportunityName: 'Noodstroomvoorziening', BidDecision: 'Approved' }, { CommercialEmployee: [anna] });
+  const op11 = mk('Opportunity', { OpportunityName: 'Onderhoud stoomketels', BidDecision: 'Undecided' }, { CommercialEmployee: [daan] });
+  const op12 = mk('Opportunity', { OpportunityName: 'Brandblusinstallatie datacentrum', BidDecision: 'Rejected' }, { CommercialEmployee: [anna] });
+  const cu1 = mk('Customer', { CustomerName: 'Ziekenhuis Noordwest', CustomerNumber: 'K-1001', CustomerType: 'Public', ContactPerson: 'Mevr. J. de Vries', Email: 'j.devries@noordwest.example', Phone: '020-5551001', City: 'Alkmaar', CustomerSince: '2019-03-01', KeyAccount: true }, { CommercialEmployee: [anna], Opportunities: [op1, op2, op3, op4] });
+  const cu2 = mk('Customer', { CustomerName: 'Zorggroep Zuid', CustomerNumber: 'K-1002', CustomerType: 'SemiPublic', ContactPerson: 'Dhr. P. Janssen', Email: 'p.janssen@zorggroepzuid.example', Phone: '040-5551002', City: 'Eindhoven', CustomerSince: '2021-09-15', KeyAccount: false }, { CommercialEmployee: [daan], Opportunities: [op5, op7] });
+  const cu3 = mk('Customer', { CustomerName: 'Brouwerij De Kroon', CustomerNumber: 'K-2001', CustomerType: 'Private', ContactPerson: 'Dhr. T. Bakker', Email: 't.bakker@dekroon.example', Phone: '013-5552001', City: 'Tilburg', CustomerSince: '2020-06-10', KeyAccount: true }, { CommercialEmployee: [anna], Opportunities: [op6, op8] });
+  const cu4 = mk('Customer', { CustomerName: 'DataHub Amsterdam', CustomerNumber: 'K-3001', CustomerType: 'Private', ContactPerson: 'Mevr. S. Visser', Email: 's.visser@datahub.example', Phone: '020-5553001', City: 'Amsterdam', CustomerSince: '2023-01-20', KeyAccount: false }, { CommercialEmployee: [anna], Opportunities: [op9, op10] });
+  const cu5 = mk('Customer', { CustomerName: 'Staalbedrijf Hoogland', CustomerNumber: 'K-2002', CustomerType: 'Private', ContactPerson: 'Mevr. R. Hoogland', Email: 'r.hoogland@staalhoogland.example', Phone: '010-5552002', City: 'Rotterdam', CustomerSince: '2022-02-08', KeyAccount: false }, { CommercialEmployee: [daan], Opportunities: [op11] });
+  const cu6 = mk('Customer', { CustomerName: 'ColoCenter Rotterdam', CustomerNumber: 'K-3002', CustomerType: 'Private', ContactPerson: 'Dhr. M. de Boer', Email: 'm.deboer@colocenter.example', Phone: '010-5553002', City: 'Rotterdam', CustomerSince: '2024-05-13', KeyAccount: true }, { CommercialEmployee: [anna], Opportunities: [op12] });
+
+  const s1 = mk('MarketSegment', { MarketSegmentName: 'Healthcare', Description: 'Ziekenhuizen en zorginstellingen: installaties, klimaat en onderhoud.', Region: 'Nederland', SegmentStatus: 'Active', AnnualRevenueTarget: 12000000, StrategicFocus: true }, { CommercialEmployee: [anna], Customers: [cu1, cu2] });
+  const s2 = mk('MarketSegment', { MarketSegmentName: 'Industrie', Description: 'Procesindustrie en productiebedrijven.', Region: 'Zuid-Nederland', SegmentStatus: 'Active', AnnualRevenueTarget: 8500000, StrategicFocus: false }, { CommercialEmployee: [anna], Customers: [cu3, cu5] });
+  const s3 = mk('MarketSegment', { MarketSegmentName: 'Datacenters', Description: 'Koeling en elektrotechniek voor datacenters.', Region: 'Noord-Holland', SegmentStatus: 'Exploring', AnnualRevenueTarget: 3000000, StrategicFocus: true }, { CommercialEmployee: [anna], Customers: [cu4, cu6] });
+
+  D.rootId = mk('EquansApp', {}, { CommercialEmployee: [anna], MarketSegments: [s1, s2, s3] });
+})();
+
+/* =====================================================================
+   GENERIEKE UI-CODE (kent het model niet; leest alleen MODEL en D)
+   ===================================================================== */
+const $ = s => document.querySelector(s);
+const T = t => MODEL.types[t];
+const nice = s => s.replace(/([a-z])([A-Z])/g, '$1 $2');
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, '');
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  kids.flat(Infinity).forEach(k => { if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(k)); });
+  return e;
+}
+
+const S = { path: [], role: null, personId: null, tab: 'wat', sel: {} };
+const cur = () => D.ctx[S.path[S.path.length - 1]];
+const stateHolds = (c, name) => !!T(c.type).states[name](c);
+
+function readableProp(type) {
+  const ext = T(type).external;
+  return Object.keys(ext).find(k => ext[k].readable) || null;
+}
+function ctxName(c) {
+  const rp = readableProp(c.type);
+  return (rp && c.props[rp]) || T(c.type).label;
+}
+function personName(id) { const p = D.persons[id]; return p ? p.FirstName + ' ' + p.LastName : ''; }
+function roleKind(type, role) {
+  const t = T(type);
+  if (t.users[role]) return 'user';
+  if (t.contextRoles[role]) return 'context';
+  if (t.things[role]) return 'thing';
+  return null;
+}
+function propDefs(type, role) {
+  const t = T(type);
+  if (role === 'External') return t.external;
+  const k = roleKind(type, role);
+  if (k === 'user') return PERSON_PROPS;
+  if (k === 'context') return T(t.contextRoles[role].filledBy).external;
+  return t.things[role].props;
+}
+function roleRelational(type, role) {
+  const t = T(type);
+  return (t.users[role] || t.contextRoles[role] || t.things[role]).relational;
+}
+// Properties of one role instance, wherever they live.
+function holder(owner, role, inst) {
+  const k = roleKind(owner.type, role);
+  if (k === 'user') return inst.person ? D.persons[inst.person] : null;
+  if (k === 'context') return D.ctx[inst.ctx].props;
+  return inst.props;
+}
+function instLabel(owner, role, inst) {
+  const k = roleKind(owner.type, role);
+  if (k === 'user') return inst.person ? personName(inst.person) : '(vacature)';
+  if (k === 'context') return ctxName(D.ctx[inst.ctx]);
+  const rp = Object.keys(propDefs(owner.type, role)).find(n => propDefs(owner.type, role)[n].readable);
+  return (rp && inst.props[rp]) || nice(role);
+}
+
+/* ----- perspectieven samenvoegen voor de huidige rol en toestand ----- */
+function effective(c, role) {
+  const cards = new Map();
+  (T(c.type).perspectives[role] || []).forEach(p => {
+    const key = p.on + (p.nested ? '>>' + p.nested : '');
+    let e = cards.get(key);
+    if (!e) { e = { on: p.on, nested: p.nested || null, props: new Map(), only: new Set(), hints: new Set() }; cards.set(key, e); }
+    if (p.state && !stateHolds(c, p.state)) { e.hints.add(p.state); return; }
+    (p.props || []).forEach(n => e.props.set(n, !!(e.props.get(n) || p.edit)));
+    (p.only || []).forEach(v => e.only.add(v));
+  });
+  return cards;
+}
+
+/* ----- mutaties op de voorbeelddata ----- */
+function createChild(owner, role, act) {
+  const childType = T(owner.type).contextRoles[role].filledBy;
+  const props = {};
+  const rp = readableProp(childType);
+  if (rp) props[rp] = 'Nieuwe ' + nice(childType);
+  Object.assign(props, (act && act.set) || {});
+  const id = mk(childType, props, {});
+  const child = D.ctx[id];
+  if (act && act.bindMe) child.roles[act.bindMe].push({ id: uid('r'), person: S.personId });
+  ((act && act.createRoles) || []).forEach(r => child.roles[r].push({ id: uid('r'), person: null }));
+  const inst = { id: uid('r'), ctx: id };
+  owner.roles[role].push(inst);
+  S.sel[owner.id + ':' + role] = inst.id;
+}
+function addInst(owner, role) {
+  const k = roleKind(owner.type, role);
+  if (k === 'user') owner.roles[role].push({ id: uid('r'), person: null });
+  else if (k === 'thing') {
+    const defs = propDefs(owner.type, role), props = {};
+    const rp = Object.keys(defs).find(n => defs[n].readable);
+    if (rp) props[rp] = 'Nieuwe ' + nice(role);
+    owner.roles[role].push({ id: uid('r'), props });
+  } else createChild(owner, role, null);
+}
+function deleteCtx(id) {
+  const c = D.ctx[id];
+  Object.entries(c.roles).forEach(([r, list]) => {
+    if (roleKind(c.type, r) === 'context') list.forEach(i => deleteCtx(i.ctx));
+  });
+  delete D.ctx[id]; delete D.chat[id];
+}
+function removeInst(owner, role, inst) {
+  owner.roles[role] = owner.roles[role].filter(i => i !== inst);
+  if (roleKind(owner.type, role) === 'context') deleteCtx(inst.ctx);
+}
+
+/* ----- navigatie ----- */
+function pickRole(c) {
+  const users = Object.keys(T(c.type).users);
+  return users.find(r => c.roles[r].some(i => i.person === S.personId))
+    || (users.includes(S.role) ? S.role : null)
+    || users.find(r => T(c.type).users[r].me)
+    || users[0];
+}
+function setRole(name) {
+  S.role = name;
+  const c = cur(), i = c.roles[name].find(x => x.person);
+  if (i) S.personId = i.person;
+}
+function navigate(id) {
+  const idx = S.path.indexOf(id);
+  S.path = idx >= 0 ? S.path.slice(0, idx + 1) : S.path.concat(id);
+  setRole(pickRole(cur()));
+  S.tab = 'wat';
+  renderAll();
+}
+function viaRole(parent, id) {
+  for (const [r, list] of Object.entries(parent.roles))
+    if (roleKind(parent.type, r) === 'context' && list.some(i => i.ctx === id)) return r;
+  return '';
+}
+function visibleKids(c, role) {
+  const out = [];
+  Object.keys(T(c.type).contextRoles).forEach(r => {
+    if (!(T(c.type).perspectives[role] || []).some(p => p.on === r)) return;
+    c.roles[r].forEach(i => out.push({ role: r, id: i.ctx }));
+  });
+  return out;
+}
+
+/* ----- WIE ----- */
+function renderWho() {
+  const c = cur(), t = T(c.type), box = $('#roles');
+  box.replaceChildren();
+  Object.entries(t.users).forEach(([r, def]) => {
+    const names = c.roles[r].map(i => i.person ? personName(i.person) : '(vacature)').join(', ') || '(niemand)';
+    box.append(h('button', { class: 'role', 'aria-pressed': r === S.role, onclick: () => { setRole(r); S.tab = 'wat'; renderAll(); } },
+      h('div', { class: 'rn' }, nice(r)),
+      h('div', { class: 'rm' }, (def.mandatory ? 'verplicht' : 'optioneel') + ' · ' + (def.relational ? 'meerdere personen' : 'één persoon')),
+      h('div', { class: 'rm' }, names)));
+  });
+  $('#chatInput').placeholder = 'Bericht als ' + nice(S.role);
+  renderChat();
+}
+function chatFor(c) {
+  if (!D.chat[c.id]) {
+    const times = ['09:12', '09:30', '10:05'];
+    D.chat[c.id] = (T(c.type).chat || []).map((m, i) => ({ role: m[0], time: times[i % 3], text: m[1] }));
+  }
+  return D.chat[c.id];
+}
+const SKINS = ['#f5d0b0', '#e8b48a', '#c98f65', '#8d5a3b', '#f1c9a5'];
+const HAIRS = ['#1E293B', '#64748B', '#0F766E', '#B45309', '#4D7C0F', '#7C2D12'];
+const BGS = ['#3F6B4F', '#55785E', '#7F9B7B'];
+// Getekend gezichtje: vaste kenmerken per persoon, afgeleid van de volgorde in D.persons.
+function faceSvg(id) {
+  const NS = 'http://www.w3.org/2000/svg', n = Math.max(0, Object.keys(D.persons).indexOf(id));
+  const skin = SKINS[n % SKINS.length], hair = HAIRS[(n * 5 + 1) % HAIRS.length], bg = BGS[n % BGS.length], style = n % 4;
+  const el = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+  const svg = el('svg', { viewBox: '0 0 24 24', class: 'face', 'aria-hidden': 'true' });
+  svg.append(el('circle', { cx: 12, cy: 12, r: 12, fill: tint(bg) }));
+  if (style === 1 || style === 3) svg.append(el('rect', { x: 5.2, y: 6, width: 13.6, height: 12, rx: 6, fill: hair }));
+  svg.append(el('path', { d: 'M3.5 22.5 Q4 17.5 12 17.5 Q20 17.5 20.5 22.5 Z', fill: bg }));
+  svg.append(el('circle', { cx: 12, cy: 11.2, r: 5.6, fill: skin }));
+  if (style === 3) svg.append(el('circle', { cx: 12, cy: 4.6, r: 2.4, fill: hair }));
+  if (style !== 2) svg.append(el('path', { d: 'M6.2 10.6 Q6.4 5.2 12 5.2 Q17.6 5.2 17.8 10.6 Q14.5 8.2 12 8.4 Q9.5 8.2 6.2 10.6 Z', fill: hair }));
+  else svg.append(el('path', { d: 'M6.6 9.6 Q8 5.8 12 5.8 Q16 5.8 17.4 9.6 Q15 7.8 12 7.8 Q9 7.8 6.6 9.6 Z', fill: hair }));
+  svg.append(el('circle', { cx: 10.1, cy: 11.4, r: .75, fill: '#1E293B' }), el('circle', { cx: 13.9, cy: 11.4, r: .75, fill: '#1E293B' }));
+  svg.append(el('path', { d: 'M10.2 13.6 Q12 15.2 13.8 13.6', fill: 'none', stroke: '#C2410C', 'stroke-width': .8, 'stroke-linecap': 'round' }));
+  return svg;
+}
+function renderChat() {
+  const log = $('#chatLog'), c = cur();
+  log.replaceChildren();
+  chatFor(c).forEach(m => {
+    const pid = m.person || ((c.roles[m.role] || []).find(i => i.person) || {}).person;
+    log.append(h('div', { class: 'msg' + (m.role === S.role ? ' mine' : '') },
+      h('span', { class: 'faceWrap', title: pid ? personName(pid) : nice(m.role) }, pid ? faceSvg(pid) : '👤'),
+      h('div', { class: 'txt' }, h('div', { class: 'meta' }, (pid ? personName(pid) + ' · ' : '') + nice(m.role) + ' · ' + m.time), h('div', {}, m.text))));
+  });
+  log.scrollTop = log.scrollHeight;
+}
+
+/* ----- WAT ----- */
+function valueWidget(def, value, editable, onSet) {
+  const v = value == null ? '' : value;
+  if (!editable) return h('span', { class: 'ro' }, def.type === 'Boolean' ? (value ? '✓' : '—') : (v === '' ? '—' : String(v)));
+  if (def.enum) {
+    const s = h('select', { onchange: e => onSet(e.target.value) }, h('option', { value: '' }, '—'),
+      def.enum.map(o => h('option', { value: o, selected: o === value }, o)));
+    return s;
+  }
+  if (def.type === 'Boolean') return h('input', { type: 'checkbox', checked: !!value, onchange: e => onSet(e.target.checked) });
+  const type = def.type === 'Number' ? 'number' : (def.type === 'DateTime' || def.type === 'Date') ? 'date' : 'text';
+  return h('input', { type, value: v, onchange: e => onSet(type === 'number' && e.target.value !== '' ? Number(e.target.value) : e.target.value) });
+}
+
+function externalCard(c, e) {
+  const defs = T(c.type).external, form = h('div', { class: 'form' });
+  e.props.forEach((edit, name) => {
+    const def = defs[name];
+    form.append(h('label', {}, nice(name)), valueWidget(def, c.props[name], edit, v => { c.props[name] = v; renderAll(); }));
+  });
+  return h('div', { class: 'card' }, h('h3', {}, 'Deze ' + nice(c.type), h('span', { class: 'tag' }, 'context')), form, hintsOf(e, []));
+}
+function hintsOf(e, nestedEntries) {
+  const hs = new Set(e.hints);
+  nestedEntries.forEach(n => n.hints.forEach(x => hs.add(x)));
+  return [...hs].map(s => h('p', { class: 'hint' }, 'Alleen wanneer ' + nice(s)));
+}
+
+// Tabel met de instanties van één rol; owner = de context waarin de rol zit.
+function roleTable(owner, role, e, actions) {
+  const kind = roleKind(owner.type, role), defs = propDefs(owner.type, role);
+  const insts = owner.roles[role], relational = roleRelational(owner.type, role);
+  const only = e.only, key = owner.id + ':' + role;
+  const selectable = kind === 'context';
+  if (selectable && !insts.some(i => i.id === S.sel[key])) S.sel[key] = insts[0] ? insts[0].id : null;
+
+  const propNames = [...e.props.keys()];
+  const canFill = kind === 'user' && (only.has('Fill') || only.has('CreateAndFill'));
+  const canRemove = only.has('Remove');
+  const canAdd = (only.has('Create') || only.has('CreateAndFill')) && (relational || insts.length === 0);
+  const actionHere = actions.filter(a => a.in === role);
+
+  const thead = h('tr', {}, propNames.map(n => h('th', {}, nice(n))),
+    kind === 'user' && !propNames.length && !canFill ? h('th', {}, 'Bezet') : null,
+    canFill ? h('th', {}, 'Persoon') : null, canRemove ? h('th', {}) : null);
+  const tbody = h('tbody');
+  insts.forEach(inst => {
+    const data = holder(owner, role, inst);
+    const tr = h('tr', { class: selectable ? 'selectable' : '', 'data-sel': selectable && inst.id === S.sel[key], tabindex: selectable ? 0 : null,
+      onclick: selectable ? () => { S.sel[key] = inst.id; renderWhat(); } : null,
+      onkeydown: selectable ? ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); S.sel[key] = inst.id; renderWhat(); } } : null });
+    propNames.forEach(n => {
+      const editable = e.props.get(n) && data;
+      tr.append(h('td', {}, valueWidget(defs[n], data ? data[n] : null, editable, v => { data[n] = v; renderAll(); })));
+    });
+    if (kind === 'user' && !propNames.length && !canFill) tr.append(h('td', {}, inst.person ? '✓' : 'leeg'));
+    if (canFill) {
+      const sel = h('select', { 'aria-label': 'Kies persoon', onclick: ev => ev.stopPropagation(), onchange: ev => { inst.person = ev.target.value || null; if (S.role === role && owner === cur()) setRole(role); renderAll(); } },
+        h('option', { value: '' }, '— kies persoon —'),
+        Object.keys(D.persons).map(id => h('option', { value: id, selected: id === inst.person }, personName(id))));
+      tr.append(h('td', {}, sel));
+    }
+    if (canRemove) tr.append(h('td', {}, h('button', { class: 'btn del', title: 'Verwijder', 'aria-label': 'Verwijder', onclick: ev => { ev.stopPropagation(); removeInst(owner, role, inst); renderAll(); } }, '✕')));
+    tbody.append(tr);
+  });
+  if (!insts.length) tbody.append(h('tr', {}, h('td', { colspan: 9, class: 'hint' }, 'Nog geen items.')));
+
+  const addBtn = (only.has('CreateAndFill') && kind === 'context' && actionHere.length) ? null
+    : canAdd ? h('button', { class: 'btn', onclick: () => { addInst(owner, role); renderAll(); } },
+      only.has('CreateAndFill') ? 'Nieuw…' : 'Toevoegen') : null;
+  return [h('div', { class: 'scrollx' }, h('table', {}, h('thead', {}, thead), tbody)),
+    addBtn, actionHere.map(a => actionBtn(owner, role, a))];
+}
+function actionBtn(owner, role, a) {
+  return h('button', { class: 'btn primary', onclick: () => { createChild(owner, a.in, a); renderAll(); } }, nice(a.name));
+}
+
+function roleCard(c, e, eff, actions) {
+  const kind = roleKind(c.type, e.on);
+  const nestedEntries = [...eff.values()].filter(n => n.nested && n.on === e.on);
+  const parts = roleTable(c, e.on, e, actions);
+  const card = h('div', { class: 'card' },
+    h('h3', {}, nice(e.on), h('span', { class: 'tag' }, { user: 'personen', context: 'ruimtes', thing: 'dingen' }[kind]),
+      h('span', { class: 'tag' }, c.roles[e.on].length + (roleRelational(c.type, e.on) ? ' items' : ' / 1'))),
+    parts);
+  if (kind === 'context') {
+    const inst = c.roles[e.on].find(i => i.id === S.sel[c.id + ':' + e.on]);
+    if (inst) {
+      const child = D.ctx[inst.ctx];
+      nestedEntries.filter(n => n.props.size || n.only.size).forEach(n => {
+        card.append(h('div', { class: 'nested' }, h('h4', {}, nice(n.nested) + ' van ' + ctxName(child)), roleTable(child, n.nested, n, [])));
+      });
+    }
+  }
+  card.append(...hintsOf(e, nestedEntries));
+  return card;
+}
+
+function renderWhat() {
+  const c = cur(), root = $('#what'), scroll = root.scrollTop;
+  root.replaceChildren();
+  const eff = effective(c, S.role);
+  const acts = ((T(c.type).actions[S.role]) || []).filter(a => !a.state || stateHolds(c, a.state));
+  const tops = [...eff.values()].filter(e => !e.nested);
+  const loose = acts.filter(a => !tops.some(e => e.on === a.in));
+  if (loose.length) root.append(h('div', { class: 'actionbar' }, loose.map(a => actionBtn(c, a.in, a))));
+  tops.forEach(e => {
+    if (e.on === 'External') { if (e.props.size) root.append(externalCard(c, e)); }
+    else if (e.props.size || e.only.size || e.hints.size) root.append(roleCard(c, e, eff, acts));
+  });
+  if (!root.children.length) root.append(h('p', { class: 'hint' }, 'Deze rol heeft hier geen perspectief.'));
+  root.scrollTop = scroll;
+}
+
+/* ----- WAAR ----- */
+const PALETTE = ['#3F6B4F', '#55785E', '#7F9B7B'];
+const typeColor = t => PALETTE[Object.keys(MODEL.types).indexOf(t) % PALETTE.length];
+const textColorOn = hex => {
+  const n = parseInt(hex.slice(1), 16);
+  const channels = [n >> 16, (n >> 8) & 255, n & 255].map(v => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722 > 0.28 ? '#1E293B' : '#FFFFFF';
+};
+function tint(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const m = v => Math.round(v + (255 - v) * 0.88);
+  return `rgb(${m(n >> 16)},${m((n >> 8) & 255)},${m(n & 255)})`;
+}
+
+function renderNav() {
+  const c = cur(), box = $('#nav');
+  box.replaceChildren();
+  if (S.path.length > 1) {
+    const up = D.ctx[S.path[S.path.length - 2]];
+    box.append(h('button', { class: 'nav', onclick: () => navigate(up.id) }, '↑ ' + ctxName(up)));
+  }
+  const groups = {};
+  visibleKids(c, S.role).forEach(k => (groups[k.role] = groups[k.role] || []).push(k.id));
+  Object.entries(groups).forEach(([r, ids]) => {
+    box.append(h('div', { class: 'ghead' }, nice(r)));
+    ids.forEach(id => box.append(h('button', { class: 'nav', onclick: () => navigate(id) }, ctxName(D.ctx[id]))));
+  });
+  if (S.path.length <= 1 && !Object.keys(groups).length) box.append(h('p', { class: 'hint' }, 'Geen ruimtes om naartoe te gaan.'));
+}
+
+function renderStructure() {
+  const NS = 'http://www.w3.org/2000/svg', W = 280, NH = 34, GAP = 6, IND = 12;
+  const chain = S.path.map(id => D.ctx[id]);
+  const nodes = chain.map((c, i) => ({ c, depth: i, via: i ? viaRole(chain[i - 1], c.id) : '', parent: i - 1, cur: i === chain.length - 1 }));
+  visibleKids(cur(), S.role).forEach(k => nodes.push({ c: D.ctx[k.id], depth: chain.length, via: k.role, parent: chain.length - 1, cur: false }));
+  nodes.forEach((n, i) => { n.x = 6 + n.depth * IND; n.y = 6 + i * (NH + GAP); n.w = W - n.x - 6; });
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('id', 'struct');
+  svg.setAttribute('viewBox', `0 0 ${W} ${6 + nodes.length * (NH + GAP)}`);
+  svg.setAttribute('role', 'group');
+  svg.setAttribute('aria-label', 'Structuur van de contexten');
+  const el = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
+
+  nodes.forEach(n => {
+    if (n.parent < 0) return;
+    const p = nodes[n.parent], px = p.x + 5, py = p.y + NH, cy = n.y + NH / 2, r = 3;
+    svg.append(el('path', { d: `M${px} ${py} V${cy - r} Q${px} ${cy} ${px + r} ${cy} H${n.x - 3}`, fill: 'none', stroke: '#CBD5E1', 'stroke-width': 1 }));
+    svg.append(el('polygon', { points: `${n.x - 3.5},${cy - 2.5} ${n.x},${cy} ${n.x - 3.5},${cy + 2.5}`, fill: '#CBD5E1' }));
+  });
+  nodes.forEach(n => {
+    const col = typeColor(n.c.type), name = ctxName(n.c);
+    const max = Math.max(6, Math.floor((n.w - 40) / 5.4));
+    const short = name.length > max ? name.slice(0, max - 1) + '…' : name;
+    const g = el('g', { class: 'node' + (n.cur ? ' cur' : ''), tabindex: n.cur ? -1 : 0, role: 'button', 'aria-label': name, 'aria-current': n.cur ? 'true' : 'false' });
+    g.style.setProperty('--tint', tint(col)); g.style.setProperty('--accent-c', col);
+    g.append(el('title', {}, name));
+    g.append(el('rect', { class: 'box', x: n.x, y: n.y, width: n.w, height: NH, rx: 8, fill: n.cur ? col : '#FFFFFF', stroke: n.cur ? col : tint(col), 'stroke-width': 1, style: 'filter: drop-shadow(0 1px 1px rgba(0,0,0,.12))' }));
+    if (!n.cur) g.append(el('rect', { x: n.x, y: n.y + 6, width: 3, height: NH - 12, rx: 1.5, fill: col }));
+    g.append(el('circle', { cx: n.x + 18, cy: n.y + NH / 2, r: 10, fill: n.cur ? 'rgba(255,255,255,.28)' : tint(col) }));
+    g.append(el('text', { x: n.x + 18, y: n.y + NH / 2 + 3.5, 'text-anchor': 'middle', 'font-size': 10 }, T(n.c.type).icon));
+    const currentText = textColorOn(col);
+    g.append(el('text', { x: n.x + 34, y: n.y + 13, 'font-size': 7.5, fill: n.cur ? currentText : '#64748B' }, n.via ? nice(n.via) : 'Start'));
+    g.append(el('text', { x: n.x + 34, y: n.y + 25.5, 'font-size': 10.5, 'font-weight': 600, fill: n.cur ? currentText : '#1E293B' }, short));
+    if (!n.cur) {
+      const go = () => navigate(n.c.id);
+      g.addEventListener('click', go);
+      g.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); } });
+    }
+    svg.append(g);
+  });
+  $('#structWrap').replaceChildren(svg);
+}
+
+/* ----- kop, kruimelpad, tabs ----- */
+function renderHead() {
+  const c = cur();
+  $('#titlebar').textContent = `${personName(S.personId)} ${nice(S.role)} ${ctxName(c)}`;
+  const bc = $('#breadcrumb');
+  bc.replaceChildren();
+  S.path.forEach((id, i) => {
+    if (i) bc.append(h('span', { class: 'sep' }, '›'));
+    const last = i === S.path.length - 1;
+    bc.append(h('button', { 'aria-current': last ? 'page' : null, onclick: last ? null : () => navigate(id) }, ctxName(D.ctx[id])));
+  });
+}
+const TABS = ['wie', 'wat', 'waar'];
+function renderTabs() {
+  TABS.forEach(t => {
+    const on = S.tab === t, b = $('#tab-' + t);
+    b.setAttribute('aria-selected', on);
+    b.tabIndex = on ? 0 : -1;
+    $('#col-' + t).classList.toggle('active', on);
+  });
+}
+function renderAll() { renderHead(); renderWho(); renderWhat(); renderNav(); renderStructure(); renderTabs(); }
+
+/* ----- events ----- */
+$('#tabbar').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) { S.tab = b.dataset.tab; renderTabs(); } });
+$('#tabbar').addEventListener('keydown', e => {
+  const i = TABS.indexOf(S.tab);
+  const n = e.key === 'ArrowRight' ? (i + 1) % 3 : e.key === 'ArrowLeft' ? (i + 2) % 3 : -1;
+  if (n < 0) return;
+  e.preventDefault(); S.tab = TABS[n]; renderTabs(); $('#tab-' + S.tab).focus();
+});
+$('#chatForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const input = $('#chatInput'), text = input.value.trim();
+  if (!text) return;
+  const d = new Date(), time = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  chatFor(cur()).push({ role: S.role, person: S.personId, time, text });
+  input.value = '';
+  renderChat();
+});
+
+/* ----- start ----- */
+S.path = [D.rootId];
+(function init() {
+  const root = cur(), me = Object.keys(T(root.type).users).find(r => T(root.type).users[r].me);
+  S.role = me;
+  S.personId = root.roles[me][0].person;
+  renderAll();
+})();
+</script>
+</body>
+</html>

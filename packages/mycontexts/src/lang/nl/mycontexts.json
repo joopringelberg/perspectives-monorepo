@@ -1,4 +1,7 @@
 {
+  "theme_title": "Thema",
+  "theme_choice": "Kies een thema (opgeslagen op dit apparaat)",
+  "theme_error": "Uw themavoorkeur kon niet worden opgeslagen.",
   "app_opencontext_title": "Een context openen"
   , "app_opencontext_message": "Kan deze context niet openen: {{- context}}."
   , "app_application_loads": "Een moment terwijl het programma ingeladen wordt..."

@@ -1,0 +1,168 @@
+model://joopringelberg.nl#e29jjqwb88:
+  version: "1.0"
+  contexts:
+    KunstrouteApp:
+      translations:
+        nl: "Kunstroute App"
+        en: "Art Route App"
+      indexedName:
+        name: model://joopringelberg.nl#Kunstroute$MyKunstroute
+        translations:
+          nl: "Mijn kunstroute"
+          en: "My Art Route"
+      users:
+        EventCreator:
+          translations:
+            nl: "Evenementmaker"
+            en: "Event Creator"
+          actions:
+            model://joopringelberg.nl#Kunstroute$KunstrouteApp:
+              CreateEvent:
+                translations:
+                  nl: "Maak evenement"
+                  en: "Create Event"
+          titles:
+            0:
+              translations:
+                orig: "Deze kunstroute"
+                nl: "Deze kunstroute"
+                en: "This art route"
+            1:
+              translations:
+                orig: "Evenementen"
+                nl: "Evenementen"
+                en: "Events"
+      contextroles:
+        Events:
+          translations:
+            nl: "Evenementen"
+            en: "Events"
+    ArtEvent:
+      translations:
+        nl: "Kunst evenement"
+        en: "Art Event"
+      external:
+        properties:
+          EventDate:
+            translations:
+              nl: "Datum evenement"
+              en: "Event Date"
+          EventName:
+            translations:
+              nl: "Naam evenement"
+              en: "Event Name"
+      users:
+        Participants:
+          translations:
+            nl: "Deelnemers"
+            en: "Participants"
+          titles:
+            0:
+              translations:
+                orig: "Dit evenement"
+                nl: "Dit evenement"
+                en: "This event"
+            1:
+              translations:
+                orig: "Deelnemers"
+                nl: "Deelnemers"
+                en: "Participants"
+            2:
+              translations:
+                orig: "Deelnames"
+                nl: "Deelnames"
+                en: "Participations"
+        Coordinator:
+          translations:
+            nl: "Coördinator"
+            en: "Coordinator"
+          actions:
+            model://joopringelberg.nl#Kunstroute$ArtEvent$Coordinator:
+              PrepareParticipation:
+                translations:
+                  nl: "Bereid deelname voor"
+                  en: "Prepare Participation"
+          titles:
+            0:
+              translations:
+                orig: "Dit evenement"
+                nl: "Dit evenement"
+                en: "This event"
+            1:
+              translations:
+                orig: "Deelnemers"
+                nl: "Deelnemers"
+                en: "Participants"
+            2:
+              translations:
+                orig: "Deelnames"
+                nl: "Deelnames"
+                en: "Participations"
+      contextroles:
+        Participations:
+          translations:
+            nl: "Deelnames"
+            en: "Participations"
+    Participation:
+      translations:
+        nl: "Deelname"
+        en: "Participation"
+      external:
+        properties:
+          Address:
+            translations:
+              nl: "Adres"
+              en: "Address"
+          ParticipationName:
+            translations:
+              nl: "Naam deelname"
+              en: "Participation Name"
+      users:
+        EventParticipants:
+          translations:
+            nl: "Evenementdeelnemers"
+            en: "Event Participants"
+          titles:
+            0:
+              translations:
+                orig: "Deze deelname"
+                nl: "Deze deelname"
+                en: "This participation"
+            1:
+              translations:
+                orig: "Kunstwerken"
+                nl: "Kunstwerken"
+                en: "Artworks"
+        Owner:
+          translations:
+            nl: "Eigenaar"
+            en: "Owner"
+          titles:
+            0:
+              translations:
+                orig: "Deze deelname"
+                nl: "Deze deelname"
+                en: "This participation"
+            1:
+              translations:
+                orig: "Kunstwerken"
+                nl: "Kunstwerken"
+                en: "Artworks"
+      things:
+        Artworks:
+          translations:
+            nl: "Kunstwerken"
+            en: "Artworks"
+          properties:
+            Photo:
+              translations:
+                nl: "Foto"
+                en: "Photo"
+            Description:
+              translations:
+                nl: "Beschrijving"
+                en: "Description"
+            ArtworkName:
+              translations:
+                nl: "Naam kunstwerk"
+                en: "Artwork Name"

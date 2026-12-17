@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stadskamer 2.0 – Wie · Wat · Waar prototype</title>
+<style>
+  :root { --bg:#f3f5f8; --ink:#1d2733; --mute:#5b6775; --line:#d3dae3; --acc:#0b5cad; --accbg:#e4effb; --ok:#1d7a46; --warn:#8a5a00; --fs-base:12.5px; --fs-title:13px; --fs-small:11px; --fs-head:11px; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:var(--fs-base)/1.3 system-ui,-apple-system,Segoe UI,sans-serif; color:var(--ink); background:var(--bg); height:100vh; display:flex; flex-direction:column; }
+  header { background:var(--acc); color:#fff; padding:6px 8px; text-align:center; }
+  #identity { margin:0; font-size:var(--fs-title); font-weight:600; }
+  nav.crumbs { padding:3px 8px; background:#fff; border-bottom:1px solid var(--line); }
+  nav.crumbs button { background:none; border:0; color:var(--acc); cursor:pointer; font:inherit; padding:0 2px; text-decoration:underline; }
+  nav.crumbs span.cur { font-weight:600; }
+  main { flex:1; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,1fr); gap:6px; padding:6px; min-height:0; }
+  section.col { background:#fff; border:1px solid var(--line); border-radius:5px; display:flex; flex-direction:column; min-height:0; }
+  section.col > h2 { margin:0; padding:4px 8px; text-align:center; font-size:var(--fs-head); letter-spacing:.06em; text-transform:uppercase; border-bottom:1px solid var(--line); color:var(--mute); }
+  .body { overflow:auto; padding:6px 8px; flex:1; }
+  .half { flex:3 1 0; min-height:0; display:flex; flex-direction:column; }
+  .half:first-of-type { flex:2 1 0; }
+  .half + .half { border-top:1px solid var(--line); }
+  .sub { margin:0; padding:3px 8px; text-align:center; font-size:var(--fs-head); letter-spacing:.06em; text-transform:uppercase; color:var(--mute); background:#f7f9fb; border-bottom:1px solid var(--line); }
+  #chatlog { display:flex; flex-direction:column; gap:4px; }
+  .msg { align-self:flex-start; max-width:92%; display:flex; align-items:flex-start; gap:5px; background:#f0f3f7; border-radius:8px 8px 8px 2px; padding:3px 7px; overflow-wrap:anywhere; }
+  .msg.mine { align-self:flex-end; background:var(--accbg); border-radius:10px 10px 2px 10px; }
+  .msg .txt { min-width:0; }
+  .msg .faceWrap { flex:none; line-height:0; }
+  .msg svg.face { width:24px; height:24px; display:block; }
+  .msg .by { font-size:var(--fs-small); color:var(--mute); font-weight:600; }
+  .msg .by span { font-weight:400; margin-left:4px; }
+  #chatform { display:flex; gap:4px; padding:5px 6px; border-top:1px solid var(--line); }
+  #chatform input { flex:1; min-width:0; padding:3px 6px; min-height:26px; }
+  svg.tree { display:block; width:100%; max-width:300px; height:auto; }
+  svg.tree .link { fill:none; stroke:#b3bdcb; stroke-width:1; }
+  svg.tree .arrow { fill:#b3bdcb; }
+  svg.tree .node { --k:#5b6775; }
+  svg.tree .node rect.bx { fill:#fff; stroke:var(--kt); stroke-width:1; filter:drop-shadow(0 1px 1px rgba(0,0,0,.12)); }
+  svg.tree .node rect.st { fill:var(--k); }
+  svg.tree .node.cur rect.st { display:none; }
+  svg.tree .node .dot { fill:var(--k); opacity:.15; }
+  svg.tree .node[data-act] { cursor:pointer; }
+  svg.tree .node[data-act]:hover rect.bx, svg.tree .node[data-act]:focus rect.bx { fill:var(--accbg); }
+  svg.tree .node.cur rect.bx { fill:var(--k); stroke:var(--k); }
+  svg.tree .node.cur .dot { fill:#fff; opacity:1; }
+  svg.tree .node.cur text.l, svg.tree .node.cur text.n { fill:#fff; }
+  svg.tree text { font-family:inherit; pointer-events:none; }
+  svg.tree text.ic { font-size:10px; }
+  svg.tree text.l { font-size:7.5px; fill:var(--mute); }
+  svg.tree text.n { font-size:10.5px; font-weight:600; fill:var(--ink); }
+  .role { border:1px solid var(--line); border-radius:5px; padding:4px 6px; margin-bottom:6px; }
+  .role.active { border-color:var(--acc); background:var(--accbg); }
+  .role h3 { margin:0 0 2px; font-size:var(--fs-base); }
+  .badge { font-size:var(--fs-small); color:var(--mute); border:1px solid var(--line); border-radius:9px; padding:0 6px; margin-left:4px; font-weight:400; }
+  .who-btn { display:block; width:100%; text-align:left; border:1px solid transparent; background:none; padding:3px 6px; border-radius:4px; cursor:pointer; font:inherit; }
+  .who-btn:hover { background:#fff; border-color:var(--line); }
+  .who-btn.me { font-weight:600; color:var(--acc); }
+  .vacant { color:var(--mute); font-style:italic; padding:3px 6px; }
+  .card { border:1px solid var(--line); border-radius:5px; margin-bottom:6px; }
+  .card.nested { margin:6px 0 0 10px; background:#fafbfc; }
+  .card > h3 { margin:0; padding:4px 8px; font-size:var(--fs-base); background:#f0f3f7; border-bottom:1px solid var(--line); border-radius:5px 5px 0 0; display:flex; gap:6px; align-items:center; }
+  .card > h3 .sp { flex:1; }
+  .card .in { padding:6px 8px; overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; }
+  th, td { text-align:left; padding:2px 4px; border-bottom:1px solid #e8ecf1; vertical-align:middle; }
+  th { font-size:var(--fs-base); color:var(--mute); font-weight:600; }
+  tr.sel td { background:var(--accbg); }
+  input, select { font:inherit; padding:2px 4px; max-width:100%; min-height:26px; }
+  dl.form { display:grid; grid-template-columns:max-content 1fr; gap:3px 8px; margin:0; }
+  dl.form dt { color:var(--mute); }
+  dl.form dd { margin:0; }
+  button.b { font:inherit; padding:2px 8px; min-height:26px; border:1px solid var(--acc); color:var(--acc); background:#fff; border-radius:4px; cursor:pointer; }
+  button.b:hover { background:var(--accbg); }
+  button.b.del { border-color:#b3261e; color:#b3261e; }
+  button.link { background:none; border:0; padding:0; font:inherit; color:var(--acc); cursor:pointer; text-align:left; }
+  .toolbar { margin-top:4px; display:flex; gap:4px; flex-wrap:wrap; }
+  .hint { color:var(--warn); font-size:var(--fs-small); }
+  .muted { color:var(--mute); }
+  .small { font-size:var(--fs-small); }
+  .group { margin-bottom:8px; }
+  .group h3 { font-size:var(--fs-base); margin:0 0 3px; color:var(--mute); }
+  .nav { display:block; width:100%; text-align:left; background:none; border:1px solid var(--line); border-radius:5px; padding:3px 6px; min-height:26px; margin-bottom:3px; cursor:pointer; font:inherit; color:var(--acc); }
+  .nav:hover { background:var(--accbg); }
+  .nav[disabled] { color:var(--mute); cursor:not-allowed; background:#f7f8fa; }
+  details > summary { cursor:pointer; color:var(--mute); margin:6px 0; }
+  dialog { border:1px solid var(--line); border-radius:6px; padding:10px; min-width:300px; }
+  dialog form { display:flex; flex-direction:column; gap:8px; }
+  dialog menu { display:flex; gap:8px; justify-content:flex-end; margin:0; padding:0; }
+  .tabs { display:none; position:sticky; top:0; z-index:2; background:#fff; border-bottom:1px solid var(--line); }
+  .tabs button { flex:1; min-height:44px; font:inherit; font-weight:600; border:0; border-bottom:3px solid transparent; background:none; color:var(--mute); cursor:pointer; }
+  .tabs button[aria-selected=true] { color:var(--acc); border-bottom-color:var(--acc); }
+  @media (max-width:700px) {
+    .tabs { display:flex; }
+    :root { --fs-small:12px; --fs-head:12px; }
+    main { grid-template-columns:minmax(0,1fr); padding:0; gap:0; }
+    section.col { display:none; min-width:0; border:0; border-radius:0; }
+    section.col > h2 { display:none; }
+    main[data-tab=who] #colWho, main[data-tab=what] #colWhat, main[data-tab=where] #colWhere { display:flex; }
+    button.b, .nav, .who-btn, .vacant { min-height:44px; }
+    button.link { min-height:44px; }
+    #chatform input { min-height:44px; }
+    header { padding:8px 10px; }
+    nav.crumbs { overflow-x:auto; white-space:nowrap; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="identity" style="margin:0" aria-live="polite"></h1>
+</header>
+<nav class="crumbs" id="crumbs" aria-label="Kruimelpad"></nav>
+<div class="tabs" role="tablist" aria-label="Wie, Wat of Waar">
+  <button role="tab" id="tabWho" data-tab="who" aria-controls="colWho">Wie</button>
+  <button role="tab" id="tabWhat" data-tab="what" aria-controls="colWhat">Wat</button>
+  <button role="tab" id="tabWhere" data-tab="where" aria-controls="colWhere">Waar</button>
+</div>
+<main data-tab="what">
+  <section class="col" id="colWho" role="tabpanel" aria-labelledby="tabWho"><h2 id="hw">Wie</h2>
+    <div class="half"><div class="body" id="who"></div></div>
+    <div class="half"><h3 class="sub">Chat</h3><div class="body" id="chatlog" aria-live="polite"></div>
+      <form id="chatform"><input type="text" id="chatin" autocomplete="off" aria-label="Bericht"><button class="b" type="submit">Verstuur</button></form></div></section>
+  <section class="col" id="colWhat" role="tabpanel" aria-labelledby="tabWhat"><h2 id="hat">Wat</h2><div class="body" id="what"></div></section>
+  <section class="col" id="colWhere" role="tabpanel" aria-labelledby="tabWhere"><h2 id="hr">Waar</h2>
+    <div class="half"><div class="body" id="where"></div></div>
+    <div class="half"><h3 class="sub">Structuur</h3><div class="body" id="tree"></div></div></section>
+</main>
+<dialog id="dlg"><form method="dialog">
+  <label id="dlgTitle"></label><select id="dlgSel"></select>
+  <menu><button value="cancel" type="submit">Annuleer</button><button value="ok" type="submit" id="dlgOk">Kies</button></menu>
+</form></dialog>
+
+<script>
+/* =====================================================================
+   MODEL  (translated from Stadskamer v2/Stadskamer.arc – edit freely)
+   ctx.ext      external properties   {type, options, readable, calc}
+   ctx.users    user roles            {persp:[…], screen:[[kind,title,on],…]}
+   ctx.things   thing roles           {props}
+   ctx.cr       context roles         {filledBy, contain, calc, candidates, onFill}
+   persp        {on, nested?, props:{Name:'r'|'rw'}, only:[verbs], state?, actions?, newAction?}
+   ===================================================================== */
+const P = (on, props, only, extra) => Object.assign({ on, props: props || {}, only: only || [] }, extra);
+const rw = (...n) => Object.fromEntries(n.map(x => [x, 'rw']));
+const ro = (...n) => Object.fromEntries(n.map(x => [x, 'r']));
+const NAMES = ['FirstName', 'LastName'];
+
+const M = {
+  name: 'Stadskamer', root: 'StadskamerApp',
+  personProps: { FirstName: { label: 'Voornaam' }, LastName: { label: 'Achternaam' } },
+  contexts: {
+    StadskamerApp: {
+      label: 'Stadskamer', nameProp: null, ext: {}, states: {},
+      roleLabels: { Director: 'Directeur', Places: 'Plekken', AmbassadorOffices: 'Ambassadeurskantoren', ParticipantList: 'Deelnemers' },
+      users: {
+        Director: { mand: 1, persp: [
+          P('Places', rw('PlaceName'), ['CreateAndFill', 'Remove'], { newAction: 'CreatePlace' }),
+          P('Places', {}, ['Create', 'Fill', 'Remove'], { nested: 'Director' }),
+          P('Places', ro(...NAMES), ['Create', 'Fill', 'Remove'], { nested: 'PlaceManager' }),
+          P('AmbassadorOffices', rw('OfficeName'), ['CreateAndFill', 'Remove'], { newAction: 'CreateAmbassadorOffice' }),
+          P('AmbassadorOffices', {}, ['Create', 'Fill', 'Remove'], { nested: 'Director' }),
+          P('AmbassadorOffices', ro(...NAMES), ['Create', 'Fill', 'Remove'], { nested: 'Ambassador' }),
+          P('ParticipantList', ro('ParticipantName')),
+        ], screen: [['table', 'Plekken', 'Places'], ['table', 'Ambassadeurs', 'AmbassadorOffices'], ['table', 'Deelnemers', 'ParticipantList']] },
+      },
+      things: {},
+      cr: {
+        Places: { filledBy: 'Place', rel: 1, contain: 1 },
+        AmbassadorOffices: { filledBy: 'AmbassadorOffice', rel: 1, contain: 1 },
+        ParticipantList: { filledBy: 'Dossier', rel: 1, calc: () => all('Dossier').map(i => i.id), note: 'Alle deelnemersdossiers van de ambassadeurskantoren.' },
+      },
+    },
+    Place: {
+      label: 'Plek', nameProp: 'PlaceName',
+      roleLabels: { Director: 'Directeur', PlaceManager: 'Plekbeheerder', Ambassadors: 'Ambassadeurs', Activities: 'Activiteiten' },
+      ext: { PlaceName: { label: 'Naam' }, Address: { label: 'Adres' } }, states: {},
+      users: {
+        Director: { mand: 1, persp: [
+          P('External', ro('PlaceName', 'Address')),
+          P('PlaceManager', ro(...NAMES), ['Create', 'Fill', 'Remove']),
+        ], screen: [['table', 'Plekbeheerder', 'PlaceManager']] },
+        PlaceManager: { mand: 1, persp: [
+          P('External', rw('PlaceName', 'Address')),
+          P('Activities', rw('ActivityName', 'Description'), ['CreateAndFill', 'Remove'], { newAction: 'CreateActivity' }),
+        ], screen: [['table', 'Activiteiten', 'Activities']] },
+        Ambassadors: { rel: 1, calc: () => allAmbassadors(), note: 'Ambassadeurs van alle ambassadeurskantoren.', persp: [
+          P('Activities', ro('ActivityName', 'Description')),
+        ], screen: [] },
+      },
+      things: {},
+      cr: { Activities: { filledBy: 'Activity', rel: 1, contain: 1 } },
+    },
+    Activity: {
+      label: 'Activiteit', nameProp: 'ActivityName',
+      roleLabels: { PlaceManager: 'Plekbeheerder', Ambassadors: 'Ambassadeurs', Meetings: 'Bijeenkomsten', Registrations: 'Aanmeldingen' },
+      ext: { ActivityName: { label: 'Naam' }, Description: { label: 'Omschrijving' } }, states: {},
+      users: {
+        PlaceManager: { calc: i => (parentOf(i.id)?.users.PlaceManager) || [], note: 'Beheerder van de bijbehorende plek.', persp: [
+          P('External', rw('ActivityName', 'Description')),
+          P('Meetings', rw('MeetingName', 'MeetingDate', 'DayPart', 'Status'), ['CreateAndFill', 'Remove'], { newAction: 'CreateMeeting' }),
+          P('Meetings', ro(...NAMES), ['Create', 'Fill', 'Remove'], { nested: 'Guide' }),
+        ], screen: [['table', 'Bijeenkomsten', 'Meetings']] },
+        Ambassadors: { rel: 1, calc: () => allAmbassadors(), note: 'Ambassadeurs die deelnemers voor deze activiteit kunnen aanmelden.', persp: [
+          P('Registrations', {}, ['Create', 'Fill']),
+        ], screen: [] },
+      },
+      things: {},
+      cr: {
+        Meetings: { filledBy: 'Meeting', rel: 1, contain: 1 },
+        Registrations: { filledBy: 'Dossier', rel: 1,
+          candidates: () => all('Dossier').filter(d => d.users.Ambassador.includes(S.actor)).map(d => d.id) },
+      },
+    },
+    Meeting: {
+      label: 'Bijeenkomst', nameProp: 'MeetingName',
+      roleLabels: { Guide: 'Begeleider', Ambassadors: 'Ambassadeurs', Registered: 'Aangemeld voor de activiteit', Attendees: 'Aanwezig', OwnAttendees: 'Aanwezig (eigen deelnemers)' },
+      ext: {
+        MeetingName: { label: 'Naam' }, MeetingDate: { label: 'Datum', type: 'Date' },
+        DayPart: { label: 'Dagdeel', options: ['Morning', 'Afternoon'], valueLabels: { Morning: 'Ochtend', Afternoon: 'Middag' } },
+        Status: { label: 'Status', options: ['Planned', 'Took place'], valueLabels: { Planned: 'Gepland', 'Took place': 'Heeft plaatsgevonden' } },
+        ActivityName: { label: 'Activiteit', calc: i => parentOf(i.id)?.ext.ActivityName },
+      },
+      states: { Planned: i => i.ext.Status === 'Planned' },
+      users: {
+        Guide: { mand: 1, persp: [
+          P('External', ro('MeetingName', 'MeetingDate', 'DayPart', 'ActivityName', 'Status')),
+          P('External', rw('Status'), [], { state: 'Planned', actions: ['Finish'] }),
+          P('Registered', ro('ParticipantName')),
+          P('Attendees', ro('ParticipantName')),
+          P('Attendees', {}, ['Create', 'Fill', 'Remove'], { state: 'Planned' }),
+        ], screen: [['table', 'Aangemeld voor de Activiteit', 'Registered'], ['table', 'Aanwezig', 'Attendees']] },
+        Ambassadors: { rel: 1, calc: () => allAmbassadors(), note: 'Ambassadeurs die de aanwezigheid van hun eigen deelnemers kunnen bekijken.', persp: [
+          P('External', ro('MeetingName', 'MeetingDate', 'DayPart', 'ActivityName', 'Status')),
+          P('OwnAttendees', ro('ParticipantName')),
+        ], screen: [['form', 'Bijeenkomst', 'External'], ['table', 'Aanwezig (eigen Deelnemers)', 'OwnAttendees']] },
+      },
+      things: {},
+      cr: {
+        Registered: { filledBy: 'Dossier', rel: 1, calc: i => (parentOf(i.id)?.cr.Registrations) || [], note: 'Deelnemers die voor deze activiteit zijn aangemeld.' },
+        Attendees: { filledBy: 'Dossier', rel: 1,
+          candidates: i => ((parentOf(i.id)?.cr.Registrations) || []).filter(d => !i.cr.Attendees.includes(d)) },
+        OwnAttendees: { filledBy: 'Dossier', rel: 1, calc: i => i.cr.Attendees.filter(d => db.inst[d].users.Ambassador.includes(S.actor)), note: 'Aanwezigen die deelnemer zijn van deze ambassadeur.' },
+      },
+    },
+    AmbassadorOffice: {
+      label: 'Ambassadeurskantoor', nameProp: 'OfficeName',
+      roleLabels: { Director: 'Directeur', Ambassador: 'Ambassadeur', Dossiers: 'Deelnemers' },
+      ext: { OfficeName: { label: 'Naam' } }, states: {},
+      users: {
+        Director: { mand: 1, persp: [
+          P('External', ro('OfficeName')),
+          P('Ambassador', ro(...NAMES), ['Create', 'Fill', 'Remove']),
+          P('Dossiers', ro('ParticipantName')),
+        ], screen: [['table', 'Ambassadeur', 'Ambassador'], ['table', 'Deelnemers', 'Dossiers']] },
+        Ambassador: { mand: 1, persp: [
+          P('Dossiers', rw('ParticipantName'), ['CreateAndFill', 'Remove'], { newAction: 'NewParticipant' }),
+          P('Dossiers', {}, ['Create', 'Fill', 'Remove'], { nested: 'Ambassador' }),
+          P('Dossiers', {}, ['Create'], { nested: 'Participant' }),
+        ], screen: [['table', 'Deelnemers', 'Dossiers']] },
+      },
+      things: {},
+      cr: { Dossiers: { filledBy: 'Dossier', rel: 1, contain: 1 } },
+    },
+    Dossier: {
+      label: 'Dossier', nameProp: 'ParticipantName', roleLabels: { Ambassador: 'Ambassadeur', Participant: 'Deelnemer', Route: 'Route', Attendance: 'Aanwezigheid' },
+      ext: { ParticipantName: { label: 'Naam deelnemer' } }, states: {},
+      users: {
+        Ambassador: { mand: 1, persp: [
+          P('External', rw('ParticipantName')),
+          P('Participant', ro('FullName')),
+          P('Participant', rw('ContactDetails', 'DateOfBirth', 'Note')),
+          P('Route', ro('ActivityName', 'Description'), ['Create', 'Fill', 'Remove']),
+          P('Attendance', ro('MeetingName', 'MeetingDate', 'DayPart', 'ActivityName')),
+        ], screen: [['form', 'Deelnemer', 'Participant'], ['table', 'Route', 'Route'], ['table', 'Aanwezigheid', 'Attendance']] },
+      },
+      things: {
+        Participant: { props: {
+          FullName: { label: 'Naam', calc: i => i.ext.ParticipantName },
+          ContactDetails: { label: 'Contactgegevens' }, DateOfBirth: { label: 'Geboortedatum', type: 'Date' }, Note: { label: 'Notitie' },
+        } },
+      },
+      cr: {
+        // Choosing an Activity registers the Participant with it (state Chosen).
+        Route: { filledBy: 'Activity', rel: 1, candidates: () => all('Activity').map(a => a.id),
+          onFill: (i, id) => { const a = db.inst[id]; if (!a.cr.Registrations.includes(i.id)) a.cr.Registrations.push(i.id); },
+          onRemove: (i, id) => { const a = db.inst[id]; a.cr.Registrations = a.cr.Registrations.filter(dossier => dossier !== i.id); } },
+        Attendance: { filledBy: 'Meeting', rel: 1, note: 'Bijeenkomsten waar deze deelnemer aanwezig was en die zijn afgerond.',
+          calc: i => all('Meeting').filter(m => m.ext.Status === 'Took place' && m.cr.Attendees.includes(i.id)).map(m => m.id) },
+      },
+    },
+  },
+  actions: {
+    Finish: { label: 'Bijeenkomst afronden', run: i => { i.ext.Status = 'Took place'; } },
+    CreatePlace: { run: (p, me) => add(p, 'Places', mk('Place', { PlaceName: 'Nieuwe plek' }, { Director: [me], PlaceManager: [null] })) },
+    CreateAmbassadorOffice: { run: (p, me) => add(p, 'AmbassadorOffices', mk('AmbassadorOffice', { OfficeName: 'Nieuw kantoor' }, { Director: [me], Ambassador: [null] })) },
+    CreateActivity: { run: p => add(p, 'Activities', mk('Activity', { ActivityName: 'Nieuwe activiteit' })) },
+    CreateMeeting: { run: p => add(p, 'Meetings', mk('Meeting', { MeetingName: 'Nieuwe bijeenkomst', Status: 'Planned', DayPart: 'Morning' }, { Guide: [null] })) },
+    NewParticipant: { run: (p, me) => add(p, 'Dossiers', mk('Dossier', { ParticipantName: 'Nieuwe deelnemer' }, { Ambassador: [me] }, { Participant: [{ props: {} }] })) },
+  },
+};
+
+/* =====================================================================
+   DATA (in memory)
+   ===================================================================== */
+const SAMPLE = {
+  people: {
+    dora: { FirstName: 'Dora', LastName: 'Directeur' },
+    pieter: { FirstName: 'Pieter', LastName: 'Plekman' },
+    petra: { FirstName: 'Petra', LastName: 'Beheer' },
+    anna: { FirstName: 'Anna', LastName: 'Ambassadeur' },
+    bram: { FirstName: 'Bram', LastName: 'Brandsma' },
+    gerda: { FirstName: 'Gerda', LastName: 'Gids' },
+    gijs: { FirstName: 'Gijs', LastName: 'Gidsen' },
+  },
+  root: {
+    key: 'stadskamer', type: 'StadskamerApp', users: { Director: ['dora'] },
+    contexts: {
+      Places: [
+        {
+          key: 'place-kei', type: 'Place',
+          ext: { PlaceName: 'Buurthuis De Kei', Address: 'Hoofdstraat 12' },
+          users: { Director: ['dora'], PlaceManager: ['pieter'] },
+          contexts: {
+            Activities: [
+              {
+                key: 'activity-cooking', type: 'Activity',
+                ext: { ActivityName: 'Koken met buren', Description: 'Samen koken en eten' },
+                contexts: {
+                  Meetings: [
+                    {
+                      key: 'meeting-cooking-upcoming', type: 'Meeting',
+                      ext: { MeetingName: 'Koken 3 november', MeetingDate: '2026-11-03', DayPart: 'Afternoon', Status: 'Planned' },
+                      users: { Guide: ['gerda'] },
+                    },
+                    {
+                      key: 'meeting-cooking-past', type: 'Meeting',
+                      ext: { MeetingName: 'Koken 20 oktober', MeetingDate: '2026-10-20', DayPart: 'Afternoon', Status: 'Took place' },
+                      users: { Guide: ['gerda'] },
+                    },
+                  ],
+                },
+              },
+              {
+                key: 'activity-bikes', type: 'Activity', ext: { ActivityName: 'Fietsreparatie', Description: 'Leer je fiets repareren' },
+                contexts: {
+                  Meetings: [
+                    {
+                      key: 'meeting-bikes-upcoming', type: 'Meeting',
+                      ext: { MeetingName: 'Fietsreparatie 6 november', MeetingDate: '2026-11-06', DayPart: 'Morning', Status: 'Planned' },
+                      users: { Guide: ['gijs'] },
+                    },
+                    {
+                      key: 'meeting-bikes-past', type: 'Meeting',
+                      ext: { MeetingName: 'Fietsreparatie 22 oktober', MeetingDate: '2026-10-22', DayPart: 'Morning', Status: 'Took place' },
+                      users: { Guide: ['gijs'] },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+        {
+          key: 'place-library', type: 'Place',
+          ext: { PlaceName: 'Bibliotheek Doetinchem', Address: 'Markt 3' },
+          users: { Director: ['dora'], PlaceManager: ['petra'] },
+          contexts: {
+            Activities: [
+              {
+                key: 'activity-language', type: 'Activity',
+                ext: { ActivityName: 'Taalcafé', Description: 'Nederlands oefenen' },
+                contexts: {
+                  Meetings: [
+                    {
+                      key: 'meeting-language-upcoming', type: 'Meeting',
+                      ext: { MeetingName: 'Taalcafé 5 november', MeetingDate: '2026-11-05', DayPart: 'Morning', Status: 'Planned' },
+                      users: { Guide: ['gijs'] },
+                    },
+                    {
+                      key: 'meeting-language-past', type: 'Meeting',
+                      ext: { MeetingName: 'Taalcafé 21 oktober', MeetingDate: '2026-10-21', DayPart: 'Afternoon', Status: 'Took place' },
+                      users: { Guide: ['gerda'] },
+                    },
+                  ],
+                },
+              },
+              {
+                key: 'activity-digital', type: 'Activity',
+                ext: { ActivityName: 'Digitale hulp', Description: 'Samen oefenen met computer en telefoon' },
+                contexts: {
+                  Meetings: [
+                    {
+                      key: 'meeting-digital-upcoming', type: 'Meeting',
+                      ext: { MeetingName: 'Digitale hulp 7 november', MeetingDate: '2026-11-07', DayPart: 'Morning', Status: 'Planned' },
+                      users: { Guide: ['gijs'] },
+                    },
+                    {
+                      key: 'meeting-digital-past', type: 'Meeting',
+                      ext: { MeetingName: 'Digitale hulp 24 oktober', MeetingDate: '2026-10-24', DayPart: 'Afternoon', Status: 'Took place' },
+                      users: { Guide: ['gerda'] },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      ],
+      AmbassadorOffices: [
+        {
+          key: 'office-anna', type: 'AmbassadorOffice', ext: { OfficeName: 'Kantoor Anna' },
+          users: { Director: ['dora'], Ambassador: ['anna'] },
+          contexts: {
+            Dossiers: [
+              {
+                key: 'dossier-jan', type: 'Dossier', ext: { ParticipantName: 'Jan de Vries' }, users: { Ambassador: ['anna'] },
+                things: { Participant: [{ props: { ContactDetails: '06-12345678', DateOfBirth: '1985-04-12', Note: '' } }] },
+              },
+              {
+                key: 'dossier-fatima', type: 'Dossier', ext: { ParticipantName: 'Fatima El Amrani' }, users: { Ambassador: ['anna'] },
+                things: { Participant: [{ props: { ContactDetails: '', DateOfBirth: '1992-08-21', Note: 'Interesse in koken' } }] },
+              },
+              {
+                key: 'dossier-mila', type: 'Dossier', ext: { ParticipantName: 'Mila Bakker' }, users: { Ambassador: ['anna'] },
+                things: { Participant: [{ props: { ContactDetails: '', DateOfBirth: '1989-06-05', Note: 'Wil leren omgaan met computer' } }] },
+              },
+            ],
+          },
+        },
+        {
+          key: 'office-bram', type: 'AmbassadorOffice', ext: { OfficeName: 'Kantoor Bram' },
+          users: { Director: ['dora'], Ambassador: ['bram'] },
+          contexts: {
+            Dossiers: [
+              {
+                key: 'dossier-kees', type: 'Dossier', ext: { ParticipantName: 'Kees Smit' }, users: { Ambassador: ['bram'] },
+                things: { Participant: [{ props: { ContactDetails: '', DateOfBirth: '1978-03-14', Note: '' } }] },
+              },
+              {
+                key: 'dossier-laila', type: 'Dossier', ext: { ParticipantName: 'Laila Jansen' }, users: { Ambassador: ['bram'] },
+                things: { Participant: [{ props: { ContactDetails: '', DateOfBirth: '1994-11-09', Note: 'Interesse in taal en fietsen' } }] },
+              },
+            ],
+          },
+        },
+      ],
+    },
+  },
+  links: [
+    { from: 'dossier-jan', role: 'Route', to: ['activity-cooking'] },
+    { from: 'dossier-jan', role: 'Route', to: ['activity-bikes'] },
+    { from: 'dossier-jan', role: 'Route', to: ['activity-digital'] },
+    { from: 'dossier-fatima', role: 'Route', to: ['activity-cooking'] },
+    { from: 'dossier-fatima', role: 'Route', to: ['activity-bikes'] },
+    { from: 'dossier-kees', role: 'Route', to: ['activity-language'] },
+    { from: 'dossier-laila', role: 'Route', to: ['activity-language'] },
+    { from: 'dossier-laila', role: 'Route', to: ['activity-bikes'] },
+    { from: 'dossier-mila', role: 'Route', to: ['activity-digital'] },
+    { from: 'meeting-cooking-past', role: 'Attendees', to: ['dossier-jan'] },
+    { from: 'meeting-cooking-past', role: 'Attendees', to: ['dossier-fatima'] },
+    { from: 'meeting-bikes-past', role: 'Attendees', to: ['dossier-jan'] },
+    { from: 'meeting-bikes-past', role: 'Attendees', to: ['dossier-laila'] },
+    { from: 'meeting-language-past', role: 'Attendees', to: ['dossier-kees'] },
+    { from: 'meeting-language-past', role: 'Attendees', to: ['dossier-laila'] },
+    { from: 'meeting-digital-past', role: 'Attendees', to: ['dossier-mila'] },
+    { from: 'meeting-digital-past', role: 'Attendees', to: ['dossier-jan'] },
+  ],
+};
+
+const CHAT_SAMPLE = {
+  'stadskamer': [
+    { role: 'Director', t: '08:30', text: 'Welkom bij de Stadskamer. Hier beheren we plekken en ambassadeurs.' },
+    { role: 'Director', t: '08:45', text: 'Nieuwe plekken en kantoren kun je hier vastleggen.' }
+  ],
+  'place-kei': [
+    { role: 'Director', t: '09:00', text: 'Welkom bij onze nieuwe plek!' },
+    { role: 'PlaceManager', t: '09:15', text: 'Dank u. De eerste activiteiten staan klaar.' },
+    { role: 'Ambassadors', t: '09:30', text: 'Mooi, dan kan ik deelnemers gaan aanmelden.' }
+  ],
+  'place-library': [
+    { role: 'PlaceManager', t: '10:00', text: 'De bibliotheek is deze week extra open voor taallessen.' },
+    { role: 'Ambassadors', t: '10:12', text: 'Fijn, dat past goed bij mijn deelnemers.' }
+  ],
+  'activity-cooking': [
+    { role: 'PlaceManager', t: '11:05', text: 'De volgende bijeenkomst staat gepland.' },
+    { role: 'Ambassadors', t: '11:20', text: 'Twee van mijn deelnemers willen graag mee.' }
+  ],
+  'meeting-cooking-upcoming': [
+    { role: 'Guide', t: '08:45', text: 'Ik verwacht zes deelnemers.' },
+    { role: 'Ambassadors', t: '08:50', text: 'Fatima komt ook, ze heeft zich aangemeld.' }
+  ],
+  'office-anna': [
+    { role: 'Director', t: '13:00', text: 'Kantoor Anna is aangemaakt.' },
+    { role: 'Ambassador', t: '13:10', text: 'Dank, ik ga aan de slag met mijn deelnemers.' }
+  ]
+};
+
+let db, S;
+function mk(type, ext, users, things) {
+  const c = M.contexts[type], id = 'i' + (++db.n);
+  const i = { id, type, ext: ext || {}, users: {}, things: {}, cr: {} };
+  for (const r in c.users) i.users[r] = (users && users[r]) || [];
+  for (const r in c.things) i.things[r] = (things && things[r]) || [];
+  for (const r in c.cr) i.cr[r] = [];
+  db.inst[id] = i;
+  return id;
+}
+const add = (parent, role, id) => { parent.cr[role].push(id); return id; };
+function seed() {
+  db = { n: 0, inst: {}, persons: {}, chat: {} };
+  for (const [id, person] of Object.entries(SAMPLE.people)) db.persons[id] = { ...person };
+  const keys = {};
+  const build = (node, parent, role) => {
+    const id = mk(node.type, { ...node.ext }, node.users, node.things);
+    if (node.key) keys[node.key] = id;
+    if (parent) add(db.inst[parent], role, id);
+    for (const [childRole, children] of Object.entries(node.contexts || {})) {
+      for (const child of children) build(child, id, childRole);
+    }
+    return id;
+  };
+  db.root = build(SAMPLE.root);
+  for (const [key, msgs] of Object.entries(CHAT_SAMPLE)) if (keys[key]) db.chat[keys[key]] = msgs.map(m => ({ ...m }));
+  for (const link of SAMPLE.links) {
+    const source = db.inst[keys[link.from]];
+    const relation = cdef(source).cr[link.role];
+    for (const key of link.to) {
+      const target = keys[key];
+      source.cr[link.role].push(target);
+      relation.onFill?.(source, target);
+    }
+  }
+}
+
+/* =====================================================================
+   GENERIC ENGINE (no model-specific logic below this line)
+   ===================================================================== */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const cdef = i => M.contexts[i.type];
+const pname = pid => { const p = db.persons[pid]; return p ? p.FirstName + ' ' + p.LastName : null; };
+const roleName = (i, role) => cdef(i).roleLabels?.[role] || role;
+const words = text => text.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2');
+
+function reach() {
+  const out = [], q = [db.root], seen = new Set();
+  while (q.length) {
+    const i = db.inst[q.shift()]; if (!i || seen.has(i.id)) continue;
+    seen.add(i.id); out.push(i);
+    for (const r in cdef(i).cr) if (cdef(i).cr[r].contain) q.push(...i.cr[r]);
+  }
+  return out;
+}
+const all = type => reach().filter(i => i.type === type);
+const allAmbassadors = () => all('AmbassadorOffice').flatMap(o => o.users.Ambassador).filter(Boolean);
+function parentOf(id) {
+  for (const i of reach()) for (const r in cdef(i).cr) if (cdef(i).cr[r].contain && i.cr[r].includes(id)) return i;
+  return null;
+}
+const usersOf = (i, r) => { const d = cdef(i).users[r]; return d.calc ? d.calc(i) : i.users[r]; };
+const ctxIds = (i, r) => { const d = cdef(i).cr[r]; return d.calc ? d.calc(i) : i.cr[r]; };
+const hasRole = (i, pid) => Object.keys(cdef(i).users).some(r => usersOf(i, r).includes(pid));
+const title = i => { const c = cdef(i); return c.nameProp ? `${c.label}: ${i.ext[c.nameProp] || '(naamloos)'}` : c.label; };
+const short = i => { const c = cdef(i); return c.nameProp ? (i.ext[c.nameProp] || '(naamloos)') : c.label; };
+
+/* Merge all perspectives of a role per target; blocks whose state does not hold are only noted. */
+function persp(i, role) {
+  const m = new Map();
+  for (const p of cdef(i).users[role].persp) {
+    const key = p.on + '>' + (p.nested || '');
+    let e = m.get(key);
+    if (!e) m.set(key, e = { on: p.on, nested: p.nested, props: {}, only: new Set(), actions: [], newAction: null, inactive: [] });
+    if (p.state && !cdef(i).states[p.state](i)) { e.inactive.push(p.state); continue; }
+    for (const [n, v] of Object.entries(p.props)) if (e.props[n] !== 'rw') e.props[n] = v;
+    p.only.forEach(v => e.only.add(v));
+    e.actions.push(...(p.actions || []));
+    e.newAction = p.newAction || e.newAction;
+  }
+  return [...m.values()];
+}
+const canCreate = e => e.only.has('Create') || e.only.has('CreateAndFill');
+const canFill = e => e.only.has('Fill') || e.only.has('CreateAndFill');
+
+/* items of a role: refs */
+function itemsOf(i, role) {
+  const c = cdef(i);
+  if (role === 'External') return [{ k: 'ext', id: i.id }];
+  if (c.users[role]) return usersOf(i, role).map((pid, idx) => ({ k: 'user', pid, idx, inst: i, role }));
+  if (c.things[role]) return i.things[role].map(obj => ({ k: 'thing', obj, inst: i, role }));
+  return ctxIds(i, role).map(id => ({ k: 'ctx', id, inst: i, role }));
+}
+const ownerOf = r => (r.k === 'ctx' || r.k === 'ext') ? db.inst[r.id] : r.inst;
+function pdef(r, p) {
+  if (r.k === 'user') return M.personProps[p];
+  if (r.k === 'thing') return cdef(r.inst).things[r.role].props[p];
+  return cdef(db.inst[r.id]).ext[p];
+}
+function getv(r, p) {
+  const d = pdef(r, p) || {};
+  if (r.k === 'user') return db.persons[r.pid]?.[p] ?? '';
+  if (r.k === 'thing') return d.calc ? d.calc(r.inst) : (r.obj.props[p] ?? '');
+  const i = db.inst[r.id]; return d.calc ? d.calc(i) : (i.ext[p] ?? '');
+}
+function setv(r, p, v) {
+  if (r.k === 'thing') r.obj.props[p] = v; else if (r.k === 'ctx' || r.k === 'ext') db.inst[r.id].ext[p] = v;
+}
+function refLabel(r, e) {
+  if (r.k === 'ctx') { const t = db.inst[r.id]; return short(t); }
+  if (r.k === 'user') return r.pid ? (pname(r.pid) || '') : null;
+  return '';
+}
+
+function reg(o) { S.reg.push(o); return S.reg.length - 1; }
+
+function cell(r, p, mode) {
+  const d = pdef(r, p) || {}, v = getv(r, p), edit = mode === 'rw' && !d.calc && r.k !== 'user';
+  if (!edit) return `<span>${esc(d.valueLabels?.[v] || v) || '<span class="muted">–</span>'}</span>`;
+  const attr = `data-act="set" data-ref="${reg(r)}" data-prop="${p}" aria-label="${esc(d.label || p)}"`;
+  if (d.options) return `<select ${attr}>${['', ...d.options].map(o => `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(d.valueLabels?.[o] || o)}</option>`).join('')}</select>`;
+  if (d.type === 'Boolean') return `<input type="checkbox" ${v ? 'checked' : ''} ${attr}>`;
+  if (d.type === 'Date') return `<input type="date" value="${esc(v)}" ${attr}>`;
+  return `<input type="${d.type === 'Number' ? 'number' : 'text'}" value="${esc(v)}" ${attr}>`;
+}
+const plabel = (r, p) => (pdef(r, p) || {}).label || p;
+
+function body(i, role, e, form, selectable = false) {
+  const items = itemsOf(i, role), props = Object.keys(e.props);
+  const kind = role === 'External' ? 'ext' : cdef(i).users[role] ? 'user' : cdef(i).things[role] ? 'thing' : 'ctx';
+  const defn = kind === 'ctx' ? cdef(i).cr[role] : null;
+  let h = '';
+  const sampleRef = items[0];
+  if (form && items.length && props.length) {
+    h += '<dl class="form">' + items.map(r => props.map(p => `<dt>${esc(plabel(r, p))}</dt><dd>${cell(r, p, e.props[p])}</dd>`).join('')).join('') + '</dl>';
+  } else if (items.length) {
+    const hidden = !props.length && kind === 'ctx';
+    const cols = props.length ? props : [];
+    h += '<table><thead><tr>' + (kind === 'user' && !props.length ? '<th>Rol</th>' : '') + (hidden ? '<th>Item</th>' : '')
+      + cols.map(p => `<th>${esc(plabel(sampleRef, p))}</th>`).join('') + '<th></th></tr></thead><tbody>';
+    for (const r of items) {
+      const sel = kind === 'ctx' && S.sel[i.id + role] === r.id;
+      let first = '';
+      if (kind === 'user' && !props.length) first = `<td>${r.pid ? 'ingevuld' : '<i class="muted">vacant</i>'}</td>`;
+      if (hidden) first = '<td class="muted">verborgen</td>';
+      h += `<tr class="${sel ? 'sel' : ''}">${first}` + cols.map((p, n) => {
+        const c = cell(r, p, e.props[p]);
+        return `<td>${kind === 'ctx' && selectable && n === 0 && e.props[p] !== 'rw' ? `<button class="link" data-act="sel" data-key="${esc(i.id + role)}" data-id="${r.id}">${c}</button>` : c}</td>`;
+      }).join('') + '<td>';
+      if (kind === 'ctx' && selectable && props.length && e.props[props[0]] === 'rw') h += `<button class="link small" data-act="sel" data-key="${esc(i.id + role)}" data-id="${r.id}">kies ▸</button> `;
+      if (kind === 'user' && !r.pid && canFill(e) && !defn) h += `<button class="b" data-act="fillslot" data-ref="${reg(r)}">Kies persoon</button> `;
+      if (e.only.has('Remove')) h += `<button class="b del" data-act="remove" data-ref="${reg(r)}" aria-label="Verwijder">✕</button>`;
+      h += '</td></tr>';
+    }
+    h += '</tbody></table>';
+  } else h += '<p class="muted small">Nog geen items.</p>';
+  if (defn && defn.calc) h += `<p class="muted small">berekend: ${esc(defn.note || '')}</p>`;
+  if (kind === 'user' && cdef(i).users[role].calc) h += `<p class="muted small">berekend: ${esc(cdef(i).users[role].note || '')}</p>`;
+  const tb = [];
+  const calcd = (defn && defn.calc) || (kind === 'user' && cdef(i).users[role].calc);
+  if (!calcd) {
+    if (kind === 'ctx') {
+      if ((canCreate(e) || canFill(e)) && defn.contain) tb.push(`<button class="b" data-act="newctx" data-ref="${reg({ i, role, e })}">＋ Nieuw…</button>`);
+      else if (canCreate(e) || canFill(e)) tb.push(`<button class="b" data-act="pickctx" data-ref="${reg({ i, role, e })}">＋ Kies…</button>`);
+    } else if (kind === 'user') {
+      if (e.only.has('CreateAndFill')) tb.push(`<button class="b" data-act="addperson" data-ref="${reg({ i, role, e })}">＋ Persoon toevoegen…</button>`);
+      else if (e.only.has('Create')) tb.push(`<button class="b" data-act="addslot" data-ref="${reg({ i, role })}">＋ Toevoegen</button>`);
+      else if (e.only.has('Fill')) tb.push(`<button class="b" data-act="addperson" data-ref="${reg({ i, role, e })}">＋ Persoon koppelen…</button>`);
+    } else if (kind === 'thing' && canCreate(e)) tb.push(`<button class="b" data-act="addthing" data-ref="${reg({ i, role })}">＋ Toevoegen</button>`);
+  }
+  for (const a of e.actions) tb.push(`<button class="b" data-act="run" data-name="${a}" data-ref="${reg({ i })}">${esc(M.actions[a].label || words(a))}</button>`);
+  if (tb.length) h += `<div class="toolbar">${tb.join('')}</div>`;
+  return h;
+}
+
+function card(i, e, ttl, form, nestedEntries) {
+  const hint = e.inactive.length ? `<span class="hint small">alleen als: ${esc([...new Set(e.inactive)].map(state => state === 'Planned' ? 'Gepland' : state).join(', '))}</span>` : '';
+  let h = `<article class="card"><h3>${esc(ttl)}<span class="sp"></span>${hint}</h3><div class="in">${body(i, e.on, e, form, Boolean(nestedEntries?.length))}`;
+  if (nestedEntries && nestedEntries.length) {
+    const ids = itemsOf(i, e.on).map(r => r.id);
+    const sel = ids.includes(S.sel[i.id + e.on]) ? S.sel[i.id + e.on] : ids[0];
+    if (sel) {
+      const t = db.inst[sel];
+      for (const n of nestedEntries) {
+        h += `<article class="card nested"><h3>In “${esc(short(t))}”: ${esc(roleName(t, n.nested))}</h3><div class="in">${body(t, n.nested, n, false)}</div></article>`;
+      }
+    }
+  }
+  return h + '</div></article>';
+}
+
+function renderWhat(i) {
+  const el = $('#what');
+  if (!S.role) { el.innerHTML = '<p class="muted">Kies een rol in de kolom Wie.</p>'; return; }
+  const u = cdef(i).users[S.role], list = persp(i, S.role);
+  const top = list.filter(e => !e.nested), nested = list.filter(e => e.nested);
+  const done = new Set();
+  let h = '';
+  for (const [kind, ttl, on] of u.screen) {
+    const e = top.find(x => x.on === on); if (!e) continue;
+    done.add(on);
+    h += card(i, e, ttl, kind === 'form', nested.filter(n => n.on === on));
+  }
+  const rest = top.filter(e => !done.has(e.on));
+  if (rest.length) {
+    h += `<details ${u.screen.length && !rest.some(e => e.on === 'External') ? '' : 'open'}><summary>${u.screen.length ? 'Meer' : 'Perspectieven'} (${rest.length})</summary>`
+      + rest.map(e => card(i, e, e.on === 'External' ? 'Deze ' + cdef(i).label.toLowerCase() : roleName(i, e.on), e.on === 'External', nested.filter(n => n.on === e.on))).join('') + '</details>';
+  }
+  el.innerHTML = h || '<p class="muted">Deze rol heeft geen perspectieven.</p>';
+}
+
+function renderWho(i) {
+  let h = '';
+  for (const [r, d] of Object.entries(cdef(i).users)) {
+    const fillers = usersOf(i, r);
+    h += `<div class="role ${S.role === r ? 'active' : ''}"><h3>${esc(roleName(i, r))}${d.mand ? '<span class="badge">verplicht</span>' : ''}${d.rel ? '<span class="badge">meerdere</span>' : ''}${d.calc ? '<span class="badge" title="' + esc(d.note || '') + '">berekend</span>' : ''}</h3>`;
+    if (!fillers.length) h += `<button class="who-btn vacant" data-act="role" data-role="${r}">(niemand)</button>`;
+    for (const pid of fillers) {
+      if (!pid) { h += `<button class="who-btn vacant" data-act="role" data-role="${r}">(vacant)</button>`; continue; }
+      h += `<button class="who-btn ${pid === S.actor && S.role === r ? 'me' : ''}" data-act="role" data-role="${r}" data-pid="${pid}">${esc(pname(pid))}${pid === S.actor ? ' (ik)' : ''}</button>`;
+    }
+    h += '</div>';
+  }
+  $('#who').innerHTML = h;
+}
+
+const SKINS = ['#f5d0b0', '#e8b48a', '#c98f65', '#8d5a3b', '#f1c9a5'];
+const HAIRS = ['#2b2118', '#6b4426', '#b5651d', '#d9b45a', '#8a8a8a', '#a3361f'];
+const BGS = ['#0b5cad', '#1d7a46', '#b25e09', '#7a3fb0', '#0a7f8c', '#b3261e', '#8c564b', '#d6336c'];
+function tint(hex) {
+  const n = parseInt(hex.slice(1), 16), m = v => Math.round(v + (255 - v) * 0.88);
+  return `rgb(${m(n >> 16)},${m((n >> 8) & 255)},${m(n & 255)})`;
+}
+// Drawn face: stable skin tone, hair and background per person, derived from the order in db.persons.
+function faceSvg(pid) {
+  const n = Math.max(0, Object.keys(db.persons).indexOf(pid)), style = n % 4;
+  const skin = SKINS[n % SKINS.length], hair = HAIRS[(n * 5 + 1) % HAIRS.length], bg = BGS[n % BGS.length];
+  return `<svg class="face" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="${tint(bg)}"/>`
+    + (style === 1 || style === 3 ? `<rect x="5.2" y="6" width="13.6" height="12" rx="6" fill="${hair}"/>` : '')
+    + `<path d="M3.5 22.5 Q4 17.5 12 17.5 Q20 17.5 20.5 22.5 Z" fill="${bg}"/><circle cx="12" cy="11.2" r="5.6" fill="${skin}"/>`
+    + (style === 3 ? `<circle cx="12" cy="4.6" r="2.4" fill="${hair}"/>` : '')
+    + (style !== 2 ? `<path d="M6.2 10.6 Q6.4 5.2 12 5.2 Q17.6 5.2 17.8 10.6 Q14.5 8.2 12 8.4 Q9.5 8.2 6.2 10.6 Z" fill="${hair}"/>`
+      : `<path d="M6.6 9.6 Q8 5.8 12 5.8 Q16 5.8 17.4 9.6 Q15 7.8 12 7.8 Q9 7.8 6.6 9.6 Z" fill="${hair}"/>`)
+    + `<circle cx="10.1" cy="11.4" r=".75" fill="#2b2118"/><circle cx="13.9" cy="11.4" r=".75" fill="#2b2118"/>`
+    + `<path d="M10.2 13.6 Q12 15.2 13.8 13.6" fill="none" stroke="#8a3b2a" stroke-width=".8" stroke-linecap="round"/></svg>`;
+}
+function renderChat(i) {
+  const msgs = db.chat[i.id] || [], log = $('#chatlog');
+  log.innerHTML = msgs.length
+    ? msgs.map(m => {
+      const pid = m.pid || usersOf(i, m.role).find(Boolean), who = pid ? pname(pid) : null;
+      return `<div class="msg${m.role === S.role ? ' mine' : ''}"><span class="faceWrap" title="${esc(who || roleName(i, m.role))}">${pid ? faceSvg(pid) : '👤'}</span>`
+        + `<div class="txt"><div class="by">${esc((who ? who + ' · ' : '') + roleName(i, m.role))}<span>${esc(m.t)}</span></div>${esc(m.text)}</div></div>`;
+    }).join('')
+    : '<p class="muted small">Nog geen berichten.</p>';
+  log.scrollTop = log.scrollHeight;
+  $('#chatin').placeholder = S.role ? 'Bericht als ' + roleName(i, S.role) : 'Kies eerst een rol';
+  $('#chatin').disabled = !S.role;
+}
+
+/* Tree: chain from the root to the current context, then the child contexts the current role may open. */
+function renderTree(i) {
+  const chain = []; for (let c = i; c; c = parentOf(c.id)) chain.unshift(c);
+  const relOf = (c, n) => {
+    if (!n) return 'Start';
+    const p = chain[n - 1];
+    return roleName(p, Object.keys(cdef(p).cr).find(r => cdef(p).cr[r].contain && p.cr[r].includes(c.id)));
+  };
+  const nodes = chain.map((c, n) => ({ i: c, depth: n, parent: n - 1, rel: relOf(c, n), go: c.id !== i.id && hasRole(c, S.actor) }));
+  const list = S.role ? persp(i, S.role) : [];
+  for (const r of Object.keys(cdef(i).cr)) {
+    const e = list.find(x => x.on === r && !x.nested);
+    if (!e || !Object.keys(e.props).length) continue;
+    for (const id of ctxIds(i, r)) { const t = db.inst[id]; if (hasRole(t, S.actor)) nodes.push({ i: t, depth: chain.length, parent: chain.length - 1, rel: roleName(i, r), go: true }); }
+  }
+  const KIND = { StadskamerApp: ['#0b5cad', '🏛'], Place: ['#1d7a46', '📍'], Activity: ['#b25e09', '🎯'], Meeting: ['#7a3fb0', '📅'], AmbassadorOffice: ['#0a7f8c', '🏢'], Dossier: ['#b3261e', '📁'] };
+  const W = 260, H = 34, GAP = 6, IND = 12, top = 6;
+  const x = n => 6 + n.depth * IND, y = k => top + k * (H + GAP);
+  let links = '', boxes = '';
+  nodes.forEach((n, k) => {
+    const w = W - x(n) - 6, name = short(n.i), max = Math.floor((w - 42) / 5.6);
+    const cut = name.length > max ? name.slice(0, max - 1) + '…' : name;
+    const [col, ico] = KIND[n.i.type] || ['#5b6775', '◼'];
+    if (n.parent >= 0) { const px = x(nodes[n.parent]) + 6, py = y(n.parent) + H, cy = y(k) + H / 2; links += `<path class="link" d="M${px} ${py} V${cy - 3} Q${px} ${cy} ${px + 3} ${cy} H${x(n) - 3}"/><polygon class="arrow" points="${x(n) - 3.5},${cy - 2.5} ${x(n)},${cy} ${x(n) - 3.5},${cy + 2.5}"/>`; }
+    const attrs = n.i.id === i.id ? ' cur' : n.go ? `" data-act="go" data-id="${n.i.id}" tabindex="0" role="button` : '';
+    boxes += `<g class="node${attrs}" style="--k:${col};--kt:${tint(col)}" aria-label="${esc(name)}"><title>${esc(name)}</title><rect class="bx" x="${x(n)}" y="${y(k)}" width="${w}" height="${H}" rx="8"/>`
+      + `<rect class="st" x="${x(n)}" y="${y(k) + 6}" width="3" height="${H - 12}" rx="1.5"/>`
+      + `<circle class="dot" cx="${x(n) + 18}" cy="${y(k) + H / 2}" r="10"/><text class="ic" x="${x(n) + 18}" y="${y(k) + H / 2 + 3.5}" text-anchor="middle">${ico}</text>`
+      + `<text class="l" x="${x(n) + 34}" y="${y(k) + 13}">${esc(n.rel)}</text><text class="n" x="${x(n) + 34}" y="${y(k) + 25.5}">${esc(cut)}</text></g>`;
+  });
+  const total = top + nodes.length * (H + GAP);
+  $('#tree').innerHTML = `<svg class="tree" viewBox="0 0 ${W} ${total}" role="group" aria-label="Structuur van de contexten">${links}${boxes}</svg>`;
+}
+
+function navBtn(t, text) {
+  if (!hasRole(t, S.actor)) return '';
+  return `<button class="nav" data-act="go" data-id="${t.id}">${esc(text)}</button>`;
+}
+function renderWhere(i) {
+  let h = '';
+  const par = parentOf(i.id);
+  if (par) {
+    const parentLink = navBtn(par, '↑ ' + title(par));
+    if (parentLink) h += `<div class="group"><h3>Boven</h3>${parentLink}</div>`;
+  }
+  const list = S.role ? persp(i, S.role) : [];
+  for (const r of Object.keys(cdef(i).cr)) {
+    const e = list.find(x => x.on === r && !x.nested), nested = list.some(x => x.on === r && x.nested);
+    if (!e && !nested) continue;
+    const d = cdef(i).cr[r];
+    const sc = (cdef(i).users[S.role].screen || []).find(x => x[2] === r);
+    h += `<div class="group"><h3>${esc(sc ? sc[1] : roleName(i, r))}</h3>`;
+    if (e && Object.keys(e.props).length) h += ctxIds(i, r).map(id => navBtn(db.inst[id], short(db.inst[id]))).filter(Boolean).join('') || '<p class="muted small">Geen toegankelijke contexten.</p>';
+    else if (!d.calc) h += '<p class="muted small">Items niet zichtbaar.</p>';
+    h += '</div>';
+  }
+  $('#where').innerHTML = h || '<p class="muted">Geen verdere contexten.</p>';
+}
+
+function renderCrumbs() {
+  const chain = []; for (let i = db.inst[S.cur]; i; i = parentOf(i.id)) chain.unshift(i);
+  $('#crumbs').innerHTML = chain.map((i, n) => {
+    const text = n === chain.length - 1 ? title(i) : short(i);
+    if (n === chain.length - 1 || !hasRole(i, S.actor)) return `<span class="${n === chain.length - 1 ? 'cur' : ''}">${esc(text)}</span>`;
+    return `<button data-act="go" data-id="${i.id}">${esc(text)}</button>`;
+  }).join(' › ');
+}
+function render() {
+  S.reg = [];
+  if (!db.inst[S.cur]) S.cur = db.root;
+  const i = db.inst[S.cur];
+  if (!cdef(i).users[S.role]) S.role = pickRole(i);
+  $('#identity').textContent = `Je bent ${pname(S.actor) || 'niemand'} in de rol van ${S.role ? roleName(i, S.role) : 'geen rol'} in de context: ${title(i)}`;
+  renderCrumbs(); renderWho(i); renderWhat(i); renderWhere(i); renderChat(i); renderTree(i);
+}
+function pickRole(i) {
+  const roles = Object.keys(cdef(i).users);
+  return roles.find(r => usersOf(i, r).includes(S.actor)) || null;
+}
+function go(id) { S.cur = id; S.role = pickRole(db.inst[id]); setTab('what'); render(); }
+function setTab(t) {
+  S.tab = t;
+  $('main').dataset.tab = t;
+  document.querySelectorAll('.tabs button').forEach(b => {
+    const on = b.dataset.tab === t;
+    b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1;
+  });
+}
+document.querySelector('.tabs').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) setTab(b.dataset.tab); });
+document.querySelector('.tabs').addEventListener('keydown', ev => {
+  const order = ['who', 'what', 'where'], d = { ArrowRight: 1, ArrowLeft: -1 }[ev.key];
+  if (!d) return;
+  const t = order[(order.indexOf(S.tab) + d + 3) % 3]; setTab(t); $('#tab' + t[0].toUpperCase() + t.slice(1)).focus();
+});
+
+/* ---------- interaction ---------- */
+function pick(label, options) {
+  return new Promise(res => {
+    const d = $('#dlg'); $('#dlgTitle').textContent = label;
+    $('#dlgSel').innerHTML = options.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+    if (!options.length) { alert('Niets om uit te kiezen.'); return res(null); }
+    d.onclose = () => res(d.returnValue === 'ok' ? $('#dlgSel').value : null);
+    d.showModal();
+  });
+}
+const peopleOptions = used => Object.keys(db.persons).filter(p => !used.includes(p)).map(p => [p, pname(p)]);
+
+document.addEventListener('click', async ev => {
+  const b = ev.target.closest('[data-act]'); if (!b) return;
+  const a = b.dataset.act, o = b.dataset.ref !== undefined ? S.reg[+b.dataset.ref] : null;
+  if (a === 'go') return go(b.dataset.id);
+  if (a === 'role') { S.role = b.dataset.role; if (b.dataset.pid) S.actor = b.dataset.pid; setTab('what'); return render(); }
+  if (a === 'sel') { S.sel[b.dataset.key] = b.dataset.id; return render(); }
+  if (a === 'run') { M.actions[b.dataset.name].run(o.i, S.actor); return render(); }
+  if (a === 'newctx') {
+    const act = o.e.newAction;
+    if (act) M.actions[act].run(o.i, S.actor);
+    else {
+      const t = cdef(o.i).cr[o.role].filledBy;
+      add(o.i, o.role, mk(t, { [M.contexts[t].nameProp]: 'Nieuw' }));
+    }
+    return render();
+  }
+  if (a === 'pickctx') {
+    const d = cdef(o.i).cr[o.role];
+    const cand = d.candidates ? d.candidates(o.i) : all(d.filledBy).map(x => x.id);
+    const v = await pick('Kies:', cand.filter(id => !o.i.cr[o.role].includes(id)).map(id => [id, short(db.inst[id])]));
+    if (v) { o.i.cr[o.role].push(v); d.onFill && d.onFill(o.i, v); }
+    return render();
+  }
+  if (a === 'addslot') { o.i.users[o.role].push(null); return render(); }
+  if (a === 'addperson') {
+    const v = await pick('Kies persoon:', peopleOptions(o.i.users[o.role]));
+    if (v) { const s = o.i.users[o.role]; const k = s.indexOf(null); k >= 0 ? (s[k] = v) : s.push(v); }
+    return render();
+  }
+  if (a === 'fillslot') {
+    const v = await pick('Kies persoon:', peopleOptions(o.inst.users[o.role]));
+    if (v) o.inst.users[o.role][o.idx] = v;
+    return render();
+  }
+  if (a === 'addthing') { o.i.things[o.role].push({ props: {} }); return render(); }
+  if (a === 'remove') {
+    if (o.k === 'user') o.inst.users[o.role].splice(o.idx, 1);
+    else if (o.k === 'thing') o.inst.things[o.role].splice(o.inst.things[o.role].indexOf(o.obj), 1);
+    else {
+      const relation = cdef(o.inst).cr[o.role], l = o.inst.cr[o.role];
+      l.splice(l.indexOf(o.id), 1);
+      relation.onRemove?.(o.inst, o.id);
+      if (relation.contain) { delete db.inst[o.id]; delete db.chat[o.id]; }
+    }
+    return render();
+  }
+});
+document.addEventListener('change', ev => {
+  const t = ev.target;
+  if (t.dataset.act === 'set') {
+    const ref = S.reg[+t.dataset.ref], definition = pdef(ref, t.dataset.prop);
+    setv(ref, t.dataset.prop, definition.type === 'Boolean' ? t.checked : t.value);
+    render();
+  }
+});
+
+$('#chatform').addEventListener('submit', ev => {
+  ev.preventDefault();
+  const text = $('#chatin').value.trim();
+  if (!text || !S.role) return;
+  const d = new Date(), t = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  (db.chat[S.cur] = db.chat[S.cur] || []).push({ role: S.role, pid: S.actor, t, text });
+  $('#chatin').value = '';
+  renderChat(db.inst[S.cur]);
+});
+document.addEventListener('keydown', ev => {
+  const n = ev.target.closest && ev.target.closest('g.node[data-act]');
+  if (n && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); n.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
+});
+
+function start() {
+  seed();
+  S = { cur: db.root, actor: 'dora', role: null, sel: {}, reg: [] };
+  S.role = pickRole(db.inst[db.root]);
+  setTab('what');
+  render();
+}
+start();
+</script>
+</body>
+</html>

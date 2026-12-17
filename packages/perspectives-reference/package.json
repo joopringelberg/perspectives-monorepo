@@ -9,6 +9,7 @@
     "setup": "bundle install",
     "build": "node scripts/build.mjs",
     "build:pdf": "bundle exec asciidoctor-pdf --failure-level WARN overview.adoc -D output-pdf",
+    "build:sources": "mkdir -p output-sources && rm -f output-sources/perspectives-reference-sources.zip && zip -r output-sources/perspectives-reference-sources.zip ./*.adoc images adoc-colony.css extrastyles.css",
     "publish:reference": "pnpm run build && scp -r output/. joop@inplace.works:/var/www/mycontexts.com/reference/",
     "test": "node --test scripts/build.test.mjs",
     "lint": "eslint scripts/"
