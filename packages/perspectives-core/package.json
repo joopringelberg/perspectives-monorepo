@@ -12,6 +12,7 @@
     "js-yaml": "^4.1.0",
     "lru-cache": "^11.1.0",
     "pouchdb-browser": "^9.0.0",
+    "perspectives-utilities": "workspace:*",
     "purescript-yoga-subtlecrypto": "github:rowtype-yoga/purescript-yoga-subtlecrypto"
   },
   "peerDependencies": {

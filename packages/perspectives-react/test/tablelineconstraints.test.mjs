@@ -18,6 +18,7 @@ const modules = {
   './roleinstance.js': { default: 'RoleInstance', __esModule: true },
   './urifunctions.js': { isInPublicScheme: () => false },
   './modelDependencies': { default: {}, __esModule: true },
+  './rankedTable': {},
   './userMessaging.js': {},
   './perspectivesFile.js': {},
   './markdownWidget.js': {},

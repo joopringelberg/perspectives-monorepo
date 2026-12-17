@@ -10,6 +10,27 @@
   width: 100%;
 }
 
+.rank-controls {
+  width: 6rem;
+  white-space: nowrap;
+}
+
+.rank-controls [aria-disabled="true"] {
+  opacity: 0.5;
+}
+
+.rank-handle[draggable="true"] {
+  cursor: grab;
+}
+
+.rank-drop-before > td {
+  box-shadow: inset 0 3px var(--bs-primary);
+}
+
+.rank-drop-after > td {
+  box-shadow: inset 0 -3px var(--bs-primary);
+}
+
 .weighted-columns > thead > tr > th,
 .weighted-columns > tbody > tr > td {
   overflow-wrap: anywhere;

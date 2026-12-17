@@ -1,3 +1,7 @@
+import { rankBetween } from "perspectives-utilities/src/fractionalIndex.js";
+
+export const rankBetween_ = lower => upper => () => rankBetween(lower || null, upper || null);
+
 export function formatDateTimeImpl( epoch, locale, options)
 {
   const opts = JSON.parse(options);

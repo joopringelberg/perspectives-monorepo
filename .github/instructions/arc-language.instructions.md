@@ -98,6 +98,8 @@ ARC is whitespace-sensitive at the block level. Query operator precedence and ac
 
 Screen table columns can use `fields` entries with `columnWeight = <positive integer>`. Widths are proportional across visible columns, with unspecified weights defaulting to 1. This also applies to master tables, not form widths. Weights support all property ranges; only `minLines`/`maxLines` require String properties. Without explicit visible weights, automatic table layout is unchanged.
 
+`sys:SortedRole` supplies a stored String Index and an Unranked initialization state; include `aspect user sys:SortedRoleInitializer` in the containing context. Tables automatically hide and sort by Index when it is loaded; moving requires the table user's Consult/SetPropertyValue permission. Utilities NextRank/RankBetween generate lexical ranks, with empty query results as open boundaries. Never use private facets to hide a shared ordering key.
+
 A perspective relates a user role (the subject) to a role or query of roles (the object) and specifies what that user can see and do. Model every intended access path; a type declaration, binding, aspect, screen, or property does not itself grant permission. Treat perspectives as the model's authorization and visibility policy, similar to RBAC but with query-selected objects, state-dependent rules, and synchronization semantics.
 
 Basic shape:

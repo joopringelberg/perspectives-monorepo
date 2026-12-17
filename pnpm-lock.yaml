@@ -252,6 +252,9 @@ importers:
       lru-cache:
         specifier: ^11.1.0
         version: 11.1.0
+      perspectives-utilities:
+        specifier: workspace:*
+        version: link:../perspectives-utilities
       pouchdb-browser:
         specifier: ^9.0.0
         version: 9.0.0
@@ -473,6 +476,9 @@ importers:
       perspectives-proxy:
         specifier: workspace:*
         version: link:../perspectives-proxy
+      perspectives-utilities:
+        specifier: workspace:*
+        version: link:../perspectives-utilities
       pouchdb-browser:
         specifier: ^9.0.0
         version: 9.0.0

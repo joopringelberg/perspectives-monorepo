@@ -24,6 +24,20 @@ import TableCell from "./tablecell.js";
 import "././styles/components.css";
 import { Perspective, Roleinstancewithprops, SerialisedProperty, RoleInstanceT, RoleType, FilterValueEntry, FieldDisplayConstraint } from "perspectives-proxy";
 import { WithOutBehavioursProps } from "./adorningComponentWrapper";
+import i18next from "i18next";
+
+interface RowReordering
+{
+  enabled: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  move: (direction: -1 | 1) => void;
+  dragStart: React.DragEventHandler<HTMLButtonElement>;
+  dragEnd: React.DragEventHandler<HTMLButtonElement>;
+  dragOver: React.DragEventHandler<HTMLTableRowElement>;
+  drop: React.DragEventHandler<HTMLTableRowElement>;
+  dropPosition?: "before" | "after";
+}
 
 ////////////////////////////////////////////////////////////////////////////////
 // TABLEROW
@@ -42,6 +56,7 @@ interface TableRowProps
   , openContextOnClick?: boolean
   , typeAheadFillFromCandidates?: FilterValueEntry[]
   , fieldConstraints?: FieldDisplayConstraint[]
+  , reordering?: RowReordering
   , editCard?: boolean
   , onEditCardHandled?: () => void
   }
@@ -218,9 +233,48 @@ export default class TableRow extends PerspectivesComponent<TableRowProps>
               onTouchStart={component.handleTouchStart}
               onTouchEnd={component.handleTouchEnd}
               onTouchCancel={component.handleTouchCancel}
+              onDragOver={component.props.reordering?.dragOver}
+              onDrop={component.props.reordering?.drop}
+              className={component.props.reordering?.dropPosition ? `rank-drop-${component.props.reordering.dropPosition}` : undefined}
               ref={component.ref}
               key={ roleInstanceWithProps.roleId }
             >{
+              component.props.reordering && <td className="rank-controls">
+                <span
+                  onClick={event => event.stopPropagation()}
+                  onDoubleClick={event => event.stopPropagation()}
+                  onTouchStart={event => event.stopPropagation()}
+                  onKeyDown={event => {
+                    event.stopPropagation();
+                    const order = component.props.reordering!;
+                    if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+                      event.preventDefault();
+                      if (order.enabled && (event.key === "ArrowUp" ? order.canMoveUp : order.canMoveDown)) {
+                        order.move(event.key === "ArrowUp" ? -1 : 1);
+                      }
+                    }
+                  }}
+                >
+                  <button type="button" className="btn btn-sm rank-handle"
+                    aria-label={i18next.t("table_rank_drag", { ns: "preact", name: roleInstanceWithProps.readableName })}
+                    aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                    aria-disabled={!component.props.reordering.enabled || undefined}
+                    draggable={component.props.reordering.enabled}
+                    onDragStart={component.props.reordering.dragStart}
+                    onDragEnd={component.props.reordering.dragEnd}
+                  ><span aria-hidden="true">::</span></button>
+                  {([-1, 1] as const).map(direction => {
+                    const order = component.props.reordering!;
+                    const allowed = order.enabled && (direction === -1 ? order.canMoveUp : order.canMoveDown);
+                    return <button key={direction} type="button" className="btn btn-sm"
+                      aria-label={i18next.t(direction === -1 ? "table_rank_up" : "table_rank_down", { ns: "preact", name: roleInstanceWithProps.readableName })}
+                      aria-disabled={!allowed || undefined}
+                      onClick={() => { if (allowed) order.move(direction); }}
+                    ><span aria-hidden="true">{direction === -1 ? "\u2191" : "\u2193"}</span></button>;
+                  })}
+                </span>
+              </td>
+            }{
               component.props.orderedProperties.map( serialisedProperty =>
                 <TableCell
                   key={serialisedProperty.id}

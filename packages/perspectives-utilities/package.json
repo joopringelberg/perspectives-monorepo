@@ -1,6 +1,7 @@
 {
   "name": "perspectives-utilities",
   "version": "3.0.0",
+  "type": "module",
   "description": "Utility functions common to multiple perspectives projects.",
   "license": "GPL-3.0-or-later",
   "author": "Joop Ringelberg <joop.ringelberg@gmail.com>",
@@ -10,5 +11,7 @@
   },
   "main": "src/utilities.purs",
   "homepage": "https://github.com/joopringelberg/perspectives-utilities#readme",
-  "scripts": {}
+  "scripts": {
+    "test:ranks": "node --test test/fractionalIndex.test.mjs"
+  }
 }
