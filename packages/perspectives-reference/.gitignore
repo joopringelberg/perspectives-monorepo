@@ -3,3 +3,4 @@ vendor/
 output/
 output-pdf/
 .DS_Store
+output-sources
