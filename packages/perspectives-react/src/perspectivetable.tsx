@@ -16,7 +16,7 @@ import { CardWithFixedBehaviour, WithOutBehavioursProps } from "./adorningCompon
 import { RoleInstanceT, Perspective, SerialisedProperty, PropertyType, Roleinstancewithprops, FilterValueEntry, FieldDisplayConstraint } from "perspectives-proxy";
 import { AppContext } from "./reactcontexts";
 import TableItemContextMenu from "./tableItemContextMenu";
-import { orderPropertiesByPerspective } from "./utilities";
+import { orderedRoleInstances, orderPropertiesByPerspective } from "./utilities";
 
 // Wrapper functional component to derive `isOpen` from Accordion context and pass to the menu.
 const TableItemContextMenuWithOpen: React.FC<{
@@ -245,7 +245,7 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
 
     component.state =
       { column: this.propertyNames[0]
-      , row: Object.keys( component.props.perspective.roleInstances )[0] as RoleInstanceT
+      , row: component.orderedRoleInstances()[0]?.roleId as RoleInstanceT
       , contextMenuRole: undefined
       , contextMenuPosition: undefined
       , contextMenuVisible: false
@@ -385,7 +385,7 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
     if (this.state.row && !this.props.perspective.roleInstances[this.state.row] &&
         !(this.state.pendingCreatedRow && this.props.perspective.roleInstances[this.state.pendingCreatedRow]))
     {
-      this.setState({row: Object.keys( this.props.perspective.roleInstances )[0] as RoleInstanceT});
+      this.setState({row: this.orderedRoleInstances()[0]?.roleId as RoleInstanceT});
     }
     // If we have a different set of properties, recompute the ordered properties.
     if ( unequalArrays( Object.keys( prevProps.perspective.properties ), Object.keys( this.props.perspective.properties ) ) )
@@ -444,7 +444,7 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
     }
 
     const columnIndex = component.propertyNames.indexOf( component.state.column );
-    const roleIds = Object.keys( component.props.perspective.roleInstances ) as RoleInstanceT[];
+    const roleIds = component.orderedRoleInstances().map(({roleId}) => roleId as RoleInstanceT);
     const rowIndex = roleIds.indexOf( component.state.row );
 
     switch(event.key){
@@ -485,32 +485,25 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
       }
   }
 
+  private orderedRoleInstances(): Roleinstancewithprops[]
+  {
+    const { perspective, sortOnHiddenProperty, sortAscending } = this.props;
+    const instances = orderedRoleInstances(perspective);
+    if (sortOnHiddenProperty !== undefined)
+    {
+      instances.sort((r1, r2) => {
+        const value1 = parseInt(r1.propertyValues[sortOnHiddenProperty]?.values[0]);
+        const value2 = parseInt(r2.propertyValues[sortOnHiddenProperty]?.values[0]);
+        if (value1 < value2) return sortAscending ? -1 : 1;
+        if (value1 > value2) return sortAscending ? 1 : -1;
+        return 0;
+      });
+    }
+    return instances;
+  }
+
   constructTable ()
   {
-    const LESS = -1;
-    const GREATER = 1;
-    const EQUAL = 0;
-    function orderRoleInstances( r1: Roleinstancewithprops, r2: Roleinstancewithprops ) : number
-    {
-      if (component.props.sortOnHiddenProperty !== undefined)
-      {
-        const value1 = r1.propertyValues[component.props.sortOnHiddenProperty]?.values[0];
-        const value2 = r2.propertyValues[component.props.sortOnHiddenProperty]?.values[0];
-        if (parseInt( value1 ) < parseInt( value2 ))
-        {
-          return component.props.sortAscending ? LESS : GREATER;
-        }
-        else if (parseInt( value1 ) > parseInt( value2 ))
-        {
-          return component.props.sortAscending ? GREATER : LESS;
-        }
-        else
-        {
-          return EQUAL;
-        }
-      }
-      return EQUAL;
-    }
     const component = this,
       perspective = component.props.perspective;
     const weightsByProperty = new Map(
@@ -544,7 +537,7 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
               onKeyDown={ component.handleKeyDown }
             >
               {
-                Object.values(perspective.roleInstances).sort(orderRoleInstances).map( ({roleId}) =>
+                component.orderedRoleInstances().map( ({roleId}) =>
                   <TableRow
                     key={roleId}
                     roleinstance={roleId as RoleInstanceT}

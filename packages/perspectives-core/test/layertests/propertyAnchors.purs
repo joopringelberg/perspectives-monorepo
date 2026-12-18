@@ -38,6 +38,7 @@ import Perspective.InvertedQuery.Indices (runtimeIndexForFilledQueries', runtime
 import Perspectives.ArrayUnions (ArrayUnions(..))
 import Perspectives.ContextAndRole (addRol_gevuldeRollen, defaultContextRecord, defaultRolRecord, removeRol_gevuldeRollen)
 import Perspectives.CoreTypes (MonadPerspectives, runMonadPerspectivesQuery, (##=))
+import Perspectives.CoreTypes as CoreTypes
 import Perspectives.Cuid2 (cuid2)
 import Perspectives.Data.EncodableMap as EM
 import Perspectives.DependencyTracking.Dependency (findFilledRoleRequests, registerDependency, toAssumption)
@@ -79,6 +80,7 @@ import Perspectives.DomeinFile (DomeinFile(..), DomeinFileRecord)
 import Perspectives.SideCar.PhantomTypedNewtypes (ModelUri(..), Readable)
 import Perspectives.RunPerspectives (runPerspectivesWithoutCouchdb)
 import Perspectives.SetupCouchdb (setRTFillerKeyView)
+import Perspectives.TypePersistence.PerspectiveSerialisation (stripPerspectiveSort)
 import Test.Perspectives.Utils (runP)
 import Test.Unit (Test, TestSuite, suite, test)
 import Test.Unit.Assert (assert, equal)
@@ -89,6 +91,55 @@ main = runTest theSuite
 
 theSuite :: TestSuite
 theSuite = suite "Perspective property anchors" do
+  test "Perspective context extraction ignores sorting around navigation" do
+    let
+      key = SQD itemDomain (PropertyGetter (ENP (property "Dossier$External$ParticipantName"))) (VDOM PString Nothing) True False
+      sorted = BQD (domain source) (SortF false) source key (range source) False False
+      navigation = SQD itemDomain (DataTypeGetter FillerF) itemDomain False False
+    equal source (stripPerspectiveSort sorted)
+    equal (makeComposition source navigation) (stripPerspectiveSort (makeComposition sorted navigation))
+
+  test "Navigation after sorting retains sort-key dependencies" $
+    withCompiledQueries "(Attendees sorted by (binding >> Eligible)) >> binding" \queries -> do
+      assert "The sort key must be indexed" $ hasPropertyKey (property "Dossier$External$Eligible") queries
+
+  test "Sorting indexes keys and records missing-key assumptions" $
+    withCompiledModel "Attendees sorted by (binding >> Eligible)" \dfr queries -> do
+      assert "The sort key must be indexed" $ hasPropertyKey (property "Dossier$External$Eligible") queries
+      assert "Perspective properties remain indexed" $ hasPropertyKey (property "Dossier$External$ParticipantName") queries
+      case Object.lookup (unwrap $ role "Meeting$OwnAttendees") dfr.calculatedRoles of
+        Just (CalculatedRole { calculation: Q query }) -> do
+          let
+            second = RoleInstance "property-anchor-second-attendee"
+            secondDossier = RoleInstance "property-anchor-second-dossier"
+            flag = property "Dossier$External$Eligible"
+          results <- runP do
+            void $ storeDomeinFileInCache (ModelUri modelName) (toStableDomeinFile $ DomeinFile dfr)
+            void $ cacheEntity meetingId $ PerspectContext defaultContextRecord
+              { id = meetingId
+              , pspType = ContextType (modelName <> "$Meeting")
+              , rolInContext = Object.singleton (unwrap $ role "Meeting$Attendees") [ attendeeId, second ]
+              }
+            for_ [ { attendee: attendeeId, dossier: dossierId }, { attendee: second, dossier: secondDossier } ] \pair ->
+              void $ cacheEntity pair.attendee $ PerspectRol defaultRolRecord
+                { id = pair.attendee, context = meetingId, pspType = role "Meeting$Attendees", binding = Just pair.dossier }
+            void $ cacheEntity dossierId $ PerspectRol defaultRolRecord
+              { id = dossierId, pspType = role "Dossier$External", properties = Object.singleton (unwrap flag) [ Value "true" ] }
+            void $ cacheEntity secondDossier $ PerspectRol defaultRolRecord
+              { id = secondDossier, pspType = role "Dossier$External" }
+            compiled <- compileFunction query
+            Tuple initial assumptions <- runMonadPerspectivesQuery (unwrap meetingId) compiled
+            void $ cacheEntity secondDossier $ PerspectRol defaultRolRecord
+              { id = secondDossier, pspType = role "Dossier$External", properties = Object.singleton (unwrap flag) [ Value "false" ] }
+            changed <- unwrap meetingId ##= compiled
+            paths <- singletonPath (C meetingId) ##= interpret query
+            pure { initial, changed, paths, assumptions: unwrap assumptions }
+          equal [ unwrap attendeeId, unwrap second ] results.initial
+          equal [ unwrap second, unwrap attendeeId ] results.changed
+          equal [ R second, R attendeeId ] (map _.head results.paths)
+          assert "A missing sort key must be tracked" $ any (_ == CoreTypes.Property secondDossier flag) results.assumptions
+        _ -> assert "Expected the compiled sorted role" false
+
   test "Difference tracks both operands but only the left anchors result properties" do
     withInversions (BQD (domain source) (BinaryCombinator DifferenceF) source source itemDomain False False) \queries -> do
       equal 2 (length queries)

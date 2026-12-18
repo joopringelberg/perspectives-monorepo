@@ -33,7 +33,7 @@ import Control.Monad.Error.Class (class MonadError, catchError, throwError, try)
 import Control.Monad.Trans.Class (lift)
 import Control.Monad.Writer (WriterT, tell)
 import Control.Plus (empty)
-import Data.Array (catMaybes, elemIndex, filterA, findIndex, foldl, head, index, length, null, singleton, unsafeIndex)
+import Data.Array (catMaybes, cons, elemIndex, filterA, findIndex, foldl, head, index, length, null, singleton, splitAt, uncons, unsafeIndex)
 import Data.Either (Either(..))
 import Data.Maybe (Maybe(..), fromJust, isJust, maybe)
 import Data.Newtype (unwrap)
@@ -85,7 +85,8 @@ import Perspectives.Representation.TypeIdentifiers (CalculatedPropertyType(..), 
 import Perspectives.Time (string2Date, string2DateTime, string2Time)
 import Perspectives.Types.ObjectGetters (allRoleTypesInContext, contextTypeModelName', equalsOrSpecialisesContextADT, equalsOrSpecialisesRoleInContext, propertyAliases, publicUserRole, roleTypeModelName', specialisesRoleType, string2RoleType)
 import Perspectives.Utilities (prettyPrint)
-import Prelude (class Eq, class Ord, add, bind, discard, eq, identity, mul, negate, notEq, pure, show, sub, ($), (&&), (*), (+), (-), (/), (<), (<$>), (<*>), (<<<), (<=), (<>), (==), (>), (>=), (>=>), (>>=), (||))
+import Prelude (class Eq, class Ord, Ordering(..), add, bind, discard, div, eq, identity, mul, negate, notEq, pure, show, sub, ($), (&&), (*), (+), (-), (/), (<), (<$>), (<*>), (<<<), (<=), (<>), (==), (>), (>=), (>=>), (>>=), (||))
+import Prelude as Prelude
 import Simple.JSON (readJSON)
 import Unsafe.Coerce (unsafeCoerce)
 
@@ -437,6 +438,13 @@ compileMQD (MQD dom (ExternalCorePropertyGetter functionName) args _ _ _) = do
 ---------------------------------------------------------------------------------------------------
 compileUQD :: Partial => QueryFunctionDescription -> MP (String ~~> String)
 
+compileUQD (UQD _ (SortF descending) source _ _ _) = do
+  source' <- compileFunction source
+  pure \input -> ArrayT do
+    values <- runArrayT $ source' input
+    sorted <- sortKeyed (range source) descending ((\value -> { value, key: Just value, tie: value }) <$> values)
+    pure $ _.value <$> sorted
+
 compileUQD (UQD _ FilterF criterium _ _ _) = do
   (criterium' :: String ~~> String) <- (compileFunction criterium)
   pure \r -> do
@@ -480,6 +488,20 @@ compileUQD (UQD _ (UnaryCombinator NotF) f1 _ _ _) = do
 -- COMPILEBQD
 ---------------------------------------------------------------------------------------------------
 compileBQD :: Partial => QueryFunctionDescription -> MP (String ~~> String)
+
+compileBQD (BQD _ (SortF descending) source key _ _ _) = do
+  source' <- compileFunction source
+  key' <- compileFunction key
+  pure \input -> ArrayT do
+    values <- runArrayT $ source' input
+    keyed <- for values \value -> do
+      keys <- runArrayT $ key' value
+      case keys of
+        [] -> pure { value, key: Nothing, tie: value }
+        [ k ] -> pure { value, key: Just k, tie: value }
+        _ -> throwError $ error "A functional sort key returned multiple values."
+    sorted <- sortKeyed (range key) descending keyed
+    pure $ _.value <$> sorted
 
 -- If the second term is a constant, we can ignore the left term. This is an optimalisation.
 compileBQD (BQD _ (BinaryCombinator ComposeF) f1 f2@(SQD _ (Constant _ _) _ _ _) _ _ _) = compileFunction f2
@@ -674,6 +696,41 @@ typeTimeOnly _ = false
 ---------------------------------------------------------------------------------------------------
 -- COMPARING
 ---------------------------------------------------------------------------------------------------
+-- Sort after evaluating every key, so all property assumptions are recorded.
+sortKeyed
+  :: forall a
+   . Domain
+  -> Boolean
+  -> Array { value :: a, key :: Maybe String, tie :: String }
+  -> AssumptionTracking (Array { value :: a, key :: Maybe String, tie :: String })
+sortKeyed dom descending values =
+  if length values <= 1 then pure values
+  else do
+    let halves = splitAt (div (length values) 2) values
+    left <- sortKeyed dom descending halves.before
+    right <- sortKeyed dom descending halves.after
+    merge left right
+  where
+  merge left right = case uncons left, uncons right of
+    Nothing, _ -> pure right
+    _, Nothing -> pure left
+    Just l, Just r -> do
+      ordering <- compareKeys l.head.key r.head.key
+      let ordering' = if ordering == EQ then Prelude.compare l.head.tie r.head.tie else ordering
+      if ordering' == GT then cons r.head <$> merge left r.tail
+      else cons l.head <$> merge l.tail right
+
+  compareKeys Nothing Nothing = pure EQ
+  compareKeys Nothing (Just _) = pure GT
+  compareKeys (Just _) Nothing = pure LT
+  compareKeys (Just a) (Just b) = do
+    less <- compareRangeValues dom LessThanF a b
+    greater <- compareRangeValues dom GreaterThanF a b
+    pure $
+      if less then (if descending then GT else LT)
+      else if greater then (if descending then LT else GT)
+      else EQ
+
 -- We handle no results for the two ObjectGetters as follows:
 --  * if both are empty, the result is true
 --  * if one of them is empty, the result is false.
@@ -1052,7 +1109,9 @@ getPropertyFromTelescope pn r = ArrayT $ (lift $ try $ getPerspectRol r) >>=
       then do
         case (OBJ.lookup (unwrap pn) properties) of
           -- Even though the property is represented on this role, we choose to search the rest of the chain.
-          Nothing -> getItFromTheFiller bnd
+          Nothing -> do
+            tell $ ArrayWithoutDoubles [ Property r pn ]
+            getItFromTheFiller bnd
           Just p -> do
             tell $ ArrayWithoutDoubles [ Property r pn ]
             pure p
@@ -1067,7 +1126,9 @@ getPropertyFromTelescope pn r = ArrayT $ (lift $ try $ getPerspectRol r) >>=
             -- Check whether we have a value.
             case (OBJ.lookup (unwrap aliasPropertyName) properties) of
               -- Even though the property is represented on this role, we choose to search the rest of the chain.
-              Nothing -> getItFromTheFiller bnd
+              Nothing -> do
+                tell $ ArrayWithoutDoubles [ Property r pn ]
+                getItFromTheFiller bnd
               Just p -> do
                 tell $ ArrayWithoutDoubles [ Property r pn ]
                 pure p

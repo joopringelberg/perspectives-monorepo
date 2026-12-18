@@ -9,6 +9,16 @@
 			"tools": [
 				"*"
 			]
+		},
+		"perspectives-pdr": {
+			"type": "stdio",
+			"command": "node",
+			"args": [
+				"/Users/joopringelberg/Code/perspectives-monorepo/packages/perspectives-core/scripts/mcp-server.mjs"
+			],
+			"tools": [
+				"*"
+			]
 		}
 	}
 }

@@ -370,6 +370,7 @@ data QueryFunction
   | WithFrame
 
   | FilterF
+  | SortF Boolean
   | RoleTypeFilter String
   | ContextTypeFilter String
 
@@ -444,6 +445,7 @@ instance showQueryFunction :: Show QueryFunction where
   show WithFrame = "WithFrame"
 
   show FilterF = "FilterF"
+  show (SortF descending) = "SortF " <> show descending
   show (RoleTypeFilter adt) = "RoleTypeFilter " <> show adt
   show (ContextTypeFilter adt) = "ContextTypeFilter " <> show adt
 
@@ -518,6 +520,7 @@ instance eqQueryFunction :: Eq QueryFunction where
   eq WithFrame WithFrame = true
 
   eq FilterF FilterF = true
+  eq (SortF a) (SortF b) = eq a b
   eq (RoleTypeFilter adt) (RoleTypeFilter adt') = eq adt adt'
   eq (ContextTypeFilter adt) (ContextTypeFilter adt') = eq adt adt'
 
@@ -596,6 +599,7 @@ instance writeForeignQueryFunction :: WriteForeign QueryFunction where
   writeImpl WithFrame = writeImpl { constructor: "WithFrame", arg1: "", arg2: "" }
 
   writeImpl FilterF = writeImpl { constructor: "FilterF", arg1: "", arg2: "" }
+  writeImpl (SortF descending) = writeImpl { constructor: "SortF", arg1: writeJSON descending, arg2: "" }
   writeImpl (RoleTypeFilter adt) = writeImpl { constructor: "RoleTypeFilter", arg1: adt, arg2: "" }
   writeImpl (ContextTypeFilter adt) = writeImpl { constructor: "ContextTypeFilter", arg1: adt, arg2: "" }
 
@@ -689,6 +693,7 @@ instance readForeignQueryFunction :: ReadForeign QueryFunction where
       "AssignmentOperator", functionName, _ -> AssignmentOperator <$> readJSON' functionName
       "WithFrame", _, _ -> pure $ WithFrame
       "FilterF", _, _ -> pure $ FilterF
+      "SortF", descending, _ -> SortF <$> readJSON' descending
       "RoleTypeFilter", adt, _ -> pure $ RoleTypeFilter adt
       "ContextTypeFilter", adt, _ -> pure $ ContextTypeFilter adt
       "TypeGetter", functionName, _ -> TypeGetter <$> readJSON' functionName
@@ -762,6 +767,7 @@ instance ordQueryFunction :: Ord QueryFunction where
   compare WithFrame WithFrame = EQ
 
   compare FilterF FilterF = EQ
+  compare (SortF a) (SortF b) = compare a b
   compare (RoleTypeFilter adt) (RoleTypeFilter adt') = compare adt adt'
   compare (ContextTypeFilter adt) (ContextTypeFilter adt') = compare adt adt'
 

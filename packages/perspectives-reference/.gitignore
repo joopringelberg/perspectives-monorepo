@@ -4,3 +4,4 @@ output/
 output-pdf/
 output-sources/
 .DS_Store
+output-sources

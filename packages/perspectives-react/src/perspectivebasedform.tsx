@@ -26,7 +26,7 @@ import PerspectivesComponent from "./perspectivesComponent";
 import RoleInstance from "./roleinstance.js";
 import SmartFieldControlGroup from "./smartfieldcontrolgroup.js";
 import FormControls from "./formcontrols.js";
-import { orderPropertiesByPerspective } from "./utilities";
+import { orderedRoleInstances, orderPropertiesByPerspective } from "./utilities";
 import
   { Card, Form
   } from "react-bootstrap";
@@ -82,7 +82,7 @@ export default class PerspectiveBasedForm extends PerspectivesComponent<Perspect
     }
     else
     {
-      return Object.values( component.props.perspective.roleInstances )[0];
+      return orderedRoleInstances(component.props.perspective)[0];
     }
 
   }

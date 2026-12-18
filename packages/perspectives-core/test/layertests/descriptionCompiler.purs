@@ -139,6 +139,26 @@ rejects title source matches = test title $
 
 theSuite :: Free TestF Unit
 theSuite = suite "Perspectives.Query.DescriptionCompiler" do
+  compiles "Compile role sorting by a functional property"
+    "  thing Participant (relational)\n    property Name (String)\n  thing Ordered = Participant sorted descending by Name"
+    (roleQuery "Ordered")
+    case _ of
+      BQD _ (SortF true) _ _ _ _ _ -> true
+      _ -> false
+
+  compiles "Compile property sorting in ascending order"
+    "  thing Participant (relational)\n    property Name (String)\n  thing Holder\n    property Names = (context >> Participant >> Name) sorted"
+    (propertyQuery "Holder$Names")
+    case _ of
+      UQD _ (SortF false) _ _ _ _ -> true
+      _ -> false
+
+  rejects "Reject a relational sort key"
+    "  thing Participant (relational)\n    property Name (relational, String)\n  thing Ordered = Participant sorted by Name"
+    case _ of
+      NotFunctional _ _ _ -> true
+      _ -> false
+
   for_ [ { attributes: "(mandatory)", functional: THREE.True }, { attributes: "(relational, mandatory)", functional: THREE.False } ] \input ->
     compiles ("Difference retains the left range and functionality for " <> input.attributes)
       ("  thing Left " <> input.attributes <> "\n    property Name (String)\n  thing Right (relational)\n  thing Remaining = Left difference Right")

@@ -298,6 +298,7 @@ serialisePerspective contextStates subjectStates cid userRoleType propertyRestri
     , properties: fromFoldable ((\r@({ id: propId }) -> Tuple propId r) <$> serialisedProps)
     , actions: translatedActions
     , roleInstances: fromFoldable ((\r@({ roleId }) -> Tuple roleId r) <$> roleInstances)
+    , roleInstanceOrder: _.roleId <$> roleInstances
     , contextTypesToCreate
     , contextType: cType
     , contextIdToAddRoleInstanceTo
@@ -314,7 +315,7 @@ serialisePerspective contextStates subjectStates cid userRoleType propertyRestri
   -- In the first two cases we have to take the context of the object, so we have to add the `context` step;
   -- in the last case we have to remove the last step.
   computeContextFromPerspectiveObject :: Partial => QueryFunctionDescription -> AssumptionTracking QueryFunctionDescription
-  computeContextFromPerspectiveObject qfd = case unsnoc qfd of
+  computeContextFromPerspectiveObject qfd = case unsnoc (stripPerspectiveSort qfd) of
     Just { query, lastStep } -> case queryFunction lastStep of
       DataTypeGetterWithParameter FilledByF _ -> pure $ makeComposition qfd (SQD (range qfd) (DataTypeGetter ContextF) (CDOM (roleInContext2Context <$> unsafePartial roleRange qfd)) True True)
       -- If the last step is to get role instances from a context, we have to remove that step. The previous step ends with the context we want.
@@ -360,6 +361,13 @@ serialisePerspective contextStates subjectStates cid userRoleType propertyRestri
 
   propNames :: RoleInstanceWithProperties -> Array String
   propNames { objectStateBasedProperties } = propertytype2string <$> objectStateBasedProperties
+
+stripPerspectiveSort :: QueryFunctionDescription -> QueryFunctionDescription
+stripPerspectiveSort (BQD _ (SortF _) source _ _ _ _) = stripPerspectiveSort source
+stripPerspectiveSort (UQD _ (SortF _) source _ _ _) = stripPerspectiveSort source
+stripPerspectiveSort (BQD _ (BinaryCombinator ComposeF) left right _ _ _) =
+  makeComposition (stripPerspectiveSort left) (stripPerspectiveSort right)
+stripPerspectiveSort query = query
 
 -- Construct a map from PropertyType to Array PropertyVerb.
 verbsPerProperty :: Array PropertyVerbs -> Array PropertyType -> Object (Array PropertyVerb)

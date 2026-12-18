@@ -274,6 +274,19 @@ main = runTest do
 privatePerspectiveFilterSuite :: Free TestF Unit
 privatePerspectiveFilterSuite = suite "Private perspective filter dependencies" do
   for_ [ "selfonly", "authoronly" ] \facet ->
+    test ("Rejects ordering an externally visible perspective by a " <> facet <> " property") do
+      result <- compilePrivacyFilterSource $ privacyFilterSource facet "Observer" "Item sorted by Secret" ""
+      case result of
+        Left errors -> assert ("Expected private sort key diagnostic: " <> show errors) $
+          any
+            ( case _ of
+                PrivatePropertyInPerspectiveFilter _ _ _ -> true
+                _ -> false
+            )
+            errors
+        Right _ -> assert "Private sort keys must not be exposed" false
+
+  for_ [ "selfonly", "authoronly" ] \facet ->
     for_
       [ { object: "filter Item with Secret", declaration: "" }
       , { object: "Selected", declaration: "  thing Selected = filter Item with Derived\n" }

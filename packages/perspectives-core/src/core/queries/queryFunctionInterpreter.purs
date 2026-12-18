@@ -39,7 +39,7 @@ import Data.Maybe (Maybe(..), fromJust, isJust)
 import Data.Newtype (unwrap)
 import Data.Set (fromFoldable, member) as SET
 import Data.String.Regex (match)
-import Data.Traversable (for_, traverse)
+import Data.Traversable (for, for_, traverse)
 import Effect.Exception (error)
 import Foreign.Object (empty, lookup) as OBJ
 import Partial.Unsafe (unsafePartial)
@@ -63,7 +63,7 @@ import Perspectives.Persistent (getPerspectRol)
 import Perspectives.PerspectivesState (addBinding, addWarning, getPerspectivesUser, pushFrame, restoreFrame)
 import Perspectives.Query.Interpreter.Dependencies (Dependency(..), DependencyPath, addAsSupportingPaths, allPaths, appendPaths, applyValueFunction, composePaths, consOnMainPath, dependencyToValue, domain2Dependency, functionOnBooleans, singletonPath, snocOnMainPath, (#>>))
 import Perspectives.Query.QueryTypes (Domain(..), QueryFunctionDescription(..), RoleInContext(..), domain2PropertyRange, domain2roleType, range)
-import Perspectives.Query.UnsafeCompiler (compareRangeValues, compileSequenceFunction, lookup, mapDurationOperator, mapNumericOperator, performNumericOperation')
+import Perspectives.Query.UnsafeCompiler (compareRangeValues, compileSequenceFunction, lookup, mapDurationOperator, mapNumericOperator, performNumericOperation', sortKeyed)
 import Perspectives.Representation.ADT (ADT(..), commonLeavesInADT, equalsOrSpecialises_)
 import Perspectives.Representation.CNF (toConjunctiveNormalForm)
 import Perspectives.Representation.CalculatedProperty (CalculatedProperty)
@@ -96,6 +96,11 @@ interpret qfd = case qfd of
 -- UQD
 -----------------------------------------------------------
 interpretUQD :: Partial => QueryFunctionDescription -> DependencyPath ~~> DependencyPath
+interpretUQD (UQD _ (SortF descending) source _ _ _) a = ArrayT do
+  paths <- runArrayT $ interpret source a
+  sorted <- sortKeyed (range source) descending ((\path -> { value: path, key: Just (toString path), tie: toString path }) <$> paths)
+  pure $ _.value <$> sorted
+
 interpretUQD (UQD _ (BindVariable varName) f1 _ _ _) a = ArrayT do
   values <- runArrayT $ interpret f1 a
   lift $ addBinding varName (toString <$> values)
@@ -168,6 +173,17 @@ interpretUQD (UQD _ FilterF criterium _ _ _) a = ArrayT do
 -- BQD
 -----------------------------------------------------------
 interpretBQD :: Partial => QueryFunctionDescription -> DependencyPath ~~> DependencyPath
+interpretBQD (BQD _ (SortF descending) source key _ _ _) a = ArrayT do
+  paths <- runArrayT $ interpret source a
+  keyed <- for paths \path -> do
+    keys <- runArrayT $ interpret key path
+    case keys of
+      [] -> pure { value: path, key: Nothing, tie: toString path }
+      [ k ] -> pure { value: appendPaths path k, key: Just (toString k), tie: toString path }
+      _ -> throwError $ error "A functional sort key returned multiple values."
+  sorted <- sortKeyed (range key) descending keyed
+  pure $ _.value <$> sorted
+
 interpretBQD (BQD _ (BinaryCombinator ComposeF) f1 f2@(SQD _ (Constant _ _) _ _ _) _ _ _) a = interpret f2 a
 interpretBQD (BQD _ (BinaryCombinator ComposeF) f1 f2 _ _ _) a =
   case f1, f2 of

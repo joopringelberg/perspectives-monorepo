@@ -24,7 +24,8 @@ const modules = {
   i18next: { t: key => key },
   './utilities': {
     formatPropertyValue: values => values.join(', '),
-    orderPropertiesByPerspective: p => p.propertyOrder.map(id => p.properties[id])
+    orderPropertiesByPerspective: p => p.propertyOrder.map(id => p.properties[id]),
+    orderedRoleInstances: p => Object.values(p.roleInstances)
   }
 };
 modules['./utilities.js'] = modules['./utilities'];

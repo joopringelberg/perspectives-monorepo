@@ -103,6 +103,7 @@ export type Perspective = {
   identifyingProperty: PropertyType;
   contextInstance: ContextInstanceT;
   roleInstances: Record<string, Roleinstancewithprops>;
+  roleInstanceOrder?: RoleInstanceT[];
   verbs: RoleVerb[];
   properties: Record<string, SerialisedProperty>;
   actions: Record<string, string>;

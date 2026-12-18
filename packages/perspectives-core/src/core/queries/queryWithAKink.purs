@@ -199,6 +199,13 @@ invert_ q@(BQD dom (BinaryCombinator ComposeF) l r _ f m) = case l of
     excluded <- invert_ right
     pure $ combineIndependent results (excluded { candidates = markDependencies <$> excluded.candidates })
 
+  (BQD _ (SortF _) source key _ _ _) -> do
+    results <- invert_ (makeComposition source r)
+    keys <- invert_ (makeComposition source key)
+    pure $ combineIndependent results (keys { candidates = markDependencies <$> keys.candidates })
+
+  (UQD _ (SortF _) source _ _ _) -> invert_ (makeComposition source r)
+
   (BQD _ (BinaryCombinator ComposeF) qfd1 qfd2 ran _ _) -> invert_ (BQD dom (BinaryCombinator ComposeF) qfd1 (BQD (range qfd1) (BinaryCombinator ComposeF) qfd2 r ran f m) ran f m)
 
   (BQD _ (BinaryCombinator FilledByF) conj1 conj2 _ _ _) -> do
@@ -322,6 +329,11 @@ invert_ q@(BQD dom (BinaryCombinator ComposeF) l r _ f m) = case l of
 --   makeComposition source $
 --     makeComposition (UQD (range source) FilterF criterium (range source) True False)
 --       criterium
+
+invert_ (BQD _ (SortF _) source key _ _ _) = do
+  results <- invert_ source
+  keys <- invert_ (makeComposition source key)
+  pure $ combineIndependent results (keys { candidates = markDependencies <$> keys.candidates })
 
 invert_ (BQD _ (BinaryCombinator DifferenceF) left right _ _ _) = do
   results <- markOriginOperand left <$> invert_ left

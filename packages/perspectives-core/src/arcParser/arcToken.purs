@@ -186,6 +186,10 @@ perspectDef = LanguageDef
       , "filter"
       , "selectFrom"
       , "just"
+      , "sorted"
+      , "ascending"
+      , "descending"
+      , "by"
 
       -- Expressions
       , "remove"

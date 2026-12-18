@@ -15,7 +15,7 @@ import Perspectives.DependencyTracking.Array.Trans (runArrayT)
 import Perspectives.Query.Interpreter (interpret, toString)
 import Perspectives.Query.Interpreter.Dependencies (Dependency(..), singletonPath)
 import Perspectives.Query.QueryTypes (Domain(..), QueryFunctionDescription(..), RoleInContext(..))
-import Perspectives.Query.UnsafeCompiler (compareRangeValues, compileFunction, compileSequenceFunction)
+import Perspectives.Query.UnsafeCompiler (compareRangeValues, compileFunction, compileSequenceFunction, sortKeyed)
 import Perspectives.Representation.ADT (ADT(..))
 import Perspectives.Representation.InstanceIdentifiers (Value(..))
 import Perspectives.Representation.QueryFunction (FunctionName(..), QueryFunction(..))
@@ -32,6 +32,43 @@ main = runTest theSuite
 
 theSuite :: Free TestF Unit
 theSuite = suite "Query comparison operators" do
+  for_
+    [ { descending: false, expected: [ "2", "10", "100" ] }
+    , { descending: true, expected: [ "100", "10", "2" ] }
+    ]
+    \{ descending, expected } ->
+      test ("numeric sorting agrees across evaluators: " <> show descending) do
+        result <- runP do
+          let
+            domain = VDOM PNumber Nothing
+            query = UQD valueDomain (SortF descending) (valueSet PNumber [ "10", "2", "100" ]) domain False False
+          compiled <- compileFunction query
+          actual <- fst <$> runWriterT (runArrayT $ compiled "source")
+          paths <- fst <$> runWriterT (runArrayT $ interpret query (singletonPath $ V "" (Value "source")))
+          pure { actual, interpreted: toString <$> paths }
+        equal expected result.actual
+        equal expected result.interpreted
+
+  test "sort keys place missing values last and break ties by identifier" do
+    result <- runP $ fst <$> runWriterT
+      ( sortKeyed (VDOM PNumber Nothing) true
+          [ { value: "b", key: Just "2", tie: "b" }
+          , { value: "missing", key: Nothing, tie: "missing" }
+          , { value: "a", key: Just "2.0", tie: "a" }
+          , { value: "high", key: Just "10", tie: "high" }
+          ]
+      )
+    equal [ "high", "a", "b", "missing" ] (_.value <$> result)
+
+  test "date sorting compares chronological values" do
+    result <- runP $ fst <$> runWriterT
+      ( sortKeyed (VDOM PDate Nothing) false
+          [ { value: "later", key: Just "1009843200000", tie: "later" }
+          , { value: "earlier", key: Just "-315619200000", tie: "earlier" }
+          ]
+      )
+    equal [ "earlier", "later" ] (_.value <$> result)
+
   for_
     [ { name: "role", domain: RDOM $ ST $ RoleInContext { context: Binding.contextType, role: Binding.visibleType }, source: R Binding.visibleId }
     , { name: "context", domain: CDOM $ ST Binding.contextType, source: C Binding.contextId }

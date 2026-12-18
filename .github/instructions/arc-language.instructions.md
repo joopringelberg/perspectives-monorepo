@@ -85,6 +85,7 @@ extern >> binder Members
 Common operators include:
 
 - `filter <set-query> with <predicate>` filters the left-hand result set.
+- `role-query sorted [ascending|descending] by property-query` orders roles by a functional key; `property-query sorted [ascending|descending]` orders values. Ascending is the default, missing role keys are last, and equal keys use role identifiers as a tie-breaker. Order is guaranteed at the sorted expression's result, not through later set operations or traversal.
 - `exists <query>` and `not exists <query>` test non-emptiness and emptiness.
 - `and`, `or`, `not`, comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), and arithmetic operate on compatible values.
 - `union`, `intersection`, `difference`, and `orElse` combine query results with distinct semantics; do not substitute one for another. `A difference B` keeps only results of `A` absent from `B`, retaining `A`'s type; use parentheses to make grouping explicit in mixed set expressions.
