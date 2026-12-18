@@ -62,7 +62,7 @@ const ModelDependencies =
 , lastShownOnScreen: "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c$chuol755yg$rwqvzugh3a" as PropertyType
 , connectedToAMQPBroker: "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c$External$fa87gc7pib" as PropertyType
 , restart: "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c$External$f7lead49tt" as PropertyType
-, sortedRoleIndex: "model://perspectives.domains#System$SortedRole$Index" as PropertyType
+, sortedRoleIndex: "model://perspectives.domains#tiodn6tcyc$acxt9h4pxd$luvg70w5lo" as PropertyType
 } as ModelDependenciesT;
 
 export default ModelDependencies;
