@@ -678,7 +678,7 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
   {
     const component = this,
       perspective = component.props.perspective;
-    if (component.stateIsComplete(["row", "contextMenuRole", "contextMenuPosition", "contextMenuVisible", "pendingCreatedRow", "editCreatedRow"])) {
+    if (component.stateIsComplete(["row", "contextMenuRole", "contextMenuPosition", "contextMenuVisible", "pendingCreatedRow", "editCreatedRow", "reordering", "reorderAnnouncement", "dropTarget"])) {
       const canAdd = !perspective.isCalculated &&
         (perspective.verbs.includes("Create") ||
          (perspective.roleKind == "ContextRole" && perspective.verbs.includes("CreateAndFill"))) &&

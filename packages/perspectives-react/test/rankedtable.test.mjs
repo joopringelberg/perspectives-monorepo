@@ -28,10 +28,14 @@ const translate = { t: (key, options) => `${key}:${options?.name ?? ""}:${option
 const writes = [];
 const messages = [];
 let write = async (...args) => { writes.push(args); };
+const PerspectivesComponent = load("perspectivesComponent.tsx", {
+  react: React,
+  "perspectives-proxy": {}
+}).default;
 const Table = load("perspectivetable.tsx", {
   react: React,
   "perspectives-proxy": { PDRproxy: Promise.resolve({ setProperty: (...args) => write(...args) }) },
-  "./perspectivesComponent": { default: React.Component, __esModule: true },
+  "./perspectivesComponent": { default: PerspectivesComponent, __esModule: true },
   "./maproleverbstobehaviours.js": { mapRoleVerbsToBehaviourNames: () => [] },
   "./tablerow.js": { default: "TableRow", __esModule: true },
   "./tablecontrols.js": {},
@@ -64,7 +68,7 @@ const instance = (roleId, rank, writable = true) => ({
 function makeTable(instances = [instance("b", "k"), instance("a", "U"), instance("c", "UU")], props = {}) {
   const table = new Table({
     perspective: {
-      id: "ranked", userRoleType: "Editor", roleType: "Items", identifyingProperty: "Label",
+      id: "ranked", userRoleType: "Editor", roleType: "Items", identifyingProperty: "Label", verbs: [],
       properties: { Label: { id: "Label" }, Index: { id: "Index" } },
       roleInstances: Object.fromEntries(instances.map(role => [role.roleId, role]))
     },
@@ -113,6 +117,29 @@ test("moving a row writes only its own rank, between its neighbours, with the pe
   assert.match(table.state.reorderAnnouncement, /table_rank_moved:b:2/);
 });
 
+test("the table stays visible during and after a rank update", async () => {
+  const table = makeTable();
+  let finishWrite;
+  let markStarted;
+  const pendingWrite = new Promise(resolve => { finishWrite = resolve; });
+  const writeStarted = new Promise(resolve => { markStarted = resolve; });
+  write = () => { markStarted(); return pendingWrite; };
+  try {
+    assert.ok(table.render());
+    const moving = table.moveRow("b", 1);
+    await writeStarted;
+    assert.equal(table.state.reordering, true);
+    assert.ok(table.render());
+    finishWrite();
+    await moving;
+    assert.equal(table.state.reordering, false);
+    assert.ok(table.render());
+  } finally {
+    finishWrite();
+    write = async (...args) => { writes.push(args); };
+  }
+});
+
 test("drop uses the insertion position after removing the dragged row", async () => {
   writes.length = 0;
   const table = makeTable();
@@ -148,6 +175,12 @@ test("rank dragging isolates its events from enclosing role drag-and-drop handle
   assert.equal(writes[0][0], "a");
 });
 
+test("cancelling a rank drag keeps the table visible", () => {
+  const table = makeTable();
+  renderedRows(table)[0].props.reordering.dragEnd();
+  assert.ok(table.render());
+});
+
 test("permission, duplicate-boundary and write failures notify rather than report a successful move", async () => {
   writes.length = 0;
   messages.length = 0;
@@ -162,6 +195,7 @@ test("permission, duplicate-boundary and write failures notify rather than repor
   assert.match(messages[2].error, /Write rejected/);
   assert.match(table.state.reorderAnnouncement, /table_rank_failed/);
   assert.equal(table.state.reordering, false);
+  assert.ok(table.render());
 });
 
 test("move controls are native named buttons, preserve focusability at boundaries and support Alt arrows", () => {
