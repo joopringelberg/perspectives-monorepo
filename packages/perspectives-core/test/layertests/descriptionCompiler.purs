@@ -26,15 +26,24 @@ import Data.Array (null)
 import Data.Either (Either(..))
 import Data.Foldable (any, for_)
 import Data.List (List(..))
+import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
+import Data.Set as Set
 import Data.String (Pattern(..), contains)
+import Data.String (Replacement(..), replace, split, joinWith)
+import Data.Array (dropWhile, takeWhile)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
 import Effect.Aff (Aff)
+import Node.Encoding (Encoding(..))
+import Node.FS.Aff (readTextFile)
 import Foreign.Object (lookup)
+import Foreign.Object as Object
 import Perspectives.CoreTypes (Warning)
-import Perspectives.DomeinFile (DomeinFile(..), DomeinFileRecord)
+import Perspectives.DomeinFile (DomeinFile(..), DomeinFileRecord, defaultDomeinFileRecord)
+import Perspectives.DomeinCache (storeDomeinFileInCache)
+import Perspectives.External.CoreModules (addAllExternalFunctions)
 import Perspectives.Parsing.Arc (domain)
 import Perspectives.Parsing.Arc.IndentParser (runIndentParser)
 import Perspectives.Parsing.Arc.PhaseThree (phaseThree)
@@ -47,10 +56,17 @@ import Perspectives.Representation.ADT (ADT(..))
 import Perspectives.Representation.CalculatedProperty (CalculatedProperty(..))
 import Perspectives.Representation.CalculatedRole (CalculatedRole(..))
 import Perspectives.Representation.QueryFunction (FunctionName(..), QueryFunction(..))
+import Perspectives.Representation.Context (ContextKind(..), defaultContext)
+import Perspectives.Representation.EnumeratedRole (defaultEnumeratedRole)
+import Perspectives.Representation.ExplicitSet (isElementOf)
+import Perspectives.Representation.Perspective (Perspective(..), PropertyVerbs(..), StateSpec(..))
+import Perspectives.Parsing.Arc.Position (arcParserStartPosition)
+import Perspectives.Representation.TypeIdentifiers (RoleKind(UserRole))
 import Perspectives.Representation.Range (Range(..))
 import Perspectives.Representation.ThreeValuedLogic as THREE
-import Perspectives.Representation.TypeIdentifiers (ContextType(..), EnumeratedPropertyType(..), EnumeratedRoleType(..), PropertyType(..), RoleType(..))
-import Perspectives.SideCar.PhantomTypedNewtypes (Stable)
+import Perspectives.Representation.TypeIdentifiers (ContextType(..), EnumeratedPropertyType(..), EnumeratedRoleType(..), PropertyType(..), RoleType(..), StateIdentifier(..))
+import Perspectives.Representation.Verbs as Verbs
+import Perspectives.SideCar.PhantomTypedNewtypes (Stable, ModelUri(..))
 import Test.Perspectives.Utils (runP)
 import Test.Unit (TestF, suite, test)
 import Test.Unit.Assert (assert)
@@ -78,6 +94,29 @@ compileModel source onError onSuccess = do
         Left errors -> onError errors
         Right (DomeinFile df) -> do
           Tuple compiled warnings <- runP do
+            addAllExternalFunctions
+            when (contains (Pattern "model://perspectives.domains#Utilities") source) do
+              void $ storeDomeinFileInCache (ModelUri "model://perspectives.domains#Utilities")
+                (DomeinFile defaultDomeinFileRecord { id = ModelUri "model://perspectives.domains#Utilities", namespace = ModelUri "model://perspectives.domains#Utilities" })
+              void $ storeDomeinFileInCache (ModelUri modelUri) (toStableDomeinFile $ DomeinFile df)
+              let
+                system = "model://perspectives.domains#System"
+                social = system <> "$SocialEnvironment"
+                world = system <> "$TheWorld"
+                person = social <> "$Persons"
+                identity = world <> "$PerspectivesUsers"
+              void $ storeDomeinFileInCache (ModelUri system) $ DomeinFile defaultDomeinFileRecord
+                { id = ModelUri system
+                , namespace = ModelUri system
+                , contexts = Object.fromFoldable
+                    [ Tuple social (defaultContext social "SocialEnvironment" Case Nothing arcParserStartPosition Nothing)
+                    , Tuple world (defaultContext world "TheWorld" Case Nothing arcParserStartPosition Nothing)
+                    ]
+                , enumeratedRoles = Object.fromFoldable
+                    [ Tuple person (defaultEnumeratedRole person "Persons" UserRole social arcParserStartPosition)
+                    , Tuple identity (defaultEnumeratedRole identity "PerspectivesUsers" UserRole world arcParserStartPosition)
+                    ]
+                }
             compiled <- phaseThree df state.postponedStateQualifiedParts Nil
             warnings <- getWarnings
             pure $ Tuple compiled warnings
@@ -139,6 +178,41 @@ rejects title source matches = test title $
 
 theSuite :: Free TestF Unit
 theSuite = suite "Perspectives.Query.DescriptionCompiler" do
+  test "Compile the reusable SortedRole aspect and its initialization action" do
+    source <- readTextFile UTF8 "src/model/systemmodels/perspectivesSysteem@7.0.arc"
+    let
+      aspect = joinWith "\n" $ takeWhile (_ /= "  -- PDRDEPENDENCY") $
+        dropWhile (_ /= "  thing SortedRole") (split (Pattern "\n") source)
+      localAspect = replace (Pattern "sys:SortedRole") (Replacement (modelUri <> "$SortedRole")) aspect
+    assert "The test must read the actual aspect declaration" (contains (Pattern "state Unranked") localAspect)
+    compileModel
+      ( "  use util for model://perspectives.domains#Utilities\n"
+          <> localAspect
+          <> "\n  case List\n"
+          <> "    aspect user "
+          <> modelUri
+          <> "$SortedRoleInitializer\n"
+          <> "    user Editor\n"
+          <> "      perspective on Items\n"
+          <> "        props (Label, Index) verbs (Consult, SetPropertyValue)\n"
+          <> "    thing Items (relational)\n"
+          <> "      aspect "
+          <> modelUri
+          <> "$SortedRole\n"
+          <> "      property Label (String)\n"
+          <> "        readableName\n"
+      )
+      (\errors -> assert (show errors) false)
+      ( \df _ -> case lookup (modelUri <> "$SortedRoleInitializer") df.calculatedRoles of
+          Just (CalculatedRole { perspectives: [ Perspective { propertyVerbs } ] }) -> do
+            let
+              canSet = any \(PropertyVerbs _ verbs) -> isElementOf Verbs.SetPropertyValue verbs
+              writeStates = Map.keys $ Map.filter canSet (unwrap propertyVerbs)
+            assert "Initialization must grant assignment only in the Unranked object state" $
+              writeStates == Set.singleton (ObjectState (StateIdentifier (modelUri <> "$SortedRole$Unranked")))
+          _ -> assert "Expected the reusable initializer perspective" false
+      )
+
   compiles "Compile role sorting by a functional property"
     "  thing Participant (relational)\n    property Name (String)\n  thing Ordered = Participant sorted descending by Name"
     (roleQuery "Ordered")

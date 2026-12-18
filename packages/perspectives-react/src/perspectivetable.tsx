@@ -13,10 +13,14 @@ import
 import "././styles/components.css";
 import { CardProperties } from "./cardbehaviour";
 import { CardWithFixedBehaviour, WithOutBehavioursProps } from "./adorningComponentWrapper";
-import { RoleInstanceT, Perspective, SerialisedProperty, PropertyType, Roleinstancewithprops, FilterValueEntry, FieldDisplayConstraint } from "perspectives-proxy";
+import { PDRproxy, ValueT, RoleInstanceT, Perspective, SerialisedProperty, PropertyType, Roleinstancewithprops, FilterValueEntry, FieldDisplayConstraint } from "perspectives-proxy";
 import { AppContext } from "./reactcontexts";
 import TableItemContextMenu from "./tableItemContextMenu";
 import { orderedRoleInstances, orderPropertiesByPerspective } from "./utilities";
+import ModelDependencies from "./modelDependencies";
+import { rankedInstances, rankForMove } from "./rankedTable";
+import { UserMessagingPromise } from "./userMessaging.js";
+import i18next from "i18next";
 
 // Wrapper functional component to derive `isOpen` from Accordion context and pass to the menu.
 const TableItemContextMenuWithOpen: React.FC<{
@@ -219,6 +223,9 @@ interface PerspectiveTableState
   , contextMenuRole?: RoleInstanceT
   , contextMenuPosition?: { x: number; y: number }
   , contextMenuVisible?: boolean
+  , reordering?: boolean
+  , reorderAnnouncement?: string
+  , dropTarget?: { roleId: string; before: boolean }
   , pendingCreatedRow?: RoleInstanceT
   , editCreatedRow?: RoleInstanceT
   }
@@ -229,6 +236,8 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
   private eventDiv: React.RefObject<HTMLTableSectionElement>;
   private propertyNames: string[];
   private orderedProperties: SerialisedProperty[];
+  private draggedRole?: string;
+  private moving = false;
   private addControl = createRef<HTMLDivElement>();
 
   constructor (props : PerspectiveTableProps)
@@ -287,6 +296,11 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
       }
     }
     this.propertyNames = this.orderedProperties.map( p => p.id);
+    if (this.hasRankProperty())
+    {
+      this.orderedProperties = this.orderedProperties.filter(p => p.id !== ModelDependencies.sortedRoleIndex);
+      this.propertyNames = this.orderedProperties.map(p => p.id);
+    }
     // Finally, remove an eventual sort property from the list of properties.
     if (this.props.sortOnHiddenProperty && this.propertyNames.indexOf(this.props.sortOnHiddenProperty) > -1)
     {
@@ -488,6 +502,10 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
   private orderedRoleInstances(): Roleinstancewithprops[]
   {
     const { perspective, sortOnHiddenProperty, sortAscending } = this.props;
+    if (sortOnHiddenProperty === undefined && this.hasRankProperty())
+    {
+      return rankedInstances(perspective, ModelDependencies.sortedRoleIndex);
+    }
     const instances = orderedRoleInstances(perspective);
     if (sortOnHiddenProperty !== undefined)
     {
@@ -502,6 +520,61 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
     return instances;
   }
 
+  private hasRankProperty(): boolean
+  {
+    return this.props.perspective.properties[ModelDependencies.sortedRoleIndex] !== undefined;
+  }
+
+  private canReorder(role: Roleinstancewithprops): boolean
+  {
+    const verbs = role.propertyValues[ModelDependencies.sortedRoleIndex]?.propertyVerbs ?? [];
+    return this.props.sortOnHiddenProperty === undefined && this.hasRankProperty() &&
+      verbs.includes("Consult") && verbs.includes("SetPropertyValue");
+  }
+
+  private async moveRow(roleId: string, target: number): Promise<void>
+  {
+    if (this.moving) return;
+    this.moving = true;
+    this.setState({ reordering: true, dropTarget: undefined });
+    try
+    {
+      const proxy = await PDRproxy;
+      const role = this.props.perspective.roleInstances[roleId];
+      if (!role || !this.canReorder(role)) throw new Error("You cannot reorder this row.");
+      const rank = rankForMove(this.orderedRoleInstances(), roleId, target, ModelDependencies.sortedRoleIndex);
+      await proxy.setProperty(roleId as RoleInstanceT, ModelDependencies.sortedRoleIndex, rank as ValueT, this.props.perspective.userRoleType);
+      this.setState({
+        reorderAnnouncement: i18next.t("table_rank_moved", { ns: "preact", name: role.readableName, position: target + 1 })
+      });
+    }
+    catch (error)
+    {
+      this.setState({ reorderAnnouncement: i18next.t("table_rank_failed", { ns: "preact" }) });
+      const messaging = await UserMessagingPromise;
+      messaging.addMessageForEndUser({
+        title: i18next.t("table_rank_title", { ns: "preact" }),
+        message: i18next.t("table_rank_failed", { ns: "preact" }),
+        error: String(error)
+      });
+    }
+    finally
+    {
+      this.moving = false;
+      this.draggedRole = undefined;
+      this.setState({ reordering: false, dropTarget: undefined });
+    }
+  }
+
+  private dropRow(targetRole: string, before: boolean): void
+  {
+    if (!this.draggedRole || this.draggedRole === targetRole) return;
+    const remaining = this.orderedRoleInstances().filter(role => role.roleId !== this.draggedRole);
+    const target = remaining.findIndex(role => role.roleId === targetRole);
+    if (target < 0) return;
+    void this.moveRow(this.draggedRole, target + (before ? 0 : 1));
+  }
+
   constructTable ()
   {
     const component = this,
@@ -512,6 +585,8 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
     const weighted = component.propertyNames.some(pn => weightsByProperty.get(pn) != null);
     const weights = component.propertyNames.map(pn => weightsByProperty.get(pn) ?? 1);
     const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+    const instances = this.orderedRoleInstances();
+    const reorderable = instances.some(role => this.canReorder(role));
     return <Table
             key={perspective.id}
             responsive={!component.props.showAsAccordionItem}
@@ -520,12 +595,17 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
             hover
             size="sm"
             className={weighted ? "mb-0 weighted-columns" : "mb-0"}>
+            {reorderable && <caption className="visually-hidden">
+              <span role="status" aria-live="polite" aria-atomic="true">{component.state.reorderAnnouncement}</span>
+            </caption>}
             {weighted && <colgroup>
+              {reorderable && <col style={{ width: "6rem" }} />}
               {component.propertyNames.map((pn, index) =>
                 <col key={pn} style={{ width: `${100 * weights[index] / totalWeight}%` }} />)}
             </colgroup>}
             <thead>
               <tr>
+              {reorderable && <th><span className="visually-hidden">{i18next.t("table_rank_title", { ns: "preact" })}</span></th>}
               { component.propertyNames.map( pn =>
                 <th key={pn}>
                   { (perspective.properties[pn]) ? perspective.properties[pn].displayName : null }
@@ -535,25 +615,58 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
             <tbody
               ref={component.eventDiv}
               onKeyDown={ component.handleKeyDown }
+              aria-busy={component.state.reordering || undefined}
             >
               {
-                component.orderedRoleInstances().map( ({roleId}) =>
+                instances.map( (role, index) =>
                   <TableRow
-                    key={roleId}
-                    roleinstance={roleId as RoleInstanceT}
-                    isselected={ roleId == component.state.row }
+                    key={role.roleId}
+                    roleinstance={role.roleId as RoleInstanceT}
+                    isselected={ role.roleId == component.state.row }
                     myroletype={component.props.perspective.userRoleType}
                     column={component.state.column}
                     cardcolumn = {perspective.identifyingProperty}
-                    roleRepresentation={component.getCardRepresentation(perspective.roleInstances[roleId])}
-                    roleinstancewithprops={perspective.roleInstances[roleId]}
+                    roleRepresentation={component.getCardRepresentation(role)}
+                    roleinstancewithprops={role}
                     perspective={component.props.perspective}
                     orderedProperties={component.orderedProperties}
                     showDetails={component.props.showDetails}
                     openContextOnClick={component.props.openContextOnClick}
                     typeAheadFillFromCandidates={component.props.typeAheadFillFromCandidates}
                     fieldConstraints={component.props.fieldConstraints}
-                    editCard={component.state.editCreatedRow === roleId}
+                    reordering={reorderable ? {
+                      enabled: component.canReorder(role) && !component.state.reordering,
+                      canMoveUp: index > 0,
+                      canMoveDown: index < instances.length - 1,
+                      move: direction => { void component.moveRow(role.roleId, index + direction); },
+                      dragStart: event => {
+                        if (!component.canReorder(role) || component.moving) { event.preventDefault(); return; }
+                        event.stopPropagation();
+                        component.draggedRole = role.roleId;
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData("application/x-perspectives-ranked-row", role.roleId);
+                      },
+                      dragEnd: () => { component.draggedRole = undefined; component.setState({ dropTarget: undefined }); },
+                      dragOver: event => {
+                        if (!component.draggedRole || component.moving) return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        event.dataTransfer.dropEffect = "move";
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        const before = event.clientY < rect.top + rect.height / 2;
+                        component.setState({ dropTarget: { roleId: role.roleId, before } });
+                      },
+                      drop: event => {
+                        if (!component.draggedRole) return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        component.dropRow(role.roleId, event.clientY < rect.top + rect.height / 2);
+                      },
+                      dropPosition: component.state.dropTarget?.roleId === role.roleId
+                        ? (component.state.dropTarget.before ? "before" : "after") : undefined
+                    } : undefined}
+                    editCard={component.state.editCreatedRow === role.roleId}
                     onEditCardHandled={() => component.setState({ editCreatedRow: undefined })}
                     />)
               }
@@ -565,7 +678,7 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
   {
     const component = this,
       perspective = component.props.perspective;
-    if (component.stateIsComplete(["row", "contextMenuRole", "contextMenuPosition", "contextMenuVisible", "pendingCreatedRow", "editCreatedRow"])) {
+    if (component.stateIsComplete(["row", "contextMenuRole", "contextMenuPosition", "contextMenuVisible", "pendingCreatedRow", "editCreatedRow", "reordering", "reorderAnnouncement", "dropTarget"])) {
       const canAdd = !perspective.isCalculated &&
         (perspective.verbs.includes("Create") ||
          (perspective.roleKind == "ContextRole" && perspective.verbs.includes("CreateAndFill"))) &&

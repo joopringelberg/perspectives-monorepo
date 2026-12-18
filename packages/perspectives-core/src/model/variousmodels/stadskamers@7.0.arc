@@ -155,6 +155,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
           do for Administrators
             bind origin to Stadskamers in sk:MyStadskamerApp
     
+    aspect user sys:SortedRoleInitializer
+    
     -- This role creates locations and employees. It should also be a Bespoke database owner.
     user Administrators (relational) filledBy (sys:SocialEnvironment$Persons + sys:TheWorld$PerspectivesUsers)
       perspective on External
@@ -164,9 +166,12 @@ domain model://joopringelberg.nl#Stadskamers@7.0
         props (FirstName, LastName) verbs (Consult)
       
       perspective on Employees
-        only (Create, Fill, Remove)
         props (FirstName, LastName) verbs (Consult)
       
+      perspective on HRmedewerker
+        only (Create, Fill, Remove)
+        props (FirstName, LastName) verbs (Consult)
+
       perspective on Kamers
         only (CreateAndFill, Remove, RemoveContext)
         props (Name) verbs (Consult, SetPropertyValue)
@@ -181,27 +186,27 @@ domain model://joopringelberg.nl#Stadskamers@7.0
       
       perspective on Participatieladder
         only (Create, Fill, Remove)
-        props (Trede) verbs (Consult, SetPropertyValue)
+        props (Trede, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
       
       perspective on RedenNietGestart
         only (Create, Fill, Remove)
-        props (Reden) verbs (Consult, SetPropertyValue)
+        props (Reden, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
       
       perspective on Woonsituatie
         only (Create, Fill, Remove)
-        props (Dakloosheidsstatus) verbs (Consult, SetPropertyValue)
+        props (Dakloosheidsstatus, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
       
       perspective on ActivityKind
         only (Create, Fill, Remove)
-        props (Kind) verbs (Consult, SetPropertyValue)
+        props (Kind, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
       
       perspective on MeldCode
         only (Create, Fill, Remove)
-        props (Code) verbs (Consult, SetPropertyValue)
+        props (Code, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
       
       perspective on RelatieSoort
         only (Create, Fill, Remove)
-        props (Name) verbs (Consult, SetPropertyValue)
+        props (Name, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
       
       screen 
         who
@@ -211,13 +216,15 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             detail
           Employees
             master
-              fillfrom sys:MySocialEnvironment >> Persons
               without props (FirstName)
             detail
           Ambassadeurs
             master
               fillfrom Employees
               without props (FirstName)
+            detail
+          HRmedewerker
+            master
             detail
           Meekijker
             master
@@ -246,7 +253,6 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             row
               form External
                 norolecard
-                noidentifier
           tab "Referentietabellen"
             row 
               markdown <### Participatieladder
@@ -297,13 +303,29 @@ domain model://joopringelberg.nl#Stadskamers@7.0
     user Employees (relational) filledBy sys:SocialEnvironment$Persons
       perspective on Employees
         props (FirstName, LastName) verbs (Consult)
-
       perspective on Kamers
         props (Name) verbs (Consult)
       perspective on External
         props (Name) verbs (Consult)
       
       perspective on MyCaseLoad
+        props (Name) verbs (Consult)
+      perspective on Participatieladder
+        props (Trede, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
+      
+      perspective on RedenNietGestart
+        props (Reden) verbs (Consult)
+      
+      perspective on Woonsituatie
+        props (Dakloosheidsstatus) verbs (Consult)
+      
+      perspective on ActivityKind
+        props (Kind) verbs (Consult)
+      
+      perspective on MeldCode
+        props (Code) verbs (Consult)
+      
+      perspective on RelatieSoort
         props (Name) verbs (Consult)
 
       screen 
@@ -325,23 +347,6 @@ domain model://joopringelberg.nl#Stadskamers@7.0
           MyCaseLoad
             master
             detail
-      perspective on Participatieladder
-        props (Trede) verbs (Consult)
-      
-      perspective on RedenNietGestart
-        props (Reden) verbs (Consult)
-      
-      perspective on Woonsituatie
-        props (Dakloosheidsstatus) verbs (Consult)
-      
-      perspective on ActivityKind
-        props (Kind) verbs (Consult)
-      
-      perspective on MeldCode
-        props (Code) verbs (Consult)
-      
-      perspective on RelatieSoort
-        props (Name) verbs (Consult)
           
     user Ambassadeurs (relational) filledBy Employees
       perspective on Employees
@@ -392,6 +397,22 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             detail
               without props (Name)
 
+    user HRmedewerker filledBy (sys:SocialEnvironment$Persons + sys:TheWorld$PerspectivesUsers)
+      perspective on Employees
+        only (Create, Fill, Remove)
+        props (FirstName, LastName) verbs (Consult)
+      screen
+        who
+          Employees
+            master
+              fillfrom sys:MySocialEnvironment >> Persons
+              props (LastName)
+            detail
+              props (LastName,FirstName)
+        what
+        where
+
+
     user Meekijker filledBy (bs:BrokerContract$AccountHolder + sys:TheWorld$Onlookers)
     
     context Kamers (relational) filledBy (Kamer)
@@ -403,25 +424,31 @@ domain model://joopringelberg.nl#Stadskamers@7.0
     context MyCaseLoad = filter Routes >> binding with (context >> Begeleider filledBy me)
 
     thing Participatieladder (relational)
+      aspect sys:SortedRole
       property Trede (String)
         readableName
     
     thing RedenNietGestart (relational)
+      aspect sys:SortedRole
       property Reden (String)
         readableName
     
     thing Woonsituatie (relational)
+      aspect sys:SortedRole
       property Dakloosheidsstatus (String)
         readableName
     thing ActivityKind (relational)
+      aspect sys:SortedRole
       property Kind (String)
         readableName
     
     thing MeldCode (relational)
+      aspect sys:SortedRole
       property Code (String)
         readableName
     
     thing RelatieSoort (relational)
+      aspect sys:SortedRole
       aspect sys:RoleWithName
 
   ----------------------------------
@@ -552,12 +579,16 @@ domain model://joopringelberg.nl#Stadskamers@7.0
       property Kind (String)
       property Weekday (String)
         enumeration = ("Maandag", "Dinsdag", "Woensdag", "Donderdag", "Vrijdag", "Zaterdag", "Zondag")
+      property Dagdeel 
+        enumeration = ("Morgen", "Middag", "Avond")
+      -- Obsolete, but keep because of historical data
       property StartTime (Time)
+      -- Obsolete, but keep because of historical data
       property EndTime (Time)
     
     user ActiviteitDeelnemer (relational) filledBy Deelnemer
       perspective on External
-        props (Name, Description, Weekday, StartTime, EndTime) verbs (Consult)
+        props (Name, Description, Weekday, Dagdeel) verbs (Consult)
       perspective on Organizer
         props (FirstName, LastName) verbs (Consult)
       perspective on ActiviteitDeelnemer
@@ -588,7 +619,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
 
     user Organizer (default) = extern >> binder Activities >> context >> Groepswerker
       perspective on External
-        props (Name, Description, Weekday, StartTime, EndTime, Kind) verbs (Consult, SetPropertyValue)
+        props (Name, Description, Weekday, Dagdeel, Kind) verbs (Consult, SetPropertyValue)
       perspective on Organizer
         props (FirstName, LastName) verbs (Consult)
       perspective on ActiviteitDeelnemer
@@ -629,8 +660,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             form External
               norolecard
               noidentifier
-              with props (Name, Description, Weekday, StartTime, EndTime, Kind)
-              fillproperty Kind from Stadskamer >> context >> ActivityKind >> Kind
+              with props (Name, Description, Weekday, Dagdeel, Kind)
+              fillproperty Kind from (Stadskamer >> context >> ActivityKind sorted by sys:SortedRole$Index) >> Kind
         where
           Bijeenkomsten
             master
@@ -645,7 +676,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
     -- Dit moet een rol met een publiek perspectief worden.
     user Bezoeker = me
       perspective on External
-        props (Name, Description, Weekday, StartTime, EndTime) verbs (Consult)
+        props (Name, Description, Weekday, Dagdeel) verbs (Consult)
       perspective on Organizer
         props (FirstName, LastName) verbs (Consult)
       screen 
@@ -742,7 +773,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
               norolecard
               noidentifier
               with props (Name, Description, StartTime, EndTime, Kind)
-              fillproperty Kind from Stadskamer >> context >> ActivityKind >> Kind
+              fillproperty Kind from (Stadskamer >> context >> ActivityKind sorted by sys:SortedRole$Index) >> Kind
               fields 
                 Description
                   minLines = 3
@@ -773,7 +804,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
   
   ----------------------------------
   case Bijeenkomst
-    state Open = not extern >> Gerapporteerd == true
+    state Open = extern >> ((not exists Gerapporteerd) or (Gerapporteerd == true))
     on exit 
       do for Organizer
         delete role Aanwezigen
@@ -823,6 +854,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                       >
           row
             table Aanwezigen
+              fillfrom extern >> binder Bijeenkomsten >> context >> ActiviteitDeelnemer
               with props (FirstName, LastName, Aanwezig)
           row
             markdown <### Eenmalige deelnemers uit deze kamer
@@ -1001,6 +1033,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
         only (Create, Fill)
         props (Diagnose, Levensgeschiedenis, Lichamelijk, Cognitief, SociaalEmotioneel) verbs (Consult, SetPropertyValue)
         props (Name) verbs (Consult)
+      perspective on Financiering
+        props (BSN, Gemeente, WMOOverigeGemeenten, PGB, WLZ, Overig) verbs (Consult)
       perspective on MyActivities
         props (Name) verbs (Consult)
       perspective on MyActivities >> context >> Organizer
@@ -1052,8 +1086,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                 norolecard
                 noidentifier
                 with props (FirstName,LastName,DatumWelkomstGesprek,Street,HouseNumber,PostalCode,City,Phone,Geboortedatum,NoodTelefoon,RelatieNoodTelefoon,Dakloos)
-                fillproperty Dakloos from Stadskamer >> context >> Woonsituatie >> Dakloosheidsstatus
-                fillproperty RelatieNoodTelefoon from Stadskamer >> context >> RelatieSoort >> Name 
+                fillproperty Dakloos from (Stadskamer >> context >> Woonsituatie sorted by sys:SortedRole$Index) >> Dakloosheidsstatus
+                fillproperty RelatieNoodTelefoon from (Stadskamer >> context >> RelatieSoort sorted by sys:SortedRole$Index) >> Name 
           tab "Route"
             form Deelnemer
               norolecard
@@ -1075,7 +1109,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                           >
               when not exists Deelnemer >> NietGestartReden              
                 table Voortgang
-                  fillproperty Fase from Stadskamer >> context >> Participatieladder >> Trede
+                  fillproperty Fase from (Stadskamer >> context >> Participatieladder sorted by sys:SortedRole$Index) >> Trede
                   fields
                     Verslag
                       minLines = 4
@@ -1084,13 +1118,32 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             form RisicoInventarisatie
               norolecard
               noidentifier
-          tab "Persoonsbeeld"
-            form Persoonsbeeld
+          tab "Financiering"
+            form Financiering
               norolecard
-              noidentifier
-              fields 
-                Diagnose
-                  minLines = 3
+              without props (BSN)
+            when Financiering >> (PGB or WLZ or exists Overig)  
+              row
+                form Financiering
+                  noidentifier
+                  norolecard
+                  with props (BSN)                  
+            when Financiering >> WLZ
+              row
+                markdown <### Route: WLZ-indicatie
+                          Deze deelnemer heeft een WLZ-indicatie. 
+                          Voer de onderstaande risico-inventarisatie zo volledig mogelijk in.
+                          >
+              row
+                form RisicoInventarisatie
+                  norolecard
+              row
+                form Persoonsbeeld
+                  norolecard
+                  noidentifier
+                  fields 
+                    Diagnose
+                      minLines = 3
           tab "Meldingen"
             when Deelnemer >> (not ToegangOntzegd and ((exists OntzeggingTot) and OntzeggingTot >= callExternal sensor:ReadSensor( "clock", "today" ) returns Date))
               row 
@@ -1214,7 +1267,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
               form Deelnemer
                 norolecard
                 with props (FirstName,LastName,DatumWelkomstGesprek,Street,HouseNumber,PostalCode,City,Phone,Geboortedatum,Dakloos)
-                fillproperty Dakloos from Stadskamer >> context >> Woonsituatie >> Dakloosheidsstatus
+                fillproperty Dakloos from (Stadskamer >> context >> Woonsituatie sorted by sys:SortedRole$Index) >> Dakloosheidsstatus
             row
               markdown <### Noodtelefoon
                         Kies in welke relatie de deelnemer staat tot de eigenaar van het noodtelefoonnummer>
@@ -1222,7 +1275,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                 norolecard
                 noidentifier
                 with props (NoodTelefoon,RelatieNoodTelefoon)
-                fillproperty RelatieNoodTelefoon from Stadskamer >> context >> RelatieSoort >> Name 
+                fillproperty RelatieNoodTelefoon from (Stadskamer >> context >> RelatieSoort sorted by sys:SortedRole$Index) >> Name 
           tab "Route"
             row 
               form Deelnemer
@@ -1241,14 +1294,13 @@ domain model://joopringelberg.nl#Stadskamers@7.0
           tab "Financiering"
             form Financiering
               norolecard
-              noidentifier
               without props (BSN)
             when Financiering >> (PGB or WLZ or exists Overig)  
               row
                 form Financiering
-                  norolecard
                   noidentifier
-                  with props (BSN)
+                  norolecard
+                  with props (BSN)                  
             when Financiering >> WLZ
               row
                 markdown <### Route: WLZ-indicatie
@@ -1258,14 +1310,13 @@ domain model://joopringelberg.nl#Stadskamers@7.0
               row
                 form RisicoInventarisatie
                   norolecard
+              row
+                form Persoonsbeeld
+                  norolecard
                   noidentifier
-          tab "Persoonsbeeld"
-            form Persoonsbeeld
-              norolecard
-              noidentifier
-              fields 
-                Diagnose
-                  minLines = 3
+                  fields 
+                    Diagnose
+                      minLines = 3
         where
           LocationsOfThisRoute
             master
@@ -1313,8 +1364,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                 norolecard
                 noidentifier
                 with props (FirstName,LastName,DatumWelkomstGesprek,Street,HouseNumber,PostalCode,City,Phone,Geboortedatum,NoodTelefoon,RelatieNoodTelefoon,Dakloos)
-                fillproperty Dakloos from Stadskamer >> context >> Woonsituatie >> Dakloosheidsstatus
-                fillproperty RelatieNoodTelefoon from Stadskamer >> context >> RelatieSoort >> Name 
+                fillproperty Dakloos from (Stadskamer >> context >> Woonsituatie sorted by sys:SortedRole$Index) >> Dakloosheidsstatus
+                fillproperty RelatieNoodTelefoon from (Stadskamer >> context >> RelatieSoort sorted by sys:SortedRole$Index) >> Name 
           tab "Route"
             form Deelnemer
               norolecard
@@ -1452,7 +1503,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
               norolecard
               noidentifier
               with props (Datum, Fase, Verslag)
-              fillproperty Fase from Stadskamer >> context >> Participatieladder >> Trede
+              fillproperty Fase from (Stadskamer >> context >> Participatieladder sorted by sys:SortedRole$Index) >> Trede
               fields 
                 Verslag
                   minLines = 10
@@ -1525,7 +1576,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                 norolecard
                 noidentifier
                 with props (MeldCode, Inhoud)
-                fillproperty MeldCode from Stadskamer >> context >> MeldCode >> Code
+                fillproperty MeldCode from (Stadskamer >> context >> MeldCode sorted by sys:SortedRole$Index) >> Code
                 fields 
                   Inhoud
                     minLines = 10
@@ -1540,7 +1591,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             when extern >> SoortRapportage == "Huisvesting"          
               form External
                 with props (Datum, Inhoud, Dakloosheid)
-                fillproperty Dakloosheid from Stadskamer >> context >> Woonsituatie >> Dakloosheidsstatus
+                fillproperty Dakloosheid from (Stadskamer >> context >> Woonsituatie sorted by sys:SortedRole$Index) >> Dakloosheidsstatus
                 fields 
                   Inhoud
                     minLines = 10

@@ -3,6 +3,34 @@
 
 Namespace: `model://perspectives.domains#Utilities`.
 
+=== NextRank and RankBetween
+
+`NextRank(previous)` returns a String rank after `previous`. An empty query result generates the first rank.
+`RankBetween(lower, upper)` generates a rank strictly between its boundaries; an empty lower or upper query result means the beginning or end of the list.
+Each boundary must yield at most one String. Invalid ranks, equal or reversed boundaries and multiple values fail explicitly.
+
+Ranks use ASCII digits and letters, compared lexically (not with locale-dependent comparison).
+They may grow as items are repeatedly inserted into the same gap and do not depend on floating-point precision.
+Do not construct ranks manually or convert numeric timestamps to ranks.
+
+[source,perspectivesarc]
+----
+Index = callExternal util:NextRank((context >> Items >> Index) >>= maximum) returns String
+----
+
+=== RolesOfSameType
+
+`RolesOfSameType()` returns the roles of the query origin's concrete enumerated role type in its containing context, including the origin.
+This keeps separate lists separate even when they share an aspect.
+Use a truthful role return type and explicitly query the properties you need:
+
+[source,perspectivesarc]
+----
+(callExternal util:RolesOfSameType() returns sys:SortedRole) >> Index
+----
+
+This helper is intended for initialization actions. Its membership is tracked at runtime, but it does not supply a compile-time inverse for arbitrary external lookups.
+
 === GenSym
 
 `GenSym()`

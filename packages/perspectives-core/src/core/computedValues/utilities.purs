@@ -66,7 +66,7 @@ import Perspectives.Error.Boundaries (handleExternalFunctionError)
 import Perspectives.Error.Pretty (renderMultiplePerspectivesErrors)
 import Perspectives.External.HiddenFunctionCache (HiddenFunctionDescription)
 import Perspectives.Identifiers (getFirstMatch)
-import Perspectives.Instances.ObjectGetters (bottom, context, contextType, roleType)
+import Perspectives.Instances.ObjectGetters (bottom, context, contextType, roleType, getEnumeratedRoleInstances_)
 import Perspectives.Instances.Values (parseNumber)
 import Perspectives.Parsing.Arc.Expression (step)
 import Perspectives.Parsing.Arc.Expression.AST (Step)
@@ -95,6 +95,29 @@ genSym _ =
   try
     (lift $ lift createCuid)
     >>= handleExternalFunctionError "model://perspectives.domains#Utilities$GenSym"
+
+foreign import rankBetween_ :: String -> String -> Effect String
+
+rankBetween :: Array String -> Array String -> RoleInstance -> MonadPerspectivesQuery String
+rankBetween lower upper _ = do
+  lo <- rankBound lower
+  hi <- rankBound upper
+  liftEffect $ rankBetween_ lo hi
+  where
+  rankBound [] = pure ""
+  rankBound [ "" ] = throwError $ error "A rank boundary cannot be an empty string."
+  rankBound [ value ] = pure value
+  rankBound _ = throwError $ error "A rank boundary must contain at most one value."
+
+nextRank :: Array String -> RoleInstance -> MonadPerspectivesQuery String
+nextRank previous = rankBetween previous []
+
+-- Use the concrete role type, not an aspect alias that may name another list.
+rolesOfSameType :: RoleInstance -> MonadPerspectivesQuery RoleInstance
+rolesOfSameType origin = do
+  rt <- roleType origin
+  cid <- context origin
+  getEnumeratedRoleInstances_ rt cid
 
 -- | Returns a random int in the closed interval [l;u].
 random :: Array String -> Array String -> RoleInstance -> MonadPerspectivesQuery Value
@@ -448,6 +471,9 @@ isUpgradeTo_ targetVersions lastHandledVersions _ =
 externalFunctions :: Array (Tuple String HiddenFunctionDescription)
 externalFunctions =
   [ Tuple "model://perspectives.domains#Utilities$GenSym" { func: unsafeCoerce genSym, nArgs: 0, isFunctional: True, isEffect: false }
+  , Tuple "model://perspectives.domains#Utilities$NextRank" { func: unsafeCoerce nextRank, nArgs: 1, isFunctional: True, isEffect: false }
+  , Tuple "model://perspectives.domains#Utilities$RankBetween" { func: unsafeCoerce rankBetween, nArgs: 2, isFunctional: True, isEffect: false }
+  , Tuple "model://perspectives.domains#Utilities$RolesOfSameType" { func: unsafeCoerce rolesOfSameType, nArgs: 0, isFunctional: False, isEffect: false }
   , Tuple "model://perspectives.domains#Utilities$RoleIdentifier" { func: unsafeCoerce roleIdentifier, nArgs: 0, isFunctional: True, isEffect: false }
   , Tuple "model://perspectives.domains#Utilities$ContextIdentifier" { func: unsafeCoerce contextIdentifier, nArgs: 0, isFunctional: True, isEffect: false }
   , Tuple "model://perspectives.domains#Utilities$SystemIdentifier" { func: unsafeCoerce systemIdentifier, nArgs: 0, isFunctional: True, isEffect: false }

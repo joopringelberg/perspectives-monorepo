@@ -20,6 +20,11 @@ function loadTable() {
   const component = name => ({ default: name, __esModule: true });
   const mocks = {
     'react': React,
+    'perspectives-proxy': {},
+    './modelDependencies': { default: { sortedRoleIndex: 'Index' }, __esModule: true },
+    './rankedTable': {},
+    './userMessaging.js': {},
+    'i18next': {},
     './perspectivesComponent': { default: React.Component, __esModule: true },
     './maproleverbstobehaviours.js': {},
     './tablerow.js': component('TableRow'),

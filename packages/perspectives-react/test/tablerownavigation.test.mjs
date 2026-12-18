@@ -7,6 +7,7 @@ import ts from 'typescript';
 
 const mocks = {
   react: React,
+  i18next: { t: key => key },
   './perspectivesComponent': { default: React.Component, __esModule: true },
   './tablecell.js': { default: 'TableCell', __esModule: true },
   '././styles/components.css': {}

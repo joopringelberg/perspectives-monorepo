@@ -76,6 +76,21 @@ domain model://perspectives.domains#System@7.0
     property Name (mandatory, String)
       readableName
 
+  -- Include SortedRoleInitializer as an aspect user in the containing context.
+  thing SortedRole
+    -- PDRDEPENDENCY
+    property Index (String)
+    state Unranked = not exists Index
+      on entry
+        do for SortedRoleInitializer
+          Index = callExternal util:NextRank(((callExternal util:RolesOfSameType() returns sys:SortedRole) >> Index) >>= maximum) returns String
+
+  user SortedRoleInitializer = me
+    perspective on SortedRole
+      props (Index) verbs (Consult)
+      in object state Unranked
+        props (Index) verbs (SetPropertyValue)
+
   -- PDRDEPENDENCY
   -- Used to add chat to a context.  
   thing Chat

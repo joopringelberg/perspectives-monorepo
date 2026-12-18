@@ -5,21 +5,6 @@ In Perspectives, information is stored in roles and contexts. Roles are embedded
 
 As a role can have multiple instances and a role can fill multiple roles, queries can return multiple values. A query can be a simple path, or it can be a complex expression that combines multiple paths and operations. The order of values in a query result is not defined unless explicitly sorted.
 
-[[keyword-sorted]]
-=== Sorting query results
-
-Use `sorted` to order values, or `sorted by` to order roles by a property query:
-
-[source,perspectivesarc]
-----
-Participants sorted by Name
-Participants sorted descending by (binding >> DateOfBirth)
-(context >> Participants >> Name) sorted
-----
-
-The direction is `ascending` by default; `descending` reverses the order. The key query is evaluated for each role and must return at most one value. A role with no key is placed last in either direction; equal keys are ordered by role instance identifier. Numbers and dates are compared as values rather than strings. Strings and email addresses use lexical, not locale-dependent, ordering. Boolean, time and duration values can also be sorted; File and MarkDown values cannot.
-
-Sorting does not change membership. Order is guaranteed at the result of the sorted expression, not after a subsequent traversal or set operation. Parenthesize nested expressions explicitly. A sort key in an externally visible perspective must not depend on `selfonly` or `authoronly` properties: relative order can disclose private information. Models using sorting require a runtime that supports the new query operation.
 
 We use the terms _query_ and _expression_ interchangeably (though arguably _expression_ is more a grammatical concept). A query is an expression that can be evaluated to retrieve information from the graph structure of roles and contexts.
 
@@ -191,3 +176,50 @@ include::letExpressions.adoc[]
 include::primaryFunctions.adoc[]
 
 include::typeLevelFunctions.adoc[]
+
+[[keyword-sorted]]
+=== Sorting query results
+
+Use `sorted` to order values, or `sorted by` to order roles by a property query:
+
+[source,perspectivesarc]
+----
+Participants sorted by Name
+Participants sorted descending by (binding >> DateOfBirth)
+(context >> Participants >> Name) sorted
+----
+
+The direction is `ascending` by default; `descending` reverses the order. The key query is evaluated for each role and must return at most one value. A role with no key is placed last in either direction; equal keys are ordered by role instance identifier. Numbers and dates are compared as values rather than strings. Strings and email addresses use lexical, not locale-dependent, ordering. Boolean, time and duration values can also be sorted; File and MarkDown values cannot.
+
+Sorting does not change membership. Order is guaranteed at the result of the sorted expression, not after a subsequent traversal or set operation. Parenthesize nested expressions explicitly. A sort key in an externally visible perspective must not depend on `selfonly` or `authoronly` properties: relative order can disclose private information. Models using sorting require a runtime that supports the new query operation.
+
+==== User-controlled table ordering
+
+Use the `sys:SortedRole` role aspect for a stored String `Index`. Include the calculated `sys:SortedRoleInitializer` user aspect in its containing context so its `Unranked` state can append new items automatically.
+The initializer acts as the local user through `me`; its perspective grants consultation of Index, and assignment only while an item is Unranked.
+The table user's perspective must separately include Index with `Consult` and, for moving rows, `SetPropertyValue`.
+
+[source,perspectivesarc]
+----
+case List
+  aspect user sys:SortedRoleInitializer
+  user Editor
+    perspective on Items
+      props (Label, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
+  thing Items (relational)
+    aspect sys:SortedRole
+    property Label (String)
+      readableName
+----
+
+When Index is included in the loaded perspective, the standard table hides its column and orders rows lexically by it.
+Writable rows have a drag handle with an insertion indicator and named Move up/down buttons.
+The handle also accepts `Alt+ArrowUp` and `Alt+ArrowDown`; successful moves are announced to assistive technology.
+Read-only perspectives still sort, but cannot move rows.
+For non-table query consumers, use `Items sorted by sys:SortedRole$Index`.
+The existing GUI-only hidden numeric sorting option takes precedence and is not changed.
+
+Missing indices sort last. Concurrent offline insertions may choose equal ranks; role identifiers break those ties deterministically.
+Moving into a gap with equal or missing boundary ranks reports an error rather than renumbering other users' items.
+Initialize existing items through the state mechanism and repair colliding ranks before inserting into such a gap.
+This feature requires the updated runtime and System model. After publishing System, regenerate the GUI model dependencies so Index resolves to its published stable identifier.

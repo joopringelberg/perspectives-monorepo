@@ -30,6 +30,7 @@ interface ModelDependenciesT
   lastShownOnScreen: PropertyType;
   connectedToAMQPBroker: PropertyType;
   restart: PropertyType;
+  sortedRoleIndex: PropertyType;
 }
 
 const ModelDependencies =
@@ -61,6 +62,7 @@ const ModelDependencies =
 , lastShownOnScreen: "model://perspectives.domains#System$PerspectivesSystem$RecentContexts$LastShownOnScreen" as PropertyType
 , connectedToAMQPBroker: "model://perspectives.domains#System$PerspectivesSystem$External$ConnectedToAMQPBroker" as PropertyType
 , restart: "model://perspectives.domains#System$PerspectivesSystem$External$Restart" as PropertyType
+, sortedRoleIndex: "model://perspectives.domains#System$SortedRole$Index" as PropertyType
 } as ModelDependenciesT;
 
 export default ModelDependencies;
