@@ -10,8 +10,5 @@
     "url": "git+https://github.com/joopringelberg/perspectives-utilities.git"
   },
   "main": "src/utilities.purs",
-  "homepage": "https://github.com/joopringelberg/perspectives-utilities#readme",
-  "scripts": {
-    "test:ranks": "node --test test/fractionalIndex.test.mjs"
-  }
+  "homepage": "https://github.com/joopringelberg/perspectives-utilities#readme"
 }

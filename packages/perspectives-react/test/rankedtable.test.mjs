@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import React from "react";
 import ts from "typescript";
-import * as ranks from "../../perspectives-utilities/src/fractionalIndex.js";
+import * as ranks from "perspectives-core/src/core/computedValues/fractionalIndex.js";
 
 function load(file, mocks = {}) {
   const source = readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
@@ -22,7 +22,7 @@ function load(file, mocks = {}) {
   return exports;
 }
 
-const helpers = load("rankedTable.ts", { "perspectives-utilities/src/fractionalIndex.js": ranks });
+const helpers = load("rankedTable.ts", { "perspectives-core/src/core/computedValues/fractionalIndex.js": ranks });
 const utilities = load("utilities.ts");
 const translate = { t: (key, options) => `${key}:${options?.name ?? ""}:${options?.position ?? ""}` };
 const writes = [];

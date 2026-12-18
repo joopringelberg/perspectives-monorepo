@@ -1,5 +1,5 @@
 import { Perspective, PropertyType, Roleinstancewithprops } from "perspectives-proxy";
-import { rankBetween, validateRank } from "perspectives-utilities/src/fractionalIndex.js";
+import { rankBetween, validateRank } from "perspectives-core/src/core/computedValues/fractionalIndex.js";
 
 export function rankedInstances(perspective: Perspective, property: PropertyType): Roleinstancewithprops[]
 {

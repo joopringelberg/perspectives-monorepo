@@ -470,15 +470,15 @@ importers:
       page-lifecycle:
         specifier: ^0.1.2
         version: 0.1.2
+      perspectives-core:
+        specifier: workspace:*
+        version: link:../perspectives-core
       perspectives-highlightjs:
         specifier: workspace:*
         version: link:../perspectives-highlightjs
       perspectives-proxy:
         specifier: workspace:*
         version: link:../perspectives-proxy
-      perspectives-utilities:
-        specifier: workspace:*
-        version: link:../perspectives-utilities
       pouchdb-browser:
         specifier: ^9.0.0
         version: 9.0.0

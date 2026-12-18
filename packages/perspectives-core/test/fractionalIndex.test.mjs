@@ -1,6 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextRank, rankBetween } from "../src/fractionalIndex.js";
+import { nextRank, rankBetween } from "../src/core/computedValues/fractionalIndex.js";
 
 test("ranks support append, prepend and insertion without floating point exhaustion", () => {
   let upper = nextRank(null);
