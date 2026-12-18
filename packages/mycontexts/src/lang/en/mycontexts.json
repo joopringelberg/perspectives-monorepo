@@ -131,6 +131,7 @@
   , "www_pincontext_title": "Pinned this context"
   , "www_pincontext_message": "Succesfully added this context to the Pinned Contexts."
   , "www_myroles": "My roles"
+  , "myroles_empty": "No roles available."
   , "settings_notifications": "Notifications"
   , "notifications_settings_title": "Notification Settings"
   , "notifications_current_status": "Current status"

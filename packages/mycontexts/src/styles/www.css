@@ -143,14 +143,33 @@ html body .dropdown-menu .dropdown-item {
 /* Maximizing the width of the title of the context */
 /* Add to www.css */
 .navbar-title {
-  /* max-width: 60%; */
+  min-width: 0;
+  text-align: center;
+  margin: 0 auto;
+}
+
+.role-menu-toggle {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+}
+
+.role-menu-toggle > span {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  
-  /* These properties ensure the text is centered but still shows ellipsis */
-  text-align: center;
-  margin: 0 auto;
+}
+
+.navbar-title .dropdown-menu {
+  max-width: calc(100vw - 1rem);
+  max-height: 60vh;
+  overflow: auto;
 }
 
 /* SKIP LINK */
