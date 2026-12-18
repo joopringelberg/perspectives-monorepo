@@ -6,27 +6,33 @@ module Test.KamerUpgrade (main, theSuite) where
 import Prelude
 
 import Control.Monad.Error.Class (try)
-import Data.Array (elem)
+import Data.Array (concatMap, elem, fromFoldable, sort)
 import Data.Either (Either(..))
-import Data.Foldable (all, for_)
+import Data.Foldable (all, any, for_)
 import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
 import Data.Tuple (Tuple(..))
 import Decacheable (decache)
 import Effect (Effect)
 import Effect.Aff.Class (liftAff)
+import Node.Encoding (Encoding(..))
+import Node.FS.Aff (readTextFile)
 import Perspectives.ContextAndRole (defaultContextRecord)
 import Perspectives.Data.EncodableMap as EM
-import Perspectives.DataUpgrade (addKamerNotificationAspect)
+import Perspectives.DataUpgrade (addKamerNotificationAspect, stadskamersSortedRoleTypes)
 import Perspectives.DomeinCache (storeDomeinFileInCache)
 import Perspectives.DomeinFile (DomeinFile(..), defaultDomeinFileRecord)
 import Perspectives.Extern.Couchdb (contextInstancesOfType)
+import Perspectives.Identifiers (unversionedModelUri)
 import Perspectives.InstanceRepresentation (PerspectContext(..))
+import Perspectives.Parsing.Arc (domain)
+import Perspectives.Parsing.Arc.AST (ContextE(..), ContextPart(..), RoleE(..), RolePart(..))
+import Perspectives.Parsing.Arc.IndentParser (runIndentParser)
 import Perspectives.Persistent (entitiesDatabaseName, forceSaveContext, getPerspectContext, saveEntiteit_)
 import Perspectives.PerspectivesState (setModelUri)
 import Perspectives.Representation.Class.Cacheable (cacheEntity)
 import Perspectives.Representation.InstanceIdentifiers (ContextInstance(..))
-import Perspectives.Representation.TypeIdentifiers (ContextType(..))
+import Perspectives.Representation.TypeIdentifiers (ContextType(..), EnumeratedRoleType(..))
 import Perspectives.ResourceIdentifiers (createDefaultIdentifier)
 import Perspectives.RunPerspectives (runPerspectivesWithoutCouchdb)
 import Perspectives.SetupCouchdb (setContextView)
@@ -40,6 +46,14 @@ main = runTest theSuite
 
 theSuite :: TestSuite
 theSuite = suite "Kamer notification aspect upgrade" do
+  test "the SortedRole upgrade targets the qualified roles declared in Stadskamers" do
+    source <- readTextFile UTF8 "src/model/variousmodels/stadskamers@7.0.arc"
+    parsed <- runIndentParser source domain
+    case parsed of
+      Left err -> assert ("Could not parse Stadskamers: " <> show err) false
+      Right root@(ContextE { id }) ->
+        equal (sort $ sortedRoles (unversionedModelUri id) root) (sort stadskamersSortedRoleTypes)
+
   test "updates persisted and cached instances once using stable types" do
     runPerspectivesWithoutCouchdb "kamer-upgrade" do
       db <- entitiesDatabaseName
@@ -117,3 +131,14 @@ theSuite = suite "Kamer notification aspect upgrade" do
       liftAff $ assert "A missing notification type mapping must fail the upgrade" case missingNotification of
         Left _ -> true
         Right _ -> false
+
+sortedRoles :: String -> ContextE -> Array EnumeratedRoleType
+sortedRoles namespace (ContextE { contextParts }) = concatMap collect (fromFoldable contextParts)
+  where
+  collect (CE nested@(ContextE { id })) = sortedRoles (namespace <> "$" <> id) nested
+  collect (RE (RoleE { id, roleParts }))
+    | any isSortedRole roleParts = [ EnumeratedRoleType (namespace <> "$" <> id) ]
+  collect _ = []
+
+  isSortedRole (RoleAspect "sys:SortedRole" _ _) = true
+  isSortedRole _ = false

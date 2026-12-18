@@ -40,6 +40,7 @@ module Perspectives.DataUpgrade
   , runDataUpgrades
   , runUpgrade
   , save
+  , stadskamersSortedRoleTypes
   , updateModels0250
   , updateModels0254
   , updateModels0260
@@ -59,7 +60,7 @@ import Control.Monad.Reader.Trans (runReaderT)
 import Control.Monad.Writer (runWriterT)
 import Data.Array (catMaybes, elemIndex, foldM, head, length, union)
 import Data.Either (Either(..))
-import Data.Foldable (for_)
+import Data.Foldable (for_, maximum)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromJust, isJust)
 import Data.Newtype (unwrap)
@@ -94,7 +95,7 @@ import Perspectives.DomeinFile (DomeinFile(..))
 import Perspectives.Error.Pretty (renderMultiplePerspectivesErrors)
 import Perspectives.ErrorLogging (logPerspectivesError)
 import Perspectives.Extern.Couchdb (addModelToLocalStore, contextInstancesOfType, isInitialLoad, roleInstancesFromCouchdb, updateModel', updateModelForUpgrade, updateModel_)
-import Perspectives.Extern.Utilities (isLowerVersion, pdrVersion)
+import Perspectives.Extern.Utilities (isLowerVersion, nextRank, pdrVersion, rolesOfSameType)
 import Perspectives.External.CoreModules (addAllExternalFunctions)
 import Perspectives.Identifiers (buitenRol, splitTypeUri, unversionedModelUri)
 import Perspectives.InstanceRepresentation (PerspectContext(..), PerspectRol(..))
@@ -510,6 +511,8 @@ runDataUpgrades = do
         addKamerNotificationAspect
     )
 
+  runUpgrade installedVersion "3.3.17" migrateStadskamersSortedRoles
+
   log ("Data upgrades complete. Current version: " <> pdrVersion)
   -- Add new upgrades above this line and provide the pdr version number in which they were introduced.
 
@@ -704,6 +707,77 @@ addKamerNotificationAspect = do
         else do
           void $ saveEntiteit_ contextId (PerspectContext context { allTypes = context.allTypes <> [ stableNotification ] })
           forceSaveContext contextId
+
+migrateStadskamersSortedRoles :: Upgrade
+migrateStadskamersSortedRoles _ = do
+  runMonadPerspectivesTransaction' false (ENR $ EnumeratedRoleType sysUser) do
+    updateModelForUpgrade $ ModelUri "model://perspectives.domains#System@7.0"
+    updateModelForUpgrade $ ModelUri "model://joopringelberg.nl#Stadskamers@7.0"
+  addSortedRoleAspectAndIndexes
+
+stadskamersSortedRoleTypes :: Array EnumeratedRoleType
+stadskamersSortedRoleTypes =
+  [ EnumeratedRoleType "model://joopringelberg.nl#Stadskamers$Stadskamer$Participatieladder"
+  , EnumeratedRoleType "model://joopringelberg.nl#Stadskamers$Stadskamer$RedenNietGestart"
+  , EnumeratedRoleType "model://joopringelberg.nl#Stadskamers$Stadskamer$Woonsituatie"
+  , EnumeratedRoleType "model://joopringelberg.nl#Stadskamers$Stadskamer$ActivityKind"
+  , EnumeratedRoleType "model://joopringelberg.nl#Stadskamers$Stadskamer$MeldCode"
+  , EnumeratedRoleType "model://joopringelberg.nl#Stadskamers$Stadskamer$RelatieSoort"
+  ]
+
+sortedRoleType :: EnumeratedRoleType
+sortedRoleType = EnumeratedRoleType "model://perspectives.domains#System$SortedRole"
+
+sortedRoleIndexProperty :: EnumeratedPropertyType
+sortedRoleIndexProperty = EnumeratedPropertyType "model://perspectives.domains#System$SortedRole$Index"
+
+addSortedRoleAspectAndIndexes :: MonadPerspectives Unit
+addSortedRoleAspectAndIndexes = do
+  let stadskamersModel = ModelUri "model://joopringelberg.nl#Stadskamers"
+  lookupModelUri stadskamersModel >>= case _ of
+    Nothing -> log "Stadskamers is not installed; no SortedRole instances to upgrade"
+    Just stableModel -> do
+      DomeinFile stadskamers <- getDomeinFile stableModel
+      DomeinFile system <- lookupModelUri (ModelUri "model://perspectives.domains#System") >>= case _ of
+        Nothing -> throwError $ error "Cannot upgrade Stadskamers SortedRole instances: System is not installed"
+        Just uri -> getDomeinFile uri
+      stableSortedRole <- case EM.lookup sortedRoleType system.toStableEnumeratedRoleType of
+        Nothing -> throwError $ error "Cannot upgrade Stadskamers SortedRole instances: no stable mapping for System$SortedRole"
+        Just roleType -> pure roleType
+      stableIndexProperty <- case EM.lookup sortedRoleIndexProperty system.toStableEnumeratedPropertyType of
+        Nothing -> throwError $ error "Cannot upgrade Stadskamers SortedRole instances: no stable mapping for System$SortedRole$Index"
+        Just propertyType -> pure propertyType
+      for_ stadskamersSortedRoleTypes \readableRoleType -> do
+        case EM.lookup readableRoleType stadskamers.toStableEnumeratedRoleType of
+          Nothing -> throwError $ error $ "Cannot upgrade Stadskamers SortedRole instances: no stable mapping for " <> unwrap readableRoleType
+          Just _ -> do
+            roleInstances <- fst <$> runWriterT
+              (runArrayT $ roleInstancesFromCouchdb [ unwrap readableRoleType ] (ContextInstance ""))
+            for_ roleInstances \roleInstance -> do
+              PerspectRol role <- getPerspectRol roleInstance
+              unless (isJust $ elemIndex stableSortedRole role.allTypes) do
+                cacheAndSave roleInstance (PerspectRol role { allTypes = [ stableSortedRole ] `union` role.allTypes })
+      saveMarkedResources
+
+      runMonadPerspectivesTransaction' false (ENR $ EnumeratedRoleType sysUser) do
+        for_ stadskamersSortedRoleTypes \readableRoleType -> do
+          roleInstances <- lift $ fst <$> runWriterT
+            (runArrayT $ roleInstancesFromCouchdb [ unwrap readableRoleType ] (ContextInstance ""))
+          for_ roleInstances \roleInstance -> do
+            existingIndexes <- lift (roleInstance ##= getPropertyValues (ENP stableIndexProperty))
+            case existingIndexes of
+              [] -> do
+                indexesInContext <- lift
+                  (roleInstance ##= (rolesOfSameType >=> getPropertyValues (ENP stableIndexProperty)))
+                let
+                  previousIndex = case maximum (map (\(Value index) -> index) indexesInContext) of
+                    Nothing -> []
+                    Just index -> [ index ]
+                indexValues <- lift (roleInstance ##= nextRank previousIndex)
+                case head indexValues of
+                  Nothing -> throwError $ error "Could not generate an index for a Stadskamers SortedRole instance"
+                  Just index -> setProperty [ roleInstance ] stableIndexProperty Nothing [ Value index ]
+              _ -> pure unit
 
 -- | Removes obsolete instances of SocialEnvironment$Me from the local SocialEnvironment context.
 -- | An earlier version of domain model://perspectives.domains#System@6.3 defined SocialEnvironment$Me
