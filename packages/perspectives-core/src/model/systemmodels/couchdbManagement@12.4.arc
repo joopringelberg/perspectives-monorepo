@@ -1152,6 +1152,7 @@ domain model://perspectives.domains#CouchdbManagement@12.4
       property VersionedModelURI = VersionedModelManifest$External$ModelURI + "@" + External$Version
       property ArcFile (File)
         pattern = "text/arc" "Only .arc files (Perspectives Language source files) are allowed, so use `text//arc."
+      property RepositoryBundle (File, authoronly)
       property ArcSource = callExternal files:FileText( ArcFile ) returns String
       property ArcFeedback (String)
         minLength = 81
@@ -1220,11 +1221,9 @@ domain model://perspectives.domains#CouchdbManagement@12.4
               
               once settled
                 Build = Build + 1
+                ArcFeedback = "OK: model bundle verified in the repository."
                 MustUpload = false
                 GenerateYaml = true for context >> Translation
-            
-            notify Author
-              "Version {External$Version} (build {Build}) has been uploaded to the repository for {binder Versions >> context >> Repository >> NameSpace >>= first}."
         
         state StoreInLocalDatabase = Store == "Locally"
           on entry
@@ -1312,6 +1311,11 @@ domain model://perspectives.domains#CouchdbManagement@12.4
       perspective on extern
         props (DomeinFileName, Version, ArcSource, LastUpload) verbs (Consult)
         props (ArcFile, ArcFeedback, Description, IsRecommended, Build, Patch, LastChangeDT, MustUpload, AutoUpload, Store, ApplyInSession, Published) verbs (Consult, SetPropertyValue)
+        props (RepositoryBundle) verbs (Consult, SetPropertyValue)
+        action ExportRepositoryBundle
+          callEffect p:ExportRepositoryBundle( VersionedModelURI )
+        action RecoverRepositoryBundle
+          callEffect p:RecoverRepositoryBundle( VersionedModelURI )
         -- It may happen that MustUpload is not set to false and then the Manifest sticks to (a substate of) AfterSuccesfulParse.
         -- That means that no further change will cause one of the sustates to be re-entered. Hence we do not upload the model, store it in the local database or apply it immediately.
         -- The Author can set MustUpload to false to exit AfterSuccesfulParse.
@@ -1380,6 +1384,12 @@ domain model://perspectives.domains#CouchdbManagement@12.4
             row 
               form BasedOnVersion
                 -- with props (VersionName, ModelURI) verbs (Consult)
+          tab "Repository backup"
+            row
+              markdown <Use Export repository bundle in the form's actions menu and download the ZIP before recovering. Recover repository bundle replaces the current unpublished Repository revision with its last-known-good copy. If the current revision changes, export it again first. Recovery does not update ArcFile or the locally installed model.>
+            row
+              form External
+                with props (RepositoryBundle)
           when not (extern >> Published)
             tab "Compile"
               row

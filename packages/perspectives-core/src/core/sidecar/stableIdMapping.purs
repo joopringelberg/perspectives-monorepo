@@ -52,7 +52,7 @@ import Partial.Unsafe (unsafePartial)
 import Perspectives.CoreTypes (MonadPerspectives)
 import Perspectives.Logging (warnModel)
 import Perspectives.Identifiers (modelUri2ModelUrl, typeUri2LocalName_, typeUri2typeNameSpace_)
-import Perspectives.Persistence.API (fromBlob, getAttachment)
+import Perspectives.Persistence.API (fromBlob, getAttachment, retrieveDocumentVersion)
 import Perspectives.Persistent (modelDatabaseName)
 import Perspectives.SideCar.PhantomTypedNewtypes (ActionUri(..), ContextUri(..), ModelUri(..), PropertyUri(..), Readable, RoleUri(..), Stable, StateUri(..), ViewUri(..))
 import Prelude (bind, discard, pure, ($), (*>), (<>), (==), (>>=))
@@ -389,6 +389,11 @@ loadStableMapping (ModelUri domeinFileName) fromRepo = do
   source <- if fromRepo then pure split.repositoryUrl else modelDatabaseName
   mBlob <- getAttachment source split.documentName "stableIdMapping.json"
   case mBlob of
+    Nothing | fromRepo -> do
+      revision <- retrieveDocumentVersion source split.documentName
+      case revision of
+        Just _ -> throwError $ error ("Existing model is missing stableIdMapping.json: " <> split.documentName)
+        Nothing -> pure Nothing
     Nothing -> pure Nothing
     Just blob -> do
       txt <- liftAff $ fromBlob blob

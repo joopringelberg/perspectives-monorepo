@@ -49,6 +49,7 @@ import Perspectives.Extern.Files (getPFileTextValue)
 import Perspectives.Identifiers (modelUri2ModelUrl, typeUri2ModelUri_, unversionedModelUri)
 import Perspectives.Logging (warnModel)
 import Perspectives.ModelDependencies (conversationSourceDocumentName, conversationSourceYaml)
+import Perspectives.ModelBundle (replaceModelAttachment)
 import Perspectives.Persistence.API (addAttachment, fromBlob, getAttachment, retrieveDocumentVersion, toFile)
 import Perspectives.PerspectivesState (addWarning, conversationCacheDelete, conversationCacheInsert, conversationCacheLookup)
 import Perspectives.Query.UnsafeCompiler (getPropertyValues)
@@ -197,7 +198,8 @@ storeConversationArtifactLocally versionedModelUri json = do
 storeConversationArtifactInRepository :: String -> String -> MonadPerspectives Unit
 storeConversationArtifactInRepository versionedModelUri json = do
   let { repositoryUrl, documentName } = unsafePartial modelUri2ModelUrl versionedModelUri
-  storeConversationAttachment repositoryUrl documentName json
+  attachment <- liftEffect $ toFile "conversations.json" "application/json" (unsafeToForeign json)
+  void $ replaceModelAttachment repositoryUrl documentName "conversations.json" (MediaType "application/json") (unsafeToForeign attachment)
 
 storeConversationAttachment :: String -> String -> String -> MonadPerspectives Unit
 storeConversationAttachment database documentName json = do

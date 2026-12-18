@@ -65,7 +65,7 @@ import Perspectives.Identifiers (url2Authority)
 import Perspectives.Persistence.Authentication (AuthoritySource(..), authenticatedUrlRequest, ensureAuthentication, getCredentials)
 import Perspectives.Persistence.DatabaseInfo (databaseInfoImpl)
 import Perspectives.Persistence.Errors (handleNotFound, handlePouchError, parsePouchError)
-import Perspectives.Persistence.RunEffectAff (runEffectFnAff1, runEffectFnAff2, runEffectFnAff3, runEffectFnAff6)
+import Perspectives.Persistence.RunEffectAff (runEffectFnAff1, runEffectFnAff2, runEffectFnAff3, runEffectFnAff4, runEffectFnAff6)
 import Perspectives.Persistence.State (getCouchdbBaseURL)
 import Perspectives.Persistence.Types (AttachmentName, CouchdbUrl, Credential(..), DatabaseName, DocumentName, DocumentWithRevision, MonadPouchdb, Password, PouchError, PouchdbDatabase, PouchdbExtraState, PouchdbState, PouchdbUser, SystemIdentifier, Url, UserName, ViewName, decodePouchdbUser', encodePouchdbUser', readPouchError)
 import Simple.JSON (class ReadForeign, class WriteForeign, read, read', write)
@@ -449,6 +449,20 @@ addDocument_ dbName doc docName = withDatabase dbName
     -- Promise rejected. Convert the incoming message to a PouchError type.
     (handlePouchError "addDocument_" docName)
 
+-- | Write a document and its complete set of attachments in one revision-checked operation.
+putDocumentWithAttachments :: forall d f. WriteForeign d => DatabaseName -> d -> DocumentName -> Object { content_type :: String, data :: Foreign } -> MonadPouchdb f Revision_
+putDocumentWithAttachments dbName doc docName attachments = withDatabase dbName \db -> catchError
+  ( do
+      document <- liftEffect $ runEffectFn2 withAttachmentsImpl (write doc) attachments
+      result <- liftAff $ fromEffectFnAff $ runEffectFnAff3 addDocumentImpl db document withoutForce
+      case PutCouchdbDocument <$> read result of
+        Left e -> throwError $ error ("putDocumentWithAttachments: error decoding result: " <> show e)
+        Right (PutCouchdbDocument { rev }) -> pure rev
+  )
+  (handlePouchError "putDocumentWithAttachments" docName)
+
+foreign import withAttachmentsImpl :: EffectFn2 Foreign (Object { content_type :: String, data :: Foreign }) Foreign
+
 foreign import addDocumentImpl :: EffectFn3 PouchdbDatabase Foreign Boolean Foreign
 
 resolveDocumentConflict :: forall d f. WriteForeign d => Revision d => DatabaseName -> d -> DocumentName -> MonadPouchdb f Revision_
@@ -649,6 +663,18 @@ getDocument__ dbName docName = withDatabase dbName
       (liftAff $ fromEffectFnAff $ runEffectFnAff2 getDocumentImpl db docName)
       (handlePouchError "getDocument_" docName)
 
+getDocumentAtRevision :: forall d f. ReadForeign d => DatabaseName -> DocumentName -> String -> MonadPouchdb f d
+getDocumentAtRevision dbName docName revision = withDatabaseConnector dbName \db -> catchError
+  ( do
+      result <- liftAff $ fromEffectFnAff $ runEffectFnAff3 getDocumentAtRevisionImpl db docName revision
+      case read result of
+        Left e -> throwError $ error ("getDocumentAtRevision: error decoding result: " <> show e)
+        Right document -> pure document
+  )
+  (handlePouchError "getDocumentAtRevision" docName)
+
+foreign import getDocumentAtRevisionImpl :: EffectFn3 PouchdbDatabase DocumentName String Foreign
+
 foreign import getDocumentImpl
   :: EffectFn2
        PouchdbDatabase
@@ -704,6 +730,14 @@ getAttachment dbName docName attachmentName = withDatabaseConnector dbName
   \db -> catchError
     (liftAff $ Just <$> (fromEffectFnAff $ runEffectFnAff3 getAttachmentImpl db docName attachmentName))
     (handleNotFound "getAttachment" docName)
+
+getAttachmentAtRevision :: forall f. DatabaseName -> DocumentName -> String -> AttachmentName -> MonadPouchdb f Foreign
+getAttachmentAtRevision dbName docName revision attachmentName = withDatabaseConnector dbName \db ->
+  catchError
+    (liftAff $ fromEffectFnAff $ runEffectFnAff4 getAttachmentAtRevisionImpl db docName attachmentName revision)
+    (handlePouchError "getAttachmentAtRevision" docName)
+
+foreign import getAttachmentAtRevisionImpl :: EffectFn4 PouchdbDatabase DocumentName AttachmentName String Foreign
 
 foreign import getAttachmentImpl
   :: EffectFn3

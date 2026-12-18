@@ -16,7 +16,8 @@ import Control.Monad.Trans.Class (lift)
 import Data.Array (drop)
 import Data.Either (Either(..))
 import Data.HTTP.Method (Method(..))
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.MediaType (MediaType(..))
 import Data.Newtype (unwrap)
 import Data.String.Regex (test)
 import Data.String.Regex.Flags (noFlags)
@@ -27,8 +28,8 @@ import Effect.Aff (Aff, attempt, error, launchAff_)
 import Effect.Class (liftEffect)
 import Effect.Console as Console
 import Effect.Exception (message)
-import Foreign (Foreign)
-import Foreign.Object (Object, empty, insert)
+import Foreign (Foreign, unsafeToForeign)
+import Foreign.Object (Object, delete, empty, insert)
 import Node.Encoding (Encoding(..))
 import Node.FS.Aff (readTextFile)
 import Node.Process (argv, lookupEnv, setExitCode)
@@ -38,16 +39,18 @@ import Perspectives.Error.Pretty (renderMultiplePerspectivesErrors)
 import Perspectives.Identifiers (modelUri2LocalName, modelUri2ModelUrl, modelUriVersion, unversionedModelUri, url2Authority)
 import Perspectives.InvertedQuery.Storable (StoredQueries)
 import Perspectives.ModelDependencies (sysUser)
+import Perspectives.ModelBundle (readModelBundleAtRevision, writeModelBundle)
 import Perspectives.ModelTranslation (emptyTranslationTable)
 import Perspectives.Parsing.Arc (domain)
 import Perspectives.Parsing.Arc.AST (ContextE(..))
 import Perspectives.Parsing.Arc.IndentParser (runIndentParser)
 import Perspectives.Persistence.Authentication (addCredentials)
+import Perspectives.Persistence.API (toFile)
 import Perspectives.PerspectivesState (defaultRuntimeOptions)
 import Perspectives.Representation.TypeIdentifiers (EnumeratedRoleType(..), RoleType(..))
 import Perspectives.RunMonadPerspectivesTransaction (doNotShareWithPeers, runMonadPerspectivesTransaction')
-import Perspectives.Sidecar.StableIdMapping (ModelUri(..), Readable, Stable, StableIdMapping, fromRepository, loadStableMapping)
-import Perspectives.TypePersistence.LoadArc (loadAndCompileArcFile_, normalizeTrailingWhitespace)
+import Perspectives.Sidecar.StableIdMapping (ModelUri(..), Readable, Stable, StableIdMapping)
+import Perspectives.TypePersistence.LoadArc (loadAndCompileArcFile_, loadAndCompileArcFileWithSidecar_, normalizeTrailingWhitespace)
 import Partial.Unsafe (unsafePartial)
 import Simple.JSON (readJSON, write, writeJSON)
 import Test.PDRInstance (noBus, testPouchdbUser, withPDRCached)
@@ -181,31 +184,39 @@ recompileModelFromFile stableModelUri filePath = do
         pure $ Just model
     _ -> requireStatus 200 documentUrl documentResponse *> pure Nothing
   withPDRCached (testPouchdbUser "alice") defaultRuntimeOptions Nothing noBus "test/pdr-snapshot/universe/alice" \pdr -> do
-    compiled <- runInPDR pdr do
+    runInPDR pdr do
       case credentials, url2Authority target.repositoryUrl of
         Just { username: u, password: p }, Just authority -> addCredentials authority u p
         _, _ -> pure unit
-      -- Never silently replace the IDs of an existing release whose mapping is absent or invalid.
-      case existing of
-        Nothing -> pure unit
-        Just _ -> do
-          mapping <- loadStableMapping (ModelUri target.stableModelUri) fromRepository
-          case mapping of
-            Nothing -> throwError $ error "Existing release has no valid stableIdMapping.json; refusing to regenerate stable IDs."
-            Just _ -> pure unit
-      runMonadPerspectivesTransaction' doNotShareWithPeers (ENR $ EnumeratedRoleType sysUser) do
-        result <- loadAndCompileArcFile_ (ModelUri target.stableModelUri) source false
-          (unsafePartial modelUri2LocalName stableModelUri)
-          target.readableModelUri
-          Nothing
+      baseline <- case existing of
+        Nothing -> pure Nothing
+        Just old -> Just <$> readModelBundleAtRevision target.repositoryUrl target.documentName old._rev
+      Tuple (DomeinFile df) (Tuple queries mapping) <- runMonadPerspectivesTransaction' doNotShareWithPeers (ENR $ EnumeratedRoleType sysUser) do
+        result <- case baseline of
+          Just bundle -> loadAndCompileArcFileWithSidecar_ (ModelUri stableModelUri) source false (Just bundle.mapping)
+            (unsafePartial modelUri2LocalName stableModelUri)
+            target.readableModelUri
+            (modelUriVersion target.readableModelUri)
+          Nothing -> loadAndCompileArcFile_ (ModelUri target.stableModelUri) source false
+            (unsafePartial modelUri2LocalName stableModelUri)
+            target.readableModelUri
+            Nothing
         case result of
           Left errors -> do
             rendered <- lift $ renderMultiplePerspectivesErrors errors
             throwError $ error rendered
           Right products -> pure products
-    let
-      Tuple df (Tuple queries mapping) = compiled
-      document = prepareDocument target existing df queries mapping
-    -- One revision-checked PUT persists the model and sidecars atomically, retaining other attachments as stubs.
-    storeDocument credentials documentUrl document
+      let
+        makeAttachment name value = do
+          file <- liftEffect $ toFile name "application/json" (unsafeToForeign value)
+          pure $ Tuple (MediaType "application/json") (Just $ unsafeToForeign file)
+      mappingFile <- makeAttachment "stableIdMapping.json" (writeJSON mapping)
+      queriesFile <- makeAttachment "storedQueries.json" (writeJSON queries)
+      dependenciesFile <- makeAttachment "modelDependencies.json" (writeJSON df.modelDependencies)
+      translationsFile <- makeAttachment "translationtable.json" (writeJSON emptyTranslationTable)
+      let
+        retained = delete "identityChanges.json" $ maybe (insert "translationtable.json" translationsFile empty) _.attachments baseline
+        attachments = insert "stableIdMapping.json" mappingFile $ insert "storedQueries.json" queriesFile $
+          insert "modelDependencies.json" dependenciesFile retained
+      void $ writeModelBundle target.repositoryUrl target.documentName (map _._rev existing) (DomeinFile df) attachments
     liftEffect $ Console.log ("Recompiled " <> target.readableModelUri <> " into " <> documentUrl)

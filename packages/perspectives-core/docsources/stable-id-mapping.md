@@ -24,6 +24,22 @@ The normal source compilation pipeline loads the previous sidecar, runs Phase Tw
 
 For manifest-driven local and repository storage, `identityChanges.json` records the source and a comparison of the exact old and new canonical snapshots. It is written only after storage and after checking that the stored source and mapping still match; a revision conflict prevents attaching a report to a concurrent update. A missing baseline is reported explicitly. The report compares full stable identities, flags ambiguous assignments and retains unchanged identities for review. It does not infer a modeller's intention: exchanging definitions under unchanged names can leave the old identities assigned without appearing as a rename.
 
+### Repository bundles and recovery
+
+Repository publication writes the compiled model and all its attachments in one revision-checked operation. Reads pin the document and every attachment to one revision. They require a decodable `stableIdMapping.json`, `storedQueries.json`, `modelDependencies.json` and `translationtable.json`, and check the mapping's model and type identifiers and the dependency list against the compiled document. Existing incomplete or inconsistent Repository models are rejected; restore their missing or damaged artifacts before updating or installing them.
+
+After a write the document and attachment bytes are read back and checked. A separate `<document>.last-known-good` document holds one verified recovery copy: `modelBundleDocument.json` contains the model document and its other attachments contain the corresponding artifacts. Its `sourceRevision` identifies the original revision. The prior verified bundle is saved before replacing an existing model, so a failed write or verification does not require CouchDB's compactable revision history for recovery. Keep independent Repository backups as well; the recovery copy is in the same database.
+
+Any conflict, invalid bundle, or failed readback is an error, not a successful publication. An error after the main write can leave the new revision present; inspect it and the recovery copy before retrying. Repository model-management source reports success only after bundle verification; installations must update the model-management model to pick up that change.
+
+To recover an unpublished model, the author opens its version manifest's **Repository backup** tab and:
+
+1. Selects **Export repository bundle**, then downloads and safely stores the resulting ZIP. Export does not require the current bundle to pass validation; all attachment reads are pinned to the same revision. The ZIP contains `document.json`, numbered files under `attachments/`, and `attachments.json`, which maps attachment names and content types to archive paths. It is also stored as an author-only manifest property until replaced.
+2. Selects **Recover repository bundle**. The PDR checks that the prepared ZIP matches the current revision, validates the last-known-good document and its attachments, and restores them as a new revision using a conflict-checked atomic write. If the current revision changes, export and download it again. The PDR can verify that the ZIP was prepared, but cannot verify that it was downloaded.
+3. Checks the recovered model semantically before using it. Recovery changes neither the manifest's `ArcFile` nor the locally installed model; inspect and update these separately as appropriate, taking care not to overwrite the recovered Repository model with a different source.
+
+Published releases cannot be recovered through this action. A missing or invalid recovery copy is an error. A write or readback error can leave the new revision present; likewise, refreshing the recovery copy can fail after a successful restore. Inspect both documents before retrying. The new actions require the updated model-management model to be compiled, published and installed.
+
 ### Data model
 
 The sidecar stores two things:

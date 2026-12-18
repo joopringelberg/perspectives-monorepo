@@ -87,6 +87,7 @@ import Perspectives.ModelDependencies (modelURIReadable, versionedModelManifestM
 import Perspectives.Parsing.Arc.Position (ArcPosition(..))
 import Perspectives.Parsing.Messages (PerspectivesError(..))
 import Perspectives.Persistence.API (fromBlob, getAttachment)
+import Perspectives.ModelBundle (readModelBundle)
 import Perspectives.Persistent (modelDatabaseName)
 import Perspectives.Query.QueryTypes (Calculation(..), Domain(..), RoleInContext(..), range)
 import Perspectives.Query.UnsafeCompiler (getPropertyValues, getRoleInstances)
@@ -221,7 +222,13 @@ handleLspMessage message = case readJSON_ message :: Maybe Incoming of
               ( do
                   let split = unsafePartial $ modelUri2ModelUrl (if store == "Locally" then unversionedModelUri modelUri else modelUri)
                   database <- if store == "Locally" then modelDatabaseName else pure split.repositoryUrl
-                  report <- getAttachment database split.documentName "identityChanges.json"
+                  report <-
+                    if store == "Locally" then getAttachment database split.documentName "identityChanges.json"
+                    else do
+                      bundle <- readModelBundle database split.documentName
+                      pure $ case OBJ.lookup "identityChanges.json" bundle.attachments of
+                        Nothing -> Nothing
+                        Just (Tuple _ body) -> body
                   text <- traverse (liftAff <<< fromBlob) report
                   pure [ respond id (maybe N.null N.notNull text) ]
               )

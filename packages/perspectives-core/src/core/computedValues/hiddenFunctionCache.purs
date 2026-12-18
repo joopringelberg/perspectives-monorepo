@@ -49,3 +49,10 @@ hiddenFunctionInsert name func nArgs isFunctional isEffect = poke hiddenFunction
 
 lookupHiddenFunctionIsEffect :: String -> Boolean
 lookupHiddenFunctionIsEffect name = maybe false _.isEffect (peek hiddenFunctionCache name)
+
+-- These Repository operations must report failure to the action caller.
+propagateEffectFailure :: String -> Boolean
+propagateEffectFailure "model://perspectives.domains#Parsing$UploadToRepository" = true
+propagateEffectFailure "model://perspectives.domains#Parsing$ExportRepositoryBundle" = true
+propagateEffectFailure "model://perspectives.domains#Parsing$RecoverRepositoryBundle" = true
+propagateEffectFailure _ = false

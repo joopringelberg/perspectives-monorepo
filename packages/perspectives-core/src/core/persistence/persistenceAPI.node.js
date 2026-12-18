@@ -316,8 +316,27 @@ export function addDocumentImpl ( database, doc, force ) {
     return function (cancelError, cancelerError, cancelerSuccess) {
       cancelerSuccess();
     };
+
   };
 };
+
+export function withAttachmentsImpl(doc, attachments) {
+  return { ...doc, _attachments: attachments };
+}
+
+export function getDocumentAtRevisionImpl(db, docId, rev) {
+  return function (onError, onSuccess) {
+    db.get(docId, { rev }, (err, doc) => err ? onError(convertPouchError(err)) : onSuccess(doc));
+    return function (_cancelError, _cancelerError, cancelerSuccess) { cancelerSuccess(); };
+  };
+}
+
+export function getAttachmentAtRevisionImpl(db, docId, attachmentId, rev) {
+  return function (onError, onSuccess) {
+    db.getAttachment(docId, attachmentId, { rev }, (err, blob) => err ? onError(convertPouchError(err)) : onSuccess(blob));
+    return function (_cancelError, _cancelerError, cancelerSuccess) { cancelerSuccess(); };
+  };
+}
 
 export function purgeDocumentImpl (db, docId, rev) {
   return function (onError, onSuccess) {

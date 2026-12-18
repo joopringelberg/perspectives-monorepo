@@ -78,6 +78,7 @@ import Perspectives.Instances.Me (computeMe_)
 import Perspectives.Instances.ObjectGetters (binding, context, getEnumeratedRoleInstances)
 import Perspectives.InvertedQuery.Storable (StoredQueries, clearInvertedQueriesDatabase, getInvertedQueriesOfModel, removeInvertedQueriesContributedByModel, saveInvertedQueries)
 import Perspectives.Logging (debugInstall, errorInstall, infoInstall, traceInstall, warnInstall)
+import Perspectives.ModelBundle (ModelBundle, readModelBundle, replaceModelAttachment)
 import Perspectives.ModelDependencies as DEP
 import Perspectives.Names (getMySystem, getUserIdentifier, lookupIndexedContext, lookupIndexedRole)
 import Perspectives.Persistence.API (DesignDocument(..), Keys(..), MonadPouchdb, addAttachment, addDocument_, createDatabase, databaseInfo, deleteDatabase, getAttachment, getDocument, recoverFromRecoveryPoint, refreshRecoveryPoint, replicateDatabase, retrieveDocumentVersion, splitRepositoryFileUrl, toFile, tryGetDocument_, withDatabase)
@@ -279,10 +280,8 @@ updateModel_ arrWithModelName arrWithDependencies _ =
 updateModel' :: ModelUri Stable -> Boolean -> Boolean -> MonadPerspectivesTransaction Unit
 updateModel' dfid@(ModelUri modelName) withDependencies install = do
   { versionedModelName } <- lift $ computeVersionedAndUnversiondName dfid
-  { repositoryUrl, documentName } <- pure $ unsafePartial modelUri2ModelUrl versionedModelName
-  storedQueries <- lift $ getInvertedQueriesOfModel repositoryUrl documentName
-  domeinFileAndAttachents <- retrieveModelFromRepository versionedModelName
-  updateModel withDependencies install (ModelUri modelName) domeinFileAndAttachents storedQueries
+  bundle <- retrieveModelBundleFromRepository versionedModelName
+  updateModel withDependencies install (ModelUri modelName) (Tuple (unwrap bundle.model) bundle.attachments) bundle.queries
 
 -- | Also saves the attachments.
 updateModel :: Boolean -> Boolean -> ModelUri Stable -> (Tuple (DomeinFileRecord Stable) AttachmentFiles) -> StoredQueries -> MonadPerspectivesTransaction Unit
@@ -350,22 +349,18 @@ addModelToLocalStore dfid isInitialLoad' = do
     Just _ -> pure unit
     Nothing -> do
       { versionedModelName } <- lift $ computeVersionedAndUnversiondName dfid
-      domeinFileAndAttachments <- retrieveModelFromRepository versionedModelName
-      { repositoryUrl, documentName } <- pure $ unsafePartial modelUri2ModelUrl versionedModelName
-      storedQueries <- lift $ getInvertedQueriesOfModel repositoryUrl documentName
-      installModelLocally domeinFileAndAttachments isInitialLoad' storedQueries
+      bundle <- retrieveModelBundleFromRepository versionedModelName
+      installModelLocally (Tuple (unwrap bundle.model) bundle.attachments) isInitialLoad' bundle.queries
+
+retrieveModelBundleFromRepository :: String -> MonadPerspectivesTransaction ModelBundle
+retrieveModelBundleFromRepository versionedModelName = do
+  { repositoryUrl, documentName } <- pure $ unsafePartial modelUri2ModelUrl versionedModelName
+  lift $ readModelBundle repositoryUrl documentName
 
 retrieveModelFromRepository :: String -> MonadPerspectivesTransaction (Tuple (DomeinFileRecord Stable) AttachmentFiles)
 retrieveModelFromRepository versionedModelName = do
-  { repositoryUrl, documentName } <- pure $ unsafePartial modelUri2ModelUrl versionedModelName
-  (DomeinFile dfile@{ _attachments }) <- lift $ getDocument repositoryUrl documentName
-
-  attachments <- case _attachments of
-    Nothing -> pure empty
-    Just atts -> lift $ traverseWithIndex
-      (\attName { content_type } -> Tuple (MediaType content_type) <$> getAttachment repositoryUrl documentName attName)
-      atts
-  pure (Tuple dfile attachments)
+  bundle <- retrieveModelBundleFromRepository versionedModelName
+  pure $ Tuple (unwrap bundle.model) bundle.attachments
 
 retrieveModelFromLocalStore :: ModelUri Stable -> MonadPerspectivesTransaction (Tuple (DomeinFileRecord Stable) AttachmentFiles)
 retrieveModelFromLocalStore dfid@(ModelUri modelname) = do
@@ -1486,20 +1481,11 @@ uploadOldTranslation modelUris _ = do
       case moldTranslationTable of
         Nothing -> warnInstall ("No translation table found for model URI: " <> modelUri)
         Just oldTranslationTable -> case (unsafePartial modelUri2ModelUrl modelUri) of
-          { repositoryUrl, documentName } -> catchError
-            do
-              traceInstall ("Starting to upload old translation table for model URI: " <> modelUri)
-              theFile <- liftEffect $ toFile "translationtable.json" "application/json" (unsafeToForeign $ writeJSON oldTranslationTable)
-              mRev <- lift $ retrieveDocumentVersion repositoryUrl documentName
-              void $ lift $ addAttachment
-                repositoryUrl
-                documentName
-                mRev
-                "translationtable.json"
-                theFile
-                (MediaType "application/json")
-              infoInstall ("Successfully uploaded old translation table for model URI: " <> modelUri)
-            \err -> warnInstall ("Failed to upload old translation table for model URI: " <> modelUri <> " with error: " <> show err)
+          { repositoryUrl, documentName } -> do
+            traceInstall ("Starting to upload old translation table for model URI: " <> modelUri)
+            theFile <- liftEffect $ toFile "translationtable.json" "application/json" (unsafeToForeign $ writeJSON oldTranslationTable)
+            void $ lift $ replaceModelAttachment repositoryUrl documentName "translationtable.json" (MediaType "application/json") (unsafeToForeign theFile)
+            infoInstall ("Successfully uploaded old translation table for model URI: " <> modelUri)
 
 -- | An Array of External functions. Each External function is inserted into the ExternalFunctionCache and can be retrieved
 -- | with `Perspectives.External.HiddenFunctionCache.lookupHiddenFunction`.

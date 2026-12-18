@@ -49,7 +49,7 @@ import Perspectives.CoreTypes (type (~~>), MP, MPT, MonadPerspectivesTransaction
 import Perspectives.DependencyTracking.Array.Trans (ArrayT(..))
 import Perspectives.Error.Boundaries (handlePerspectRolError)
 import Perspectives.Error.Pretty (renderPerspectivesError)
-import Perspectives.External.HiddenFunctionCache (lookupHiddenFunctionNArgs, lookupHiddenFunction)
+import Perspectives.External.HiddenFunctionCache (lookupHiddenFunctionNArgs, lookupHiddenFunction, propagateEffectFailure)
 import Perspectives.HiddenFunction (HiddenFunction)
 import Perspectives.Identifiers (buitenRol, deconstructBuitenRol, isExternalRole)
 import Perspectives.InstanceRepresentation (PerspectRol(..))
@@ -432,7 +432,10 @@ compileAssignmentFromRole (MQD dom (ExternalEffectFullFunction functionName) arg
                 c
               _ -> throwError (error "Too many arguments for external core module: maximum is 6")
         )
-        (\e -> errorCompiler $ "Error for ExternalEffectFullFunction (role instance): " <> show e)
+        ( \e -> do
+            errorCompiler $ "Error for ExternalEffectFullFunction (role instance): " <> show e
+            when (propagateEffectFailure functionName) $ throwError e
+        )
     )
 
 compileAssignmentFromRole (MQD dom (ExternalDestructiveFunction functionName) args _ _ _) = do

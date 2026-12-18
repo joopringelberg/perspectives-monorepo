@@ -48,6 +48,7 @@ import Foreign (Foreign, unsafeToForeign)
 import Foreign.Object (Object, delete, empty, filterKeys, fromFoldable, insert, isEmpty, lookup, singleton, union)
 import Main.RecompileBasicModels (UninterpretedDomeinFile(..), recompileModelsAtUrl)
 import Partial.Unsafe (unsafePartial)
+import Perspectives.Assignment.Update (saveFile)
 import Perspectives.CoreTypes (type (~~>), MonadPerspectives, MonadPerspectivesQuery, MonadPerspectivesTransaction, TranslationTable(..), mkLibEffect1, mkLibEffect2, mkLibEffect3, mkLibFunc1, mkLibFunc2, mkLibFunc3, (##>), (##>>))
 import Perspectives.Couchdb (DeleteCouchdbDocument(..), DocWithAttachmentInfo)
 import Perspectives.Couchdb.Revision (Revision_, changeRevision)
@@ -58,21 +59,22 @@ import Perspectives.DomeinFile (DomeinFile(..))
 import Perspectives.Error.Boundaries (handleExternalFunctionError, handleExternalStatementError)
 import Perspectives.Error.Pretty (renderMultiplePerspectivesErrors, renderPerspectivesError)
 import Perspectives.ErrorLogging (logPerspectivesError, warnModeller, warnModellerWithError)
-import Perspectives.Logging (warnModel)
 import Perspectives.Extern.Couchdb (createVersionedModelManifestDependency, retrieveModelFromLocalStore, updateModel)
 import Perspectives.Extern.Files (getPFileTextValue)
 import Perspectives.Instances.Values (parsePerspectivesFile)
 import Perspectives.External.HiddenFunctionCache (HiddenFunctionDescription)
-import Perspectives.Identifiers (ModelUriString, isModelUri, modelUri2LocalName, modelUri2ModelUrl, unversionedModelUri)
+import Perspectives.Identifiers (ModelUriString, isModelUri, modelUri2LocalName, modelUri2ModelUrl, modelUriVersion, typeUri2couchdbFilename, unversionedModelUri)
 import Perspectives.Instances.ObjectGetters (context)
 import Perspectives.InvertedQuery.Storable (StoredQueries)
 import Perspectives.ModelDependencies (modelURIReadable, sysUser, versionedModelManifestModelCuid, versionedModelManifestPublished) as MD
+import Perspectives.ModelBundle (ModelBundle, readModelBundle, readModelBundleAtRevision, recoverModelBundle, replaceModelAttachment, writeModelBundle)
+import Perspectives.ModelBundleExport (exportModelBundle)
 import Perspectives.ModelTranslation (augmentModelTranslation, emptyTranslationTable, generateFirstTranslation, generateTranslationTable, parseTranslation_pass1, parseTranslation_pass2, writeReadableTranslationYaml, writeTranslationYaml) as MT
 import Perspectives.ModelTranslation.Representation (ModelTranslation(..))
 import Perspectives.Parsing.Arc.PhaseTwoDefs (withStableDomeinFile)
 import Perspectives.Parsing.Messages (PerspectivesError(..))
-import Perspectives.Persistence.API (addAttachment, addDocument, deleteDocument, fromBlob, getAttachment, getDocument, getDocument_, retrieveDocumentVersion, toFile, tryGetDocument_)
-import Perspectives.Persistent (modelDatabaseName)
+import Perspectives.Persistence.API (addAttachment, addDocument, deleteDocument, fromBlob, getAttachment, getDocument_, retrieveDocumentVersion, toFile, tryGetDocument_)
+import Perspectives.Persistent (entitiesDatabaseName, modelDatabaseName)
 import Perspectives.PerspectivesState (addWarning, getModelUris, getWarnings, modelsDatabaseName, resetWarnings, setModelUri, setModelUris, setWarnings)
 import Perspectives.Query.UnsafeCompiler (getPropertyValues)
 import Perspectives.Representation.Class.Cacheable (cacheEntity, tryReadEntiteitFromCache)
@@ -83,8 +85,8 @@ import Perspectives.Representation.TypeIdentifiers (CalculatedPropertyType(..), 
 import Perspectives.RunMonadPerspectivesTransaction (runEmbeddedTransaction)
 import Perspectives.SideCar.PhantomTypedNewtypes (ModelUri(..))
 import Perspectives.Sidecar.StableIdMapping (ModelUri(..), StableIdMapping, loadStableMapping, loadStableMapping_, Stable) as Sidecar
-import Perspectives.Sidecar.StableIdMapping (fromRepository)
 import Perspectives.Sidecar.IdentityChanges (identityReport)
+import Perspectives.Sidecar.ToStable (toStable)
 import Perspectives.TCP.Configuration (buildTCPConfiguration) as TCP
 import Perspectives.TypePersistence.LoadArc (loadAndCompileArcFile_, loadAndCompileArcFileWithBaseline_, normalizeTrailingWhitespace)
 import Perspectives.Warning (PerspectivesWarning(..))
@@ -152,6 +154,55 @@ applyImmediately modelUri_ arcSource_ basedOnVersion_ versionedModelManifest =
 type ArcSource = String
 type Url = String
 
+exportRepositoryBundle :: Array String -> RoleInstance -> MonadPerspectivesTransaction Unit
+exportRepositoryBundle modelUris manifest = case head modelUris of
+  Nothing -> throwError $ error "A versioned model URI is required to export a repository bundle."
+  Just modelUri -> do
+    unless (isModelUri modelUri) $ throwError $ error "Invalid model URI for repository bundle export."
+    case modelUriVersion modelUri of
+      Nothing -> throwError $ error "A versioned model URI is required to export a repository bundle."
+      Just _ -> pure unit
+    let { repositoryUrl, documentName } = unsafePartial modelUri2ModelUrl modelUri
+    archive <- lift $ exportModelBundle repositoryUrl documentName
+    property <- lift repositoryBundleProperty
+    void $ saveFile manifest property archive "application/zip" (Just $ documentName <> ".zip")
+
+repositoryBundleProperty :: MonadPerspectives EnumeratedPropertyType
+repositoryBundleProperty = do
+  let readableProperty = EnumeratedPropertyType "model://perspectives.domains#CouchdbManagement$VersionedModelManifest$External$RepositoryBundle"
+  property <- toStable readableProperty
+  when (property == readableProperty) $ throwError $ error "Cannot resolve the RepositoryBundle property."
+  pure property
+
+recoverRepositoryBundle :: Array String -> RoleInstance -> MonadPerspectivesTransaction Unit
+recoverRepositoryBundle modelUris manifest = case head modelUris of
+  Nothing -> throwError $ error "A versioned model URI is required to recover a repository bundle."
+  Just modelUri -> do
+    unless (isModelUri modelUri) $ throwError $ error "Invalid model URI for repository bundle recovery."
+    case modelUriVersion modelUri of
+      Nothing -> throwError $ error "A versioned model URI is required to recover a repository bundle."
+      Just _ -> pure unit
+    published <- lift (manifest ##> getPropertyValues (ENP $ EnumeratedPropertyType MD.versionedModelManifestPublished))
+    when (published == Just (Value "true")) $ throwError $ error "Cannot recover a published model release."
+    let { repositoryUrl, documentName } = unsafePartial modelUri2ModelUrl modelUri
+    revision <- lift (retrieveDocumentVersion repositoryUrl documentName) >>= case _ of
+      Nothing -> throwError $ error "Cannot recover without first exporting the current Repository model."
+      Just value -> pure value
+    property <- lift repositoryBundleProperty
+    fileValue <- lift (manifest ##> getPropertyValues (ENP property)) >>= case _ of
+      Nothing -> throwError $ error "Export the current Repository bundle before recovery."
+      Just (Value value) -> pure value
+    file <- case parsePerspectivesFile fileValue of
+      Left err -> throwError $ error ("Invalid Repository bundle file: " <> show err)
+      Right value -> pure value
+    database <- case file.database of
+      Nothing -> lift entitiesDatabaseName
+      Just value -> pure value
+    archive <- lift (getAttachment database file.roleFileName (typeUri2couchdbFilename $ unwrap file.propertyType)) >>= case _ of
+      Nothing -> throwError $ error "The prepared Repository bundle ZIP is missing."
+      Just value -> pure value
+    void $ lift $ recoverModelBundle repositoryUrl documentName revision (Sidecar.ModelUri $ unversionedModelUri modelUri) archive
+
 -- | Parse and compile the Arc file. Upload to the repository. Does neither cache, nor stores it in the local collection of DomeinFiles.
 -- | If the file is not valid, nothing happens.
 -- | The ModelUriString should be versioned (e.g. model://perspectives.domains#System@1.0).
@@ -174,8 +225,8 @@ uploadToRepository modelUri_ arcSource_ basedOnVersion_ versionedModelManifest =
             mmodelCuid <- lift (versionedModelManifest ##> getPropertyValues (CP $ CalculatedPropertyType MD.versionedModelManifestModelCuid))
             mmodelUriReadable <- lift (versionedModelManifest ##> getPropertyValues (CP $ CalculatedPropertyType MD.modelURIReadable))
             case mmodelCuid, mmodelUriReadable of
-              Nothing, _ -> lift $ addWarning { message: "Parsing$UploadToRepository: no model CUID given!", error: "", externalRoleId: "", contextName: "" }
-              _, Nothing -> lift $ addWarning { message: "Parsing$UploadToRepository: no model URI Readable given!", error: "", externalRoleId: "", contextName: "" }
+              Nothing, _ -> throwError $ error "Parsing$UploadToRepository: no model CUID given"
+              _, Nothing -> throwError $ error "Parsing$UploadToRepository: no readable model URI given"
               Just (Value modelCuid), Just (Value modelUriReadable) -> do
                 -- Capture the document revision before loading its sidecar and
                 -- compiling. The eventual document write must use this exact
@@ -185,14 +236,16 @@ uploadToRepository modelUri_ arcSource_ basedOnVersion_ versionedModelManifest =
                 case r of
                   Left m -> do
                     rendered <- lift $ renderMultiplePerspectivesErrors m
-                    logPerspectivesError $ Custom ("uploadToRepository: " <> rendered)
+                    throwError $ error ("uploadToRepository: " <> rendered)
                   -- Here we will have a tuple of the DomeinFile and an instance of StoredQueries plus the updated mapping.
                   Right (Tuple df@(DomeinFile { id, namespace }) (Tuple invertedQueries mapping')) -> do
                     void $ uploadToRepository_ split expectedRevision df invertedQueries mapping' mbasedOnVersion (Just versionedModelManifest)
-                    storeIdentityReport split.repositoryUrl split.documentName arcSource baseline mapping'
-        _, _, _ -> logPerspectivesError $ Custom ("uploadToRepository lacks arguments")
+                    storeRepositoryIdentityReport split.repositoryUrl split.documentName arcSource baseline mapping'
+        _, _, _ -> throwError $ error "uploadToRepository lacks arguments"
     )
-    >>= handleExternalStatementError "model://perspectives.domains#Parsing$UploadToRepository"
+    >>= case _ of
+      Left e -> throwError e
+      Right result -> pure result
 
 type URL = String
 
@@ -210,7 +263,7 @@ uploadToRepository_ :: { repositoryUrl :: String, documentName :: String } -> Ma
 uploadToRepository_ splitName expectedRevision (DomeinFile df) invertedQueries mapping mbasedOnVersion versionedModelManifest = do
   let mVersion = expectedRevision
   retained <- lift case mVersion of
-    Just _ -> retainedAttachments splitName.repositoryUrl splitName.documentName
+    Just revision -> _.attachments <$> readModelBundleAtRevision splitName.repositoryUrl splitName.documentName revision
     Nothing -> pure empty
   -- A version without translations (new, or emptied by an earlier upload) starts from the translations of the version it is based on.
   hasTranslations <- lift $ hasTranslationTable retained
@@ -222,8 +275,7 @@ uploadToRepository_ splitName expectedRevision (DomeinFile df) invertedQueries m
   let attachments = combineUploadAttachments { regenerated, retained: seeded `union` retained, defaults }
   -- The _id of df will be a versionless identifier. If we don't set it to the versioned name, the document
   -- will be stored under the versionless name.
-  (newRev :: Revision_) <- lift $ addDocument splitName.repositoryUrl (changeRevision mVersion (DomeinFile df { _id = splitName.documentName })) splitName.documentName
-  void $ lift $ execStateT (go splitName.repositoryUrl splitName.documentName attachments) newRev
+  void $ lift $ writeModelBundle splitName.repositoryUrl splitName.documentName mVersion (DomeinFile df) attachments
   case versionedModelManifest, df.modelDependencies of
     Just manifestExternal, Just dependencies -> do
       manifestContext <- lift (manifestExternal ##>> context)
@@ -249,47 +301,14 @@ uploadToRepository_ splitName expectedRevision (DomeinFile df) invertedQueries m
     translationsFile <- liftEffect $ toFile translationTableAttachment "application/json" (unsafeToForeign $ writeJSON MT.emptyTranslationTable)
     pure $ singleton translationTableAttachment (Tuple (MediaType "application/json") (Just $ unsafeCoerce translationsFile))
 
-  -- The attachments of the existing repository document that are not regenerated by compilation.
-  retainedAttachments :: URL -> String -> MonadPerspectives AttachmentFiles
-  retainedAttachments documentUrl documentName = do
-    (mdoc :: Maybe AttachmentStubs) <- tryGetDocument_ documentUrl documentName
-    case mdoc >>= _._attachments of
-      Nothing -> pure empty
-      Just stubs -> traverseWithIndex
-        (\attName { content_type } -> Tuple (MediaType content_type) <$> getAttachment documentUrl documentName attName)
-        (filterKeys (not <<< isRegeneratedAttachment) stubs)
-
-  -- The translation table of the version this version is based on. Failing to read it is not fatal:
-  -- the new version then starts with an empty table.
+  -- The base version must be verified before any of its attachments are reused.
   seededAttachments :: ModelUriString -> MonadPerspectives AttachmentFiles
   seededAttachments basedOnVersion = do
     let { repositoryUrl, documentName } = unsafePartial modelUri2ModelUrl basedOnVersion
-    mtable <- catchError (getAttachment repositoryUrl documentName translationTableAttachment)
-      \e -> do
-        warnModel ("uploadToRepository: could not copy the translation table of " <> basedOnVersion <> ": " <> show e)
-        pure Nothing
-    pure case mtable of
-      Nothing -> empty
-      Just table -> singleton translationTableAttachment (Tuple (MediaType "application/json") (Just table))
-
-  -- As each attachment that we add will bump the document version, we have to catch it and use it on the
-  -- next attachment.
-  go :: URL -> String -> Object (Tuple MediaType (Maybe Foreign)) -> StateT Revision_ MonadPerspectives Unit
-  go documentUrl documentName attachments = do
-    forWithIndex_
-      attachments
-      ( \attName (Tuple mimetype mattachment) -> do
-          case mattachment of
-            Nothing -> pure unit
-            Just attachment -> do
-              newRev <- get
-              DeleteCouchdbDocument { rev } <- lift $ addAttachment documentUrl documentName newRev attName attachment mimetype
-              put rev
-      )
-    -- Lastly, add the StoredQueries
-    (newRev :: Revision_) <- get
-    theFile <- liftEffect $ toFile "storedQueries.json" "application/json" (unsafeToForeign $ writeJSON invertedQueries)
-    lift $ void $ addAttachment documentUrl documentName newRev "storedQueries.json" theFile (MediaType "application/json")
+    bundle <- readModelBundle repositoryUrl documentName
+    case lookup translationTableAttachment bundle.attachments of
+      Nothing -> throwError $ error ("Base model is missing its translation table: " <> basedOnVersion)
+      Just table -> pure $ singleton translationTableAttachment table
 
 -- | True if the attachments hold a translation table with at least one entry.
 hasTranslationTable :: AttachmentFiles -> MonadPerspectives Boolean
@@ -326,6 +345,17 @@ storeIdentityReport database document source baseline mapping = do
   reportId <- liftEffect $ cuid2 "identity-report"
   file <- liftEffect $ toFile "identityChanges.json" "application/json" (unsafeToForeign $ writeJSON (identityReport reportId storedRevision source baseline mapping))
   void $ lift $ addAttachment database document revision "identityChanges.json" file (MediaType "application/json")
+
+storeRepositoryIdentityReport :: String -> String -> String -> Maybe Sidecar.StableIdMapping -> Sidecar.StableIdMapping -> MonadPerspectivesTransaction Unit
+storeRepositoryIdentityReport database document source baseline mapping = do
+  bundle <- lift $ readModelBundle database document
+  unless ((unwrap bundle.model).arc == normalizeTrailingWhitespace source && writeJSON bundle.mapping == writeJSON mapping)
+    $ throwError
+    $ error "Cannot store identity report: the compiled model or mapping changed during storage."
+  reportId <- liftEffect $ cuid2 "identity-report"
+  file <- liftEffect $ toFile "identityChanges.json" "application/json" (unsafeToForeign $ writeJSON (identityReport reportId bundle.revision source baseline mapping))
+  let attachments = insert "identityChanges.json" (Tuple (MediaType "application/json") (Just $ unsafeCoerce file)) bundle.attachments
+  void $ lift $ writeModelBundle database document (Just bundle.revision) bundle.model attachments
 
 -- | The attachments to upload with a compiled model. The results of compilation take precedence over
 -- | retained (or seeded) attachments, which in turn take precedence over the defaults.
@@ -431,7 +461,7 @@ generateFirstTranslation modelURI_ _ = case head modelURI_ of
   Just dfName -> do
     case (unsafePartial modelUri2ModelUrl dfName) of
       { repositoryUrl, documentName } -> do
-        x <- try $ lift $ lift $ getDocument repositoryUrl documentName
+        x <- try $ lift $ lift $ _.model <$> readModelBundle repositoryUrl documentName
         case x of
           Left e -> handleExternalFunctionError "model://perspectives.domains#Parsing$GenerateFirstTranslation"
             (Left e)
@@ -447,12 +477,8 @@ getTranslationYaml modelTranslation_ _ = case head modelTranslation_ of
       (Left $ error (show e))
     Right m@(ModelTranslation translation) -> do
       let versionedModelUri = Sidecar.ModelUri (translation.namespace <> "@" <> translation.version)
-      mMapping <- lift $ lift $ Sidecar.loadStableMapping versionedModelUri fromRepository
-      case mMapping of
-        Nothing -> pure $ Value $ MT.writeTranslationYaml m
-        Just mapping -> do
-          result <- lift $ lift $ withRepositoryModel versionedModelUri (\_ -> MT.writeReadableTranslationYaml mapping m)
-          pure $ Value result
+      result <- lift $ lift $ withRepositoryBundle versionedModelUri (\bundle -> MT.writeReadableTranslationYaml bundle.mapping m)
+      pure $ Value result
 
 -- Just mapping -> do
 --   lift $ lift (Value <$> MT.writeReadableTranslationYaml mapping m)
@@ -477,7 +503,7 @@ parseYamlTranslation pfile_ _ = case head pfile_ of
           Right (ModelTranslation translation) -> do
             let (versionedModelUri :: Sidecar.ModelUri Sidecar.Stable) = Sidecar.ModelUri (translation.namespace <> "@" <> translation.version)
             -- Notice we need to provide the Readable ModelUri to pass2.
-            r <- lift $ lift $ try $ withRepositoryModel versionedModelUri (\(DomeinFile { namespace }) -> MT.parseTranslation_pass2 (ModelTranslation translation) namespace)
+            r <- lift $ lift $ try $ withRepositoryBundle versionedModelUri (\{ model: DomeinFile { namespace } } -> MT.parseTranslation_pass2 (ModelTranslation translation) namespace)
             case r of
               Left e -> notProcessed fileName
                 ( "The model named in the file (" <> unwrap versionedModelUri
@@ -492,16 +518,19 @@ parseYamlTranslation pfile_ _ = case head pfile_ of
     pure []
 
 withRepositoryModel :: forall a. Sidecar.ModelUri Sidecar.Stable -> (DomeinFile Sidecar.Stable -> MonadPerspectives a) -> MonadPerspectives a
-withRepositoryModel (Sidecar.ModelUri versionedModelName) thunk = do
+withRepositoryModel versionedModelName thunk = withRepositoryBundle versionedModelName (thunk <<< _.model)
+
+withRepositoryBundle :: forall a. Sidecar.ModelUri Sidecar.Stable -> (ModelBundle -> MonadPerspectives a) -> MonadPerspectives a
+withRepositoryBundle (Sidecar.ModelUri versionedModelName) thunk = do
   { repositoryUrl, documentName } <- pure $ unsafePartial modelUri2ModelUrl versionedModelName
-  dfile@(DomeinFile { id, namespace }) <- getDocument repositoryUrl documentName
+  bundle@{ model: dfile@(DomeinFile { id, namespace }) } <- readModelBundle repositoryUrl documentName
   mcurrentVersionOfDomeinFile :: Maybe (DomeinFile Sidecar.Stable) <- tryReadEntiteitFromCache id
   -- Store the Repository version in cache.
   void $ cacheEntity id dfile
   -- Add the pair ModelUri Readable - ModelUri Stable to the mapping in PerspectivesState.
   currentMapping <- getModelUris
   setModelUri namespace id
-  result <- try (thunk dfile)
+  result <- try (thunk bundle)
   -- Restore the original cache state, also when the thunk failed.
   setModelUris currentMapping
   case mcurrentVersionOfDomeinFile of
@@ -528,19 +557,7 @@ generateTranslationTable translation_ modelUri_ _ = case head translation_, head
       { repositoryUrl, documentName } -> do
         table <- pure (MT.generateTranslationTable modelTranslation)
         theFile <- liftEffect $ toFile "translationtable.json" "application/json" (unsafeToForeign $ writeJSON table)
-        r <- lift $ try do
-          mRev <- retrieveDocumentVersion repositoryUrl documentName
-          -- Ignore the new revision. We do not have a local representation of the remote DomeinFile.
-          void $ addAttachment
-            repositoryUrl
-            documentName
-            mRev
-            "translationtable.json"
-            theFile
-            (MediaType "application/json")
-        case r of
-          Left e -> lift $ warnModellerWithError (TranslationTableNotUpdated modelUri) ("Uploading the translation table to the repository failed: " <> message e)
-          Right _ -> pure unit
+        void $ lift $ replaceModelAttachment repositoryUrl documentName "translationtable.json" (MediaType "application/json") (unsafeCoerce theFile)
 
 -- | Generate a TCP configuration (a JSON query plan) from the DomeinFile identified by the
 -- | versioned model URI. The TCP uses this plan to create SQL views that materialise all
@@ -557,7 +574,7 @@ generateTCPConfiguration modelUri_ _ = case head modelUri_ of
     -- unsafePartial is safe here: the ARC runtime only passes well-formed model URIs to
     -- external functions; malformed URIs are rejected at parse time.
     let { repositoryUrl, documentName } = unsafePartial modelUri2ModelUrl modelUri
-    x <- try $ lift $ lift $ getDocument repositoryUrl documentName
+    x <- try $ lift $ lift $ _.model <$> readModelBundle repositoryUrl documentName
     case x of
       Left e -> handleExternalFunctionError "model://perspectives.domains#Parsing$GenerateTCPConfiguration"
         (Left e)
@@ -569,7 +586,7 @@ generateTCPConfiguration modelUri_ _ = case head modelUri_ of
 -- | NOTE: the TranslationTable must be available on the versioned model in the repository. It is not a property value.
 -- | The ModelTranslation must be passed in as a string.
 -- | The result is the (serialised) ModelTranslation.
--- | The original ModelTranslation is returned when there is no TranslationTable or when it cannot be parsed correctly.
+-- | An incomplete or invalid Repository bundle is reported as an error.
 augmentModelTranslation :: Array String -> Array String -> (RoleInstance ~~> Value)
 augmentModelTranslation translation_ modelUri_ _ = case head translation_, head modelUri_ of
   Nothing, _ -> handleExternalFunctionError "model://perspectives.domains#Parsing$AugmentModelTranslation"
@@ -583,14 +600,14 @@ augmentModelTranslation translation_ modelUri_ _ = case head translation_, head 
     -- Retrieve the Existing Translation from the repository and apply it to the ModelTranslation.
     Just (modelTranslation :: ModelTranslation) -> case (unsafePartial modelUri2ModelUrl modelUriString) of
       { repositoryUrl, documentName } -> do
-        mTranslationTableBlob <- lift $ lift $ getAttachment repositoryUrl documentName "translationtable.json"
-        case mTranslationTableBlob of
-          Nothing -> pure $ Value modelTranslationString
-          Just translationTableBlob -> do
+        bundle <- lift $ lift $ readModelBundle repositoryUrl documentName
+        case lookup "translationtable.json" bundle.attachments of
+          Just (Tuple _ (Just translationTableBlob)) -> do
             translationTableString <- liftAff $ fromBlob translationTableBlob
             case readJSON translationTableString of
-              Left e -> pure $ Value modelTranslationString
+              Left e -> lift $ lift $ throwError $ error ("Invalid translationtable.json: " <> show e)
               Right translationTable -> pure $ Value $ writeJSON (MT.augmentModelTranslation translationTable modelTranslation)
+          _ -> lift $ lift $ throwError $ error "Model bundle is missing translationtable.json"
 
 getLocalArcSource :: Array ModelUriString -> (RoleInstance ~~> Value)
 getLocalArcSource modelUris _ = case head modelUris of
@@ -634,6 +651,8 @@ externalFunctions =
   , mkLibEffect3 "model://perspectives.domains#Parsing$UploadToRepository" True uploadToRepository
   , mkLibEffect3 "model://perspectives.domains#Parsing$StoreModelLocally" True storeModelLocally_
   , mkLibEffect1 "model://perspectives.domains#Parsing$RemoveFromRepository" True removeFromRepository
+  , mkLibEffect1 "model://perspectives.domains#Parsing$ExportRepositoryBundle" True exportRepositoryBundle
+  , mkLibEffect1 "model://perspectives.domains#Parsing$RecoverRepositoryBundle" True recoverRepositoryBundle
   , mkLibEffect2 "model://perspectives.domains#Parsing$CompileRepositoryModels" True compileRepositoryModels
   , mkLibEffect2 "model://perspectives.domains#Parsing$CompileRepositoryModels" True compileRepositoryModels
   , mkLibFunc1 "model://perspectives.domains#Parsing$GenerateFirstTranslation" True generateFirstTranslation

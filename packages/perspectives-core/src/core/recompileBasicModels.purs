@@ -46,10 +46,10 @@ import Data.String (Pattern(..), Replacement(..), replace)
 import Data.Traversable (for, traverse)
 import Data.TraversableWithIndex (traverseWithIndex)
 import Data.Tuple (Tuple(..), fst)
-import Effect.Aff (try)
+import Effect.Aff (error, try)
 import Effect.Class (liftEffect)
 import Foreign (unsafeToForeign)
-import Foreign.Object (empty)
+import Foreign.Object (delete, empty, insert)
 import Partial.Unsafe (unsafePartial)
 import Perspectives.Assignment.StateCache (clearModelStates)
 import Perspectives.ContextAndRole (rol_property)
@@ -67,6 +67,7 @@ import Perspectives.Instances.Indexed (indexedContexts_, indexedRoles_)
 import Perspectives.InvertedQuery.Storable (removeInvertedQueriesContributedByModel, saveInvertedQueries)
 import Perspectives.Logging (debugUpgrade, errorUpgrade, infoUpgrade)
 import Perspectives.ModelDependencies (domeinFileName, indexedContext, indexedRole, modelManifest, versionToInstall)
+import Perspectives.ModelBundle (readModelBundleAtRevision, writeModelBundle)
 import Perspectives.Parsing.Messages (MultiplePerspectivesErrors)
 import Perspectives.Persistence.API (Keys(..), addAttachment, addDocument, documentsInDatabase, getAttachment, includeDocs, retrieveDocumentVersion, toFile)
 import Perspectives.Persistence.Types (Url)
@@ -95,7 +96,7 @@ recompileModelsAtUrl modelsDb manifestsDb = do
   case r of
     Left errors -> do
       rendered <- lift $ renderMultiplePerspectivesErrors errors
-      lift $ errorUpgrade ("recompileModelsAtUrl: " <> rendered)
+      throwError $ error ("recompileModelsAtUrl: " <> rendered)
     _ -> pure unit
   where
   -- This function is similar to recompileModel, but it does not distribute the state notifications and automatic effects over the other models.
@@ -108,29 +109,25 @@ recompileModelsAtUrl modelsDb manifestsDb = do
         Nothing -> lift $ (lift $ errorUpgrade ("recompileModelAtUrl: no version found in model id '" <> unwrap id <> "'.")) *> pure model
         Just version -> do
           -- Load sidecar from repository DB and compile with it. We need the version to take the right sidecar.
-          mRepoMapping <- lift $ lift $ loadStableMapping (ModelUri $ unwrap id <> "@" <> version) fromRepository
+          bundle <- lift $ lift $ readModelBundleAtRevision modelsDb _id _rev
           -- We have to provide the CUID that has been chosen for the model. This is stored in ModelManifest$External$ModelCuid.
-          r <- lift $ loadAndCompileArcFileWithSidecar_ (ModelUri $ unwrap id) arc false mRepoMapping (unsafePartial modelUri2LocalName (unwrap id)) (namespace <> "@" <> version) (Just version)
+          r <- lift $ loadAndCompileArcFileWithSidecar_ (ModelUri $ unwrap id) arc false (Just bundle.mapping) (unsafePartial modelUri2LocalName (unwrap id)) (namespace <> "@" <> version) (Just version)
           case r of
-            Left m -> do
-              rendered <- lift $ lift $ renderMultiplePerspectivesErrors m
-              lift $ lift $ errorUpgrade ("recompileModelsAtUrl: " <> rendered)
+            Left m -> throwError m
             Right (Tuple df@(DomeinFile dfr@{ id: id' }) (Tuple invertedQueries mapping')) -> lift $ lift do
-              infoUpgrade $ "Recompiled '" <> namespace <> "' succesfully (" <> namespace <> ")!"
-              df' <- pure $ DomeinFile dfr { _id = _id, _rev = Just _rev, _attachments = _attachments }
-              _rev' <- addDocument modelsDb df' namespace
-              attachments <- case _attachments of
-                Nothing -> pure empty
-                Just atts -> traverseWithIndex
-                  (\attName { content_type } -> Tuple (MediaType content_type) <$> getAttachment modelsDb _id attName)
-                  atts
-              newRev <- execStateT (addAttachments modelsDb _id attachments) _rev'
-              -- Persist updated sidecar to repository DB
               mappingFile <- liftEffect $ toFile "stableIdMapping.json" "application/json" (unsafeToForeign $ writeJSON mapping')
-              DeleteCouchdbDocument { rev: newRev2 } <- addAttachment modelsDb _id newRev "stableIdMapping.json" mappingFile (MediaType "application/json")
               queryFile <- liftEffect $ toFile "storedQueries.json" "application/json" (unsafeToForeign $ writeJSON invertedQueries)
-              DeleteCouchdbDocument { rev: newRev3 } <- addAttachment modelsDb _id newRev2 "storedQueries.json" queryFile (MediaType "application/json")
-              setRevision id' newRev3
+              dependenciesFile <- liftEffect $ toFile "modelDependencies.json" "application/json" (unsafeToForeign $ writeJSON dfr.modelDependencies)
+              let
+                attachments =
+                  insert "stableIdMapping.json" (Tuple (MediaType "application/json") (Just $ unsafeToForeign mappingFile))
+                    $ insert "storedQueries.json" (Tuple (MediaType "application/json") (Just $ unsafeToForeign queryFile))
+                    $ insert "modelDependencies.json" (Tuple (MediaType "application/json") (Just $ unsafeToForeign dependenciesFile))
+                    $
+                      delete "identityChanges.json" bundle.attachments
+              stored <- writeModelBundle modelsDb _id (Just _rev) df attachments
+              setRevision id' (Just stored.revision)
+              infoUpgrade $ "Recompiled '" <> namespace <> "' successfully (" <> namespace <> ")!"
           pure model
 
 getVersionedDomeinFileName :: RoleInstance -> MonadPerspectivesTransaction (Maybe String)
