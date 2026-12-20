@@ -922,7 +922,7 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
 
   renderTopNavBar() {
     const component = this;
-    return (<header> {/* Add header landmark */}
+    return (<header className="sticky-top bg-body"> {/* Add header landmark */}
       <Navbar bg="body" expand="xs" className="py-0 ps-2 border-bottom" id="top-navbar" role="navigation" aria-label="Main navigation">
       <NavDropdown 
         title={
