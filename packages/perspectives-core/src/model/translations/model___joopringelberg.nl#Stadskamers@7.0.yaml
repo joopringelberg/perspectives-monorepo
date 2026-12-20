@@ -108,6 +108,10 @@ model://joopringelberg.nl#ud6o1wf5qr:
           translations:
             nl: "Meekijker"
             en: "Observer"
+        HRmedewerker:
+          translations:
+            nl: "HR-medewerker"
+            en: "HR employee"
         Ambassadeurs:
           translations:
             nl: "Ambassadeur(s)"
@@ -257,6 +261,14 @@ model://joopringelberg.nl#ud6o1wf5qr:
                   Deze tabel geeft de verschillende soorten relaties wier telefoonnummer als noodtelefoon is opgegeven."
                 en: "### Emergency phone relationship\n
                   This table shows the different types of relationships whose phone number is listed as an emergency phone."
+            8:
+              translations:
+                orig: "### Uitstroom\n
+                  Deze tabel geeft de verschillende manieren waarop iemand uit kan stromen."
+                nl: "### Uitstroom\n
+                  Deze tabel geeft de verschillende manieren waarop iemand uit kan stromen."
+                en: "### Outflow\n
+                  This table shows the different ways in which someone can leave."
           titles:
             0:
               translations:
@@ -269,6 +281,10 @@ model://joopringelberg.nl#ud6o1wf5qr:
                 nl: "Referentietabellen"
                 en: "Reference tables"
       things:
+        Uitstroom:
+          translations:
+            nl: "Uitstroom"
+            en: "Outflow"
         RelatieSoort:
           translations:
             nl: "Relatie noodtelefoon"
@@ -365,10 +381,10 @@ model://joopringelberg.nl#ud6o1wf5qr:
                   Hier zie je wat je in deze Kamer kunt doen (kijk onder *Waar*, hoofdje *Activiteiten*)."
                 en: "### Activity center: activities\n
                   Here you see what you can do in this activity center (look under *Where*, heading *Activities*)."
-        Regisseur:
+        Groepswerker:
           translations:
             nl: "Groepswerker"
-            en: "Administrator"
+            en: "Group worker"
           markdowns:
             0:
               translations:
@@ -378,21 +394,21 @@ model://joopringelberg.nl#ud6o1wf5qr:
                   Zo maak je een Activiteit aan:\n
                   * maak een Activiteit aan onder 'Wat' - Activiteiten\n
                   * open de activiteit die je hebt aangemaakt\n
-                  Alle Regisseurs van dit activiteitencentrum zijn automatisch Organisator van de activiteit."
-                nl: "### Kamer: activiteiten\n
+                  Alle Groepswerkers van dit activiteitencentrum zijn automatisch Organisator van de activiteit."
+                nl: "### Activiteitencentrum: activiteiten\n
                   Hier kun je activiteiten beheren.\n
-                  Een Kamer kan meerdere activiteiten hebben.\n
-                  Zo maak je een Activiteit aan:\n
-                  * maak een Activiteit aan onder 'Wat' - Activiteiten\n
+                  Een activiteitencentrum kan meerdere activiteiten hebben.\n
+                  Zo maak je een activiteit aan:\n
+                  * maak een activiteit aan onder 'Wat' - Activiteiten\n
                   * open de activiteit die je hebt aangemaakt\n
-                  Alle Regisseurs van deze Kamer zijn automatisch Organisator van de activiteit."
+                  Alle Groepswerkers van dit activiteitencentrum zijn automatisch organisator van de activiteit."
                 en: "### Activity center: activities\n
                   Here you can manage activities.\n
                   An activity center can have multiple activities.\n
-                  This is how you create an Activity:\n
-                  * create an Activity under 'What' - Activities\n
-                  * open the activity you have created\n
-                  All Directors of this activity center are automatically Organizer of the activity."
+                  Create an activity as follows:\n
+                  * create an activity under 'What' - Activities\n
+                  * open the activity you created\n
+                  All group workers of this activity center are automatically the organizer of the activity."
         Initializer:
           translations:
             nl: "Initiatiefnemer"
@@ -400,29 +416,29 @@ model://joopringelberg.nl#ud6o1wf5qr:
           markdowns:
             0:
               translations:
-                orig: "### Dit activiteitencentrum heeft nog geen Regisseur\n
-                  Hier kun je de Regisseur benoemen.\n
-                  De Regisseur organiseert de activiteiten.\n
-                  * maak een lege rol aan onder 'Wie' - Regisseur\n
-                  * vul met een Medewerker-rol op het clipboard of selecteer uit de lijst."
-                nl: "### Deze Kamer heeft nog geen Groepswerker\n
+                orig: "### Dit activiteitencentrum heeft nog geen Groepswerker\n
                   Hier kun je de Groepswerker benoemen.\n
-                  De Groepswerker organiseert activiteiten.\n
+                  De Groepswerker organiseert de activiteiten.\n
                   * maak een lege rol aan onder 'Wie' - Groepswerker\n
                   * vul met een Medewerker-rol op het clipboard of selecteer uit de lijst."
-                en: "### This activity center does not yet have a Administrator\n
-                  Here you can appoint the Administrator.\n
-                  The Administrator organizes the activities.\n
-                  * create an empty role under 'Who' - Administrator\n
-                  * fill with an Employee role on the clipboard or select from the list."
+                nl: "### Dit activiteitencentrum heeft nog geen Groepswerker\n
+                  Hier kun je de Groepswerker benoemen.\n
+                  De Groepswerker organiseert de activiteiten.\n
+                  * maak een lege rol aan onder 'Wie' - Groepswerker\n
+                  * vul met een Medewerker-rol op het klembord of selecteer uit de lijst."
+                en: "### This activity center does not have a group worker yet\n
+                  Here you can appoint the group worker.\n
+                  The group worker organizes the activities.\n
+                  * create an empty role under 'Who' - Group worker\n
+                  * fill it with an Employee role from the clipboard or select one from the list."
             1:
               translations:
-                orig: "### Dit activiteitencentrum heeft al een Regisseur\n
-                  Je hebt eerder een Regisseur benoemd."
-                nl: "### Deze Kamer heeft al een Groepswerker\n
+                orig: "### Dit activiteitencentrum heeft al een Groepswerker\n
                   Je hebt eerder een Groepswerker benoemd."
-                en: "### This activity center already has a Administrator\n
-                  You have previously appointed a Administrator."
+                nl: "### Dit activiteitencentrum heeft al een Groepswerker\n
+                  Je hebt eerder een Groepswerker benoemd."
+                en: "### This activity center already has a group worker\n
+                  You have previously appointed a group worker."
       contextroles:
         Stadskamer:
           translations:
@@ -454,6 +470,26 @@ model://joopringelberg.nl#ud6o1wf5qr:
             translations:
               nl: "Begintijd"
               en: "Starting time"
+          Dagdeel:
+            translations:
+              nl: "Dagdeel"
+              en: "Part of day"
+            enumeration:
+              "Morgen":
+                translations:
+                  orig: "Morgen"
+                  nl: "Morgen"
+                  en: "Morning"
+              "Middag":
+                translations:
+                  orig: "Middag"
+                  nl: "Middag"
+                  en: "Afternoon"
+              "Avond":
+                translations:
+                  orig: "Avond"
+                  nl: "Avond"
+                  en: "Evening"
           Weekday:
             translations:
               nl: "Weekdag"
@@ -765,6 +801,10 @@ model://joopringelberg.nl#ud6o1wf5qr:
         en: "Route"
       external:
         properties:
+          Compleet:
+            translations:
+              nl: "Volledig"
+              en: "Complete"
           KiesUitAdresboek:
             translations:
               nl: "Kies uit adresboek"
@@ -783,6 +823,64 @@ model://joopringelberg.nl#ud6o1wf5qr:
               translations:
                 nl: "Organisatie"
                 en: "Organization"
+        KamerMedewerker:
+          translations:
+            nl: "Kamer-medewerker"
+            en: "Room employee"
+          markdowns:
+            0:
+              translations:
+                orig: "### Een deelnemer die je begeleidt\n
+                  Hier zie je de vraag die de deelnemer heeft gesteld bij het intakegesprek."
+                nl: "### Een deelnemer die je begeleidt\n
+                  Hier zie je de vraag die de deelnemer heeft gesteld bij het intakegesprek."
+                en: "### A participant you supervise\n
+                  Here you can see the question the participant asked during the intake interview."
+            1:
+              translations:
+                orig: "**De stamgegevens zijn nog niet volledig ingevuld!**"
+                nl: "**De stamgegevens zijn nog niet volledig ingevuld!**"
+                en: "**The basic data has not been completely filled in yet!**"
+            2:
+              translations:
+                orig: "### Beslis of deze deelnemer de toegang ontzegd wordt\n
+                  Er is een melding met ontzegging en een einddatum die nog niet is verstreken."
+                nl: "### Beslis of deze deelnemer de toegang wordt ontzegd\n
+                  Er is een melding met ontzegging en een einddatum die nog niet is verstreken."
+                en: "### Decide whether this participant should be denied access\n
+                  There is a prohibition notification and an end date that has not yet passed."
+            3:
+              translations:
+                orig: "### Deze deelnemer is de toegang ontzegd"
+                nl: "### Deze deelnemer is de toegang ontzegd"
+                en: "### This participant has been denied access"
+            4:
+              translations:
+                orig: "### Meldingen\n
+                  Hier kun je meldingen maken voor collega's."
+                nl: "Hier kun je meldingen maken voor collega's."
+                en: "Here you can create notifications for colleagues."
+          titles:
+            0:
+              translations:
+                orig: "Basisgegevens"
+                nl: "Basisgegevens"
+                en: "Basic information"
+            1:
+              translations:
+                orig: "Route"
+                nl: "Route"
+                en: "Route"
+            2:
+              translations:
+                orig: "Meldingen"
+                nl: "Meldingen"
+                en: "Notifications"
+            3:
+              translations:
+                orig: "Bezochte bijeenkomsten"
+                nl: "Bezochte bijeenkomsten"
+                en: "Attended meetings"
         Ambassadeur:
           translations:
             nl: "Ambassadeur"
@@ -844,11 +942,6 @@ model://joopringelberg.nl#ud6o1wf5qr:
                 orig: "Financiering"
                 nl: "Financiering"
                 en: "Financing"
-            3:
-              translations:
-                orig: "Persoonsbeeld"
-                nl: "Persoonsbeeld"
-                en: "Personal image"
         Begeleider:
           translations:
             nl: "Route ondersteuner"
@@ -877,6 +970,30 @@ model://joopringelberg.nl#ud6o1wf5qr:
                   Here you can track the progress of the participant. Choose a phase from the Participation ladder and add a comment if desired."
             3:
               translations:
+                orig: "### Route: WLZ-indicatie\n
+                  Deze deelnemer heeft een WLZ-indicatie.\n
+                  Voer de onderstaande risico-inventarisatie zo volledig mogelijk in."
+                nl: "### Route: WLZ-indicatie\n
+                  Deze deelnemer heeft een WLZ-indicatie.\n
+                  Voer de onderstaande risico-inventarisatie zo volledig mogelijk in."
+                en: "### Route: WLZ indication\n
+                  This participant has a WLZ indication.\n
+                  Complete the risk assessment below as thoroughly as possible."
+            4:
+              translations:
+                orig: "### Beslis of deze deelnemer de toegang ontzegd wordt\n
+                  Er is een melding met ontzegging en een einddatum die nog niet is verstreken."
+                nl: "### Beslis of deze deelnemer de toegang wordt ontzegd\n
+                  Er is een melding met ontzegging en een einddatum die nog niet is verstreken."
+                en: "### Decide whether this participant should be denied access\n
+                  There is a prohibition notification and an end date that has not yet passed."
+            5:
+              translations:
+                orig: "### Deze deelnemer is de toegang ontzegd"
+                nl: "### Deze deelnemer is de toegang ontzegd"
+                en: "### This participant has been denied access"
+            6:
+              translations:
                 orig: "### Meldingen\n
                   Hier kun je meldingen maken voor collega's."
                 nl: "Hier kun je meldingen maken voor collega's."
@@ -899,23 +1016,38 @@ model://joopringelberg.nl#ud6o1wf5qr:
                 en: "Risk assessment"
             3:
               translations:
-                orig: "Persoonsbeeld"
-                nl: "Persoonsbeeld"
-                en: "Personal image"
+                orig: "Financiering"
+                nl: "Financiering"
+                en: "Financing"
             4:
               translations:
                 orig: "Meldingen"
                 nl: "Meldingen"
                 en: "Notifications"
+            5:
+              translations:
+                orig: "Bezochte bijeenkomsten"
+                nl: "Bezochte bijeenkomsten"
+                en: "Attended meetings"
         Deelnemer:
           translations:
             nl: "Deelnemer"
             en: "Participant"
+          notifications:
+            0:
+              translations:
+                orig: "De einddatum van de actieve ontzegging is over (minder dan) een week, op $0"
+                nl: "De einddatum van de actieve ontzegging is over minder dan een week, op $0"
+                en: "The end date of the active prohibition is less than a week away, on $0"
           properties:
             StamgegevensCompleet:
               translations:
                 nl: "De stamgegevens zijn nog niet volledig ingevuld!"
                 en: "The basic data has not been completely filled in yet!"
+            ToegangOntzegd:
+              translations:
+                nl: "Toegang ontzegd"
+                en: "Access denied"
             OntzeggingTot:
               translations:
                 nl: "Ontzegging tot"
@@ -958,8 +1090,8 @@ model://joopringelberg.nl#ud6o1wf5qr:
                 en: "Initial question"
             WelkomstGesprek:
               translations:
-                nl: "Welkomstgesprek"
-                en: "Welcome conversation"
+                nl: "Samenvatting welkomstgesprek"
+                en: "Summary of welcome conversation"
           markdowns:
             0:
               translations:
@@ -980,6 +1112,11 @@ model://joopringelberg.nl#ud6o1wf5qr:
                 orig: "Risico-inventarisatie"
                 nl: "Risico-inventarisatie"
                 en: "Risk assessment"
+            2:
+              translations:
+                orig: "Bezochte bijeenkomsten"
+                nl: "Bezochte bijeenkomsten"
+                en: "Attended meetings"
         CreatedUser:
           translations:
             nl: "Aangemaakte gebruiker"
@@ -1131,6 +1268,10 @@ model://joopringelberg.nl#ud6o1wf5qr:
           translations:
             nl: "Stadskamer"
             en: "Stadskamer"
+        BezochteBijeenkomsten:
+          translations:
+            nl: "Bezochte bijeenkomsten"
+            en: "Attended meetings"
         Meldingen:
           translations:
             nl: "Meldingen"
