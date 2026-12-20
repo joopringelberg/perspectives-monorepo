@@ -23,6 +23,7 @@ import Data.Int (fromString)
 import Data.Maybe (Maybe(..))
 import Data.MediaType (MediaType(..))
 import Data.Newtype (unwrap)
+import Data.Nullable (Nullable, toMaybe)
 import Data.String (Pattern(..), split)
 import Data.TraversableWithIndex (traverseWithIndex)
 import Data.Tuple (Tuple(..))
@@ -30,6 +31,8 @@ import Effect (Effect)
 import Effect.Aff (error)
 import Effect.Aff.Class (liftAff)
 import Effect.Class (liftEffect)
+import Effect.Ref (Ref)
+import Effect.Ref as Ref
 import Foreign (Foreign, unsafeToForeign)
 import Foreign.Object (Object, delete, empty, insert, keys, lookup)
 import Perspectives.CoreTypes (MonadPerspectives, TranslationTable)
@@ -40,6 +43,7 @@ import Perspectives.Identifiers (startsWithSegments)
 import Perspectives.InvertedQuery.Storable (StoredQueries)
 import Perspectives.ModelBundleExport (exportModelBundleAtRevision)
 import Perspectives.Persistence.API (fromBlob, getAttachmentAtRevision, getDocumentAtRevision, getDocument_, putDocumentWithAttachments, retrieveDocumentVersion, toFile)
+import Perspectives.Persistence.Types (transactionScope)
 import Perspectives.Representation.TypeIdentifiers (CalculatedPropertyType, CalculatedRoleType, ContextType, EnumeratedPropertyType, EnumeratedRoleType, StateIdentifier, ViewType)
 import Perspectives.SideCar.PhantomTypedNewtypes (ContextUri(..), ModelUri, PropertyUri(..), RoleUri(..), Stable, StateUri(..), ViewUri(..))
 import Perspectives.Sidecar.StableIdMapping (StableIdMapping, decodeStableMapping, idUriForContext, idUriForProperty, idUriForRole, idUriForState, idUriForView)
@@ -57,19 +61,41 @@ type ModelBundle =
 
 foreign import sameAttachment :: Foreign -> Foreign -> Effect (Promise Boolean)
 foreign import sameDocument :: String -> String -> Boolean
+foreign import lookupTransactionBundle :: Ref Boolean -> String -> Effect (Nullable ModelBundle)
+foreign import rememberTransactionBundle :: Ref Boolean -> String -> ModelBundle -> Effect Unit
 
 readModelBundle :: String -> String -> MonadPerspectives ModelBundle
 readModelBundle database document = do
-  DomeinFile model <- getDocument_ database document
-  revision <- case model._rev of
+  model@(DomeinFile record) <- getDocument_ database document
+  revision <- case record._rev of
     Nothing -> throwError $ error ("Model document has no revision: " <> document)
     Just rev -> pure rev
-  readModelBundleAtRevision database document revision
+  cached <- cachedBundle database document revision
+  case cached of
+    Just bundle -> pure bundle
+    Nothing -> do
+      bundle <- assembleModelBundle database document revision model
+      rememberBundle database document bundle
+      pure bundle
 
 readModelBundleAtRevision :: String -> String -> String -> MonadPerspectives ModelBundle
 readModelBundleAtRevision database document revision = do
+  cached <- cachedBundle database document revision
+  case cached of
+    Just bundle -> pure bundle
+    Nothing -> do
+      bundle <- readFreshModelBundleAtRevision database document revision
+      rememberBundle database document bundle
+      pure bundle
+
+readFreshModelBundleAtRevision :: String -> String -> String -> MonadPerspectives ModelBundle
+readFreshModelBundleAtRevision database document revision = do
   model@(DomeinFile record) <- getDocumentAtRevision database document revision
   unless (record._rev == Just revision) $ throwError $ error ("Wrong model revision returned for " <> document)
+  assembleModelBundle database document revision model
+
+assembleModelBundle :: String -> String -> String -> DomeinFile Stable -> MonadPerspectives ModelBundle
+assembleModelBundle database document revision model@(DomeinFile record) = do
   attachments <- case record._attachments of
     Nothing -> pure empty
     Just stubs -> traverseWithIndex
@@ -77,6 +103,25 @@ readModelBundleAtRevision database document revision = do
       stubs
   { mapping, queries } <- validateModelBundle model attachments
   pure { model, revision, attachments, mapping, queries }
+
+cachedBundle :: String -> String -> String -> MonadPerspectives (Maybe ModelBundle)
+cachedBundle database document revision = do
+  scope <- transactionScope
+  case scope of
+    Nothing -> pure Nothing
+    Just { active } -> do
+      isActive <- liftEffect $ Ref.read active
+      if isActive then liftEffect $ toMaybe <$> lookupTransactionBundle active (writeJSON [ database, document, revision ])
+      else pure Nothing
+
+rememberBundle :: String -> String -> ModelBundle -> MonadPerspectives Unit
+rememberBundle database document bundle = do
+  scope <- transactionScope
+  case scope of
+    Nothing -> pure unit
+    Just { active } -> do
+      isActive <- liftEffect $ Ref.read active
+      when isActive $ liftEffect $ rememberTransactionBundle active (writeJSON [ database, document, bundle.revision ]) bundle
 
 validateModelBundle :: DomeinFile Stable -> BundleAttachments -> MonadPerspectives { mapping :: StableIdMapping, queries :: StoredQueries }
 validateModelBundle (DomeinFile model) attachments = do
@@ -152,7 +197,7 @@ putAndVerifyModelBundle database document expectedRevision (DomeinFile model) at
   revision <- putDocumentWithAttachments database candidate document bodies >>= case _ of
     Nothing -> throwError $ error ("Model write returned no revision: " <> document)
     Just rev -> pure rev
-  stored <- readModelBundleAtRevision database document revision
+  stored <- readFreshModelBundleAtRevision database document revision
   unless (sort (keys attachments) == sort (keys stored.attachments))
     $ throwError
     $ error ("Model attachment list verification failed: " <> document)
@@ -168,6 +213,7 @@ putAndVerifyModelBundle database document expectedRevision (DomeinFile model) at
     expectedModel = model { _id = document, _rev = Nothing, _attachments = Nothing }
     actualModel = (unwrap stored.model) { _rev = Nothing, _attachments = Nothing }
   unless (sameDocument (writeJSON (DomeinFile expectedModel)) (writeJSON (DomeinFile actualModel))) $ throwError $ error ("Model document verification failed: " <> document)
+  rememberBundle database document stored
   pure stored
 
 recoverModelBundle :: String -> String -> String -> ModelUri Stable -> Foreign -> MonadPerspectives ModelBundle
@@ -261,5 +307,16 @@ saveRecoveryBundle database document bundle = do
 replaceModelAttachment :: String -> String -> String -> MediaType -> Foreign -> MonadPerspectives ModelBundle
 replaceModelAttachment database document name contentType body = do
   bundle <- readModelBundle database document
-  writeModelBundle database document (Just bundle.revision) bundle.model $
-    insert name (Tuple contentType (Just body)) bundle.attachments
+  unchanged <- case lookup name bundle.attachments of
+    Just (Tuple previousType (Just previous)) | previousType == contentType ->
+      liftAff $ toAffE $ sameAttachment previous body
+    _ -> pure false
+  if unchanged then do
+    currentRevision <- retrieveDocumentVersion database document
+    unless (currentRevision == Just bundle.revision)
+      $ throwError
+      $ error ("Model changed while checking unchanged attachment: " <> document)
+    pure bundle
+  else
+    writeModelBundle database document (Just bundle.revision) bundle.model $
+      insert name (Tuple contentType (Just body)) bundle.attachments

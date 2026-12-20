@@ -34,6 +34,7 @@ module Perspectives.Lsp.Server
   , modelSourceScheme
   , roleProperties
   , isOnlookerReceiver
+  , resolveRepositoryIdentityReport
   ) where
 
 import Prelude
@@ -103,6 +104,7 @@ import Perspectives.PerspectivesState (getWarnings, resetWarnings, setWarnings)
 import Perspectives.Representation.TypeIdentifiers (CalculatedPropertyType(..), CalculatedRoleType(..), ContextType(..), EnumeratedPropertyType(..), EnumeratedRoleType(..), PropertyType(..), RoleType(..), ViewType(..), propertytype2string, roletype2string)
 import Perspectives.SideCar.PhantomTypedNewtypes (Readable)
 import Perspectives.Sidecar.NormalizeTypeNames (StableIdMappingForModel, getinstalledModelCuids)
+import Perspectives.Sidecar.IdentityChanges (IdentityReport, bundledRevision)
 import Perspectives.Sidecar.ToReadable (toReadable)
 import Perspectives.Sidecar.StableIdMapping (ModelUri(..), Stable, fromLocalModels)
 import Perspectives.Sidecar.ToStable as Sidecar
@@ -111,7 +113,7 @@ import Perspectives.RunMonadPerspectivesTransaction (runSterileTransaction)
 import Perspectives.TypePersistence.LoadArc (loadAndCompileArcFile_, normalizeTrailingWhitespace, parseError2PerspectivesError)
 import Perspectives.TCP.Configuration (bindingEqualsOrSpecialisesOnlookers, toOnlookerCR)
 import Perspectives.Warning (provenanceReceivers)
-import Simple.JSON (class ReadForeign, class WriteForeign, read, readJSON_, writeJSON)
+import Simple.JSON (class ReadForeign, class WriteForeign, read, readJSON, readJSON_, writeJSON)
 
 -----------------------------------------------------------
 -- DOCUMENT STORE
@@ -157,6 +159,16 @@ publishDiagnostics uri version diagnostics = writeJSON
 
 params' :: forall a. ReadForeign a => Maybe Foreign -> Maybe a
 params' mp = mp >>= hush <<< read
+
+-- Older reports already contain their historical revision; only bundled reports
+-- resolve their revision from the verified document containing the attachment.
+resolveRepositoryIdentityReport :: String -> String -> String -> Either String String
+resolveRepositoryIdentityReport revision arc text = case readJSON text of
+  Left problem -> Left ("Invalid identity report: " <> show problem)
+  Right (report :: IdentityReport)
+    | report.revision /= bundledRevision -> Right text
+    | normalizeTrailingWhitespace report.source /= arc -> Left "Identity report source does not match the stored model."
+    | otherwise -> Right $ writeJSON (report { revision = revision })
 
 -- | Handle a single JSON-RPC message. Returns the messages to send back to the client.
 handleLspMessage :: String -> MonadPerspectives (Array String)
@@ -223,14 +235,24 @@ handleLspMessage message = case readJSON_ message :: Maybe Incoming of
                   let split = unsafePartial $ modelUri2ModelUrl (if store == "Locally" then unversionedModelUri modelUri else modelUri)
                   database <- if store == "Locally" then modelDatabaseName else pure split.repositoryUrl
                   report <-
-                    if store == "Locally" then getAttachment database split.documentName "identityChanges.json"
+                    if store == "Locally" then do
+                      blob <- getAttachment database split.documentName "identityChanges.json"
+                      traverse (liftAff <<< fromBlob) blob
                     else do
                       bundle <- readModelBundle database split.documentName
-                      pure $ case OBJ.lookup "identityChanges.json" bundle.attachments of
-                        Nothing -> Nothing
-                        Just (Tuple _ body) -> body
-                  text <- traverse (liftAff <<< fromBlob) report
-                  pure [ respond id (maybe N.null N.notNull text) ]
+                      let
+                        body = case OBJ.lookup "identityChanges.json" bundle.attachments of
+                          Nothing -> Nothing
+                          Just (Tuple _ attachment) -> attachment
+                      traverse
+                        ( \blob -> do
+                            text <- liftAff $ fromBlob blob
+                            case resolveRepositoryIdentityReport bundle.revision (unwrap bundle.model).arc text of
+                              Left problem -> throwError $ Exception.error problem
+                              Right resolved -> pure resolved
+                        )
+                        body
+                  pure [ respond id (maybe N.null N.notNull report) ]
               )
               (\e -> pure [ respondError id (-32603) ("Cannot read identity report: " <> Exception.message e) ])
       _ -> pure [ respondError id (-32602) "Invalid model URI or storage destination" ]

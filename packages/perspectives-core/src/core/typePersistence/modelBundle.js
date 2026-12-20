@@ -1,3 +1,19 @@
+const transactionBundles = new WeakMap();
+
+export const lookupTransactionBundle = scope => key => () =>
+  transactionBundles.get(scope)?.get(key) ?? null;
+
+export const rememberTransactionBundle = scope => key => bundle => () => {
+  let bundles = transactionBundles.get(scope);
+  if (!bundles) {
+    bundles = new Map();
+    transactionBundles.set(scope, bundles);
+  }
+  bundles.delete(key);
+  bundles.set(key, bundle);
+  if (bundles.size > 8) bundles.delete(bundles.keys().next().value);
+};
+
 export function sameAttachment(left) {
   return function (right) {
     return async function () {

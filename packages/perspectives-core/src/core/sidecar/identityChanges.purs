@@ -4,6 +4,7 @@
 module Perspectives.Sidecar.IdentityChanges
   ( IdentityChange
   , IdentityReport
+  , bundledRevision
   , identityReport
   ) where
 
@@ -45,6 +46,10 @@ type IdentityReport =
   }
 
 type Identity = { name :: String, identity :: String }
+
+-- A bundle cannot contain its own CouchDB revision, which depends on its bytes.
+bundledRevision :: String
+bundledRevision = "(containing bundle)"
 
 -- | Compare canonical snapshots, not the historical alias and CUID entries.
 identityReport :: String -> String -> String -> Maybe StableIdMapping -> StableIdMapping -> IdentityReport

@@ -6,25 +6,32 @@ module Test.ModelBundle where
 import Prelude
 
 import Control.Monad.Error.Class (try)
-import Data.Array (elem)
+import Data.Array (any, elem)
 import Data.Either (Either(..), isLeft)
 import Data.Maybe (Maybe(..))
 import Data.MediaType (MediaType(..))
 import Data.Traversable (sequence)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
+import Effect.Aff (error, throwError)
 import Effect.Class (liftEffect)
 import Foreign (Foreign, unsafeToForeign)
-import Foreign.Object (delete, fromFoldable, insert, keys)
+import Foreign.Object (delete, fromFoldable, insert, keys, lookup, singleton)
 import Perspectives.Cuid2 (cuid2)
 import Perspectives.Data.EncodableMap as EM
 import Perspectives.DomeinFile (DomeinFile(..), defaultDomeinFileRecord)
+import Perspectives.Extern.Parsing (uploadToRepository_)
 import Perspectives.ModelBundle (readModelBundle, readModelBundleAtRevision, recoverModelBundle, replaceModelAttachment, writeModelBundle)
 import Perspectives.ModelBundleExport (exportModelBundle)
-import Perspectives.Persistence.API (addAttachment, addDocument_, createDatabase, fromBlob, getAttachmentAtRevision, getDocument_, toFile)
+import Perspectives.ModelDependencies (sysUser)
+import Perspectives.Persistence.API (addAttachment, addDocument_, createDatabase, fromBlob, getAttachmentAtRevision, getDocument_, toFile, withDatabaseConnector)
+import Perspectives.Persistence.Types (PouchdbDatabase, withTransactionOwnership)
+import Perspectives.PerspectivesState (transactionFlag)
 import Perspectives.RunPerspectives (runPerspectivesWithoutCouchdb)
-import Perspectives.Representation.TypeIdentifiers (ContextType(..))
+import Perspectives.RunMonadPerspectivesTransaction (runMonadPerspectivesTransaction')
+import Perspectives.Representation.TypeIdentifiers (ContextType(..), EnumeratedRoleType(..), RoleType(..))
 import Perspectives.SideCar.PhantomTypedNewtypes (ModelUri(..), Readable, Stable)
+import Perspectives.Sidecar.IdentityChanges (IdentityReport, bundledRevision)
 import Perspectives.Sidecar.StableIdMapping (emptyStableIdMapping)
 import Simple.JSON (readJSON, writeJSON)
 import Effect.Aff.Class (liftAff)
@@ -34,9 +41,83 @@ import Test.Unit.Main (runTest)
 
 foreign import inspectArchive :: Foreign -> Effect { document :: String, names :: Array String, translation :: String, binary :: Array Int, binaryType :: String }
 foreign import binaryData :: Effect Foreign
+foreign import countBundleOperations :: PouchdbDatabase -> String -> Effect (Effect { modelGets :: Int, modelAttachments :: Int, modelPuts :: Int, recoveryPuts :: Int })
+foreign import changeModelBeforeSecondRead :: PouchdbDatabase -> String -> Effect Unit
+foreign import failNextModelReadback :: PouchdbDatabase -> String -> Effect Unit
 
 main :: Effect Unit
 main = runTest $ suite "Model bundles" do
+  test "publishes the identity report in the same model write" do
+    unique <- liftEffect $ cuid2 "model-bundle-report"
+    runPerspectivesWithoutCouchdb unique do
+      let
+        database = unique <> "_models"
+        document = "model.json"
+        split = { repositoryUrl: database, documentName: document }
+        modelId = ModelUri "model://example.com#example" :: ModelUri Stable
+        model source = DomeinFile $ defaultDomeinFileRecord { id = modelId, _id = document, arc = source <> "\n", modelDependencies = Just [] }
+        name = "model://example.com#Example"
+        mapping = emptyStableIdMapping
+          { modelIdentifier = modelId
+          , contextKeys = singleton name { fqn: name, declaringContextFqn: "", aspects: [], roles: [], properties: [] }
+          , contextCuids = singleton name "example"
+          }
+        publish revision source baseline = runMonadPerspectivesTransaction' false (ENR $ EnumeratedRoleType sysUser) $
+          uploadToRepository_ split revision (model source) [] mapping source baseline Nothing Nothing
+        reportFrom bundle = case lookup "identityChanges.json" bundle.attachments of
+          Just (Tuple _ (Just blob)) -> do
+            text <- liftAff $ fromBlob blob
+            case readJSON text of
+              Left problem -> liftAff $ throwError $ error (show problem)
+              Right report -> pure (report :: IdentityReport)
+          _ -> liftAff $ throwError $ error "Missing identity report"
+      createDatabase database
+      databaseHandle <- withDatabaseConnector database pure
+      counts <- liftEffect $ countBundleOperations databaseHandle document
+      publish Nothing "first" Nothing
+      first <- readModelBundle database document
+      firstReport <- reportFrom first
+      firstCounts <- liftEffect counts
+      liftAff do
+        equal 1 firstCounts.modelPuts
+        equal 1 firstCounts.recoveryPuts
+        equal "first" firstReport.source
+        equal bundledRevision firstReport.revision
+        assert "First publication has no baseline" (not firstReport.baselineAvailable)
+      publish (Just first.revision) "second" (Just mapping)
+      second <- readModelBundle database document
+      secondReport <- reportFrom second
+      secondCounts <- liftEffect counts
+      liftAff do
+        equal 2 secondCounts.modelPuts
+        equal 3 secondCounts.recoveryPuts
+        equal "second" secondReport.source
+        equal bundledRevision secondReport.revision
+        assert "The actual compilation baseline is reported" secondReport.baselineAvailable
+        assert "The report compares the supplied baseline" (any (\change -> change.result == "unchanged") secondReport.changes)
+        assert "A new report has a new identifier" (firstReport.id /= secondReport.id)
+        equal (writeJSON mapping) (writeJSON second.mapping)
+        equal "second\n" (case second.model of DomeinFile value -> value.arc)
+      stale <- try $ publish (Just first.revision) "stale" (Just mapping)
+      mismatch <- try $ runMonadPerspectivesTransaction' false (ENR $ EnumeratedRoleType sysUser) $
+        uploadToRepository_ split (Just second.revision) (model "different") [] mapping "second" (Just mapping) Nothing Nothing
+      latest <- readModelBundle database document
+      afterConflict :: { sourceRevision :: String } <- getDocument_ database (document <> ".last-known-good")
+      liftAff do
+        assert "A stale publication must fail" (isLeft stale)
+        assert "A report source that differs from the compiled model must fail" (isLeft mismatch)
+        equal second.revision latest.revision
+        equal second.revision afterConflict.sourceRevision
+      liftEffect $ failNextModelReadback databaseHandle document
+      failedReadback <- try $ publish (Just second.revision) "third" (Just mapping)
+      afterFailure <- readModelBundle database document
+      thirdReport <- reportFrom afterFailure
+      afterReadbackFailure :: { sourceRevision :: String } <- getDocument_ database (document <> ".last-known-good")
+      liftAff do
+        assert "A failed publication readback must propagate" (isLeft failedReadback)
+        equal "third" thirdReport.source
+        equal second.revision afterReadbackFailure.sourceRevision
+
   test "writes, verifies and reads a single revision; rejects incomplete and conflicting writes" do
     unique <- liftEffect $ cuid2 "model-bundle"
     runPerspectivesWithoutCouchdb unique do
@@ -178,3 +259,108 @@ main = runTest $ suite "Model bundles" do
       liftAff do
         assert "A recovery attachment with a changed digest must be rejected" (isLeft failed)
         equal current.revision latest.revision
+
+  test "reuses verified revisions within a transaction and skips unchanged attachments" do
+    unique <- liftEffect $ cuid2 "model-bundle-reuse"
+    runPerspectivesWithoutCouchdb unique do
+      let
+        database = unique <> "_models"
+        document = "model.json"
+        modelId = ModelUri "model://example.com#example" :: ModelUri Stable
+        model = DomeinFile $ defaultDomeinFileRecord { id = modelId, _id = document }
+        mapping = emptyStableIdMapping { modelIdentifier = modelId }
+        makeFile name text = do
+          file <- toFile name "application/json" (unsafeToForeign text)
+          pure $ Tuple name (Tuple (MediaType "application/json") (Just $ unsafeToForeign file))
+      createDatabase database
+      attachments <- liftEffect $ fromFoldable <$> sequence
+        [ makeFile "stableIdMapping.json" (writeJSON mapping)
+        , makeFile "storedQueries.json" "[]"
+        , makeFile "modelDependencies.json" "null"
+        , makeFile "translationtable.json" "{}"
+        ]
+      first <- writeModelBundle database document Nothing model attachments
+      databaseHandle <- withDatabaseConnector database pure
+      counts <- liftEffect $ countBundleOperations databaseHandle document
+      flag <- transactionFlag
+      second <- withTransactionOwnership flag do
+        void $ readModelBundleAtRevision database document first.revision
+        void $ readModelBundleAtRevision database document first.revision
+        initial <- liftEffect counts
+        liftAff do
+          equal 1 initial.modelGets
+          equal 4 initial.modelAttachments
+        same <- liftEffect $ toFile "translationtable.json" "application/json" (unsafeToForeign "{}")
+        noChange <- replaceModelAttachment database document "translationtable.json" (MediaType "application/json") (unsafeToForeign same)
+        afterNoChange <- liftEffect counts
+        liftAff do
+          equal first.revision noChange.revision
+          equal 0 afterNoChange.modelPuts
+          equal 0 afterNoChange.recoveryPuts
+          equal 4 afterNoChange.modelAttachments
+        extra <- liftEffect $ toFile "conversations.json" "application/json" (unsafeToForeign "{}")
+        changed <- replaceModelAttachment database document "conversations.json" (MediaType "application/json") (unsafeToForeign extra)
+        afterChange <- liftEffect counts
+        liftAff do
+          assert "A changed attachment must create a new revision" (changed.revision /= first.revision)
+          equal 1 afterChange.modelPuts
+          equal 2 afterChange.recoveryPuts
+          equal 9 afterChange.modelAttachments
+        void $ readModelBundleAtRevision database document changed.revision
+        afterCachedRead <- liftEffect counts
+        liftAff $ equal afterChange.modelAttachments afterCachedRead.modelAttachments
+        retagged <- replaceModelAttachment database document "conversations.json" (MediaType "text/plain") (unsafeToForeign extra)
+        afterRetag <- liftEffect counts
+        liftAff do
+          assert "A changed content type must create a new revision" (retagged.revision /= changed.revision)
+          equal 2 afterRetag.modelPuts
+          equal 4 afterRetag.recoveryPuts
+          equal 14 afterRetag.modelAttachments
+        newBody <- liftEffect $ toFile "conversations.json" "text/plain" (unsafeToForeign "{\"changed\":true}")
+        rewritten <- replaceModelAttachment database document "conversations.json" (MediaType "text/plain") (unsafeToForeign newBody)
+        afterRewrite <- liftEffect counts
+        liftAff do
+          assert "Changed bytes must create a new revision" (rewritten.revision /= retagged.revision)
+          equal 3 afterRewrite.modelPuts
+          equal 6 afterRewrite.recoveryPuts
+          equal 19 afterRewrite.modelAttachments
+        pure rewritten
+      beforeOutside <- liftEffect counts
+      void $ readModelBundle database document
+      outside <- liftEffect counts
+      liftAff do
+        equal (beforeOutside.modelGets + 1) outside.modelGets
+        equal 24 outside.modelAttachments
+      newer <- withTransactionOwnership flag do
+        void $ readModelBundleAtRevision database document second.revision
+        extra <- liftEffect $ toFile "later.txt" "text/plain" (unsafeToForeign "later")
+        void $ addAttachment database document (Just second.revision) "later.txt" extra (MediaType "text/plain")
+        current <- readModelBundle database document
+        old <- readModelBundleAtRevision database document second.revision
+        liftAff do
+          assert "Current reads must discover a new revision" (current.revision /= second.revision)
+          assert "The new revision must contain the new attachment" ("later.txt" `elem` keys current.attachments)
+          assert "The cached old revision must remain distinct" (not ("later.txt" `elem` keys old.attachments))
+        pure current
+      liftEffect $ changeModelBeforeSecondRead databaseHandle document
+      same <- liftEffect $ toFile "translationtable.json" "application/json" (unsafeToForeign "{}")
+      raced <- try $ replaceModelAttachment database document "translationtable.json" (MediaType "application/json") (unsafeToForeign same)
+      latest :: { _rev :: String } <- getDocument_ database document
+      backup :: { sourceRevision :: String } <- getDocument_ database (document <> ".last-known-good")
+      liftAff do
+        assert "An unchanged attachment must not hide a concurrent update" (isLeft raced)
+        assert "The concurrent update must remain in place" (latest._rev /= newer.revision)
+        equal second.revision backup.sourceRevision
+      liftEffect $ failNextModelReadback databaseHandle document
+      withTransactionOwnership flag do
+        replacement <- liftEffect $ toFile "conversations.json" "text/plain" (unsafeToForeign "{\"changed\":false}")
+        failed <- try $ replaceModelAttachment database document "conversations.json" (MediaType "text/plain") (unsafeToForeign replacement)
+        afterFailure <- liftEffect counts
+        current <- readModelBundle database document
+        afterRetry <- liftEffect counts
+        backupAfterFailure :: { sourceRevision :: String } <- getDocument_ database (document <> ".last-known-good")
+        liftAff do
+          assert "A failed post-write readback must propagate" (isLeft failed)
+          assert "The write may have succeeded before readback failed" (current.revision /= latest._rev)
+          equal latest._rev backupAfterFailure.sourceRevision
+          equal (afterFailure.modelAttachments + 6) afterRetry.modelAttachments

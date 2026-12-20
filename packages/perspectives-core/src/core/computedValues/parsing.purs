@@ -85,7 +85,7 @@ import Perspectives.Representation.TypeIdentifiers (CalculatedPropertyType(..), 
 import Perspectives.RunMonadPerspectivesTransaction (runEmbeddedTransaction)
 import Perspectives.SideCar.PhantomTypedNewtypes (ModelUri(..))
 import Perspectives.Sidecar.StableIdMapping (ModelUri(..), StableIdMapping, loadStableMapping, loadStableMapping_, Stable) as Sidecar
-import Perspectives.Sidecar.IdentityChanges (identityReport)
+import Perspectives.Sidecar.IdentityChanges (bundledRevision, identityReport)
 import Perspectives.Sidecar.ToStable (toStable)
 import Perspectives.TCP.Configuration (buildTCPConfiguration) as TCP
 import Perspectives.TypePersistence.LoadArc (loadAndCompileArcFile_, loadAndCompileArcFileWithBaseline_, normalizeTrailingWhitespace)
@@ -238,9 +238,8 @@ uploadToRepository modelUri_ arcSource_ basedOnVersion_ versionedModelManifest =
                     rendered <- lift $ renderMultiplePerspectivesErrors m
                     throwError $ error ("uploadToRepository: " <> rendered)
                   -- Here we will have a tuple of the DomeinFile and an instance of StoredQueries plus the updated mapping.
-                  Right (Tuple df@(DomeinFile { id, namespace }) (Tuple invertedQueries mapping')) -> do
-                    void $ uploadToRepository_ split expectedRevision df invertedQueries mapping' mbasedOnVersion (Just versionedModelManifest)
-                    storeRepositoryIdentityReport split.repositoryUrl split.documentName arcSource baseline mapping'
+                  Right (Tuple df (Tuple invertedQueries mapping')) ->
+                    uploadToRepository_ split expectedRevision df invertedQueries mapping' arcSource baseline mbasedOnVersion (Just versionedModelManifest)
         _, _, _ -> throwError $ error "uploadToRepository lacks arguments"
     )
     >>= case _ of
@@ -259,8 +258,11 @@ type URL = String
 -- |     so that existing translations carry over (they are keyed by Stable identifiers, which are shared across versions);
 -- |   * otherwise, an empty translation table is attached.
 -- | Writing the document itself removes all its attachments, so they are read before the document is written.
-uploadToRepository_ :: { repositoryUrl :: String, documentName :: String } -> Maybe String -> DomeinFile Sidecar.Stable -> StoredQueries -> Sidecar.StableIdMapping -> Maybe ModelUriString -> Maybe RoleInstance -> MonadPerspectivesTransaction Unit
-uploadToRepository_ splitName expectedRevision (DomeinFile df) invertedQueries mapping mbasedOnVersion versionedModelManifest = do
+uploadToRepository_ :: { repositoryUrl :: String, documentName :: String } -> Maybe String -> DomeinFile Sidecar.Stable -> StoredQueries -> Sidecar.StableIdMapping -> String -> Maybe Sidecar.StableIdMapping -> Maybe ModelUriString -> Maybe RoleInstance -> MonadPerspectivesTransaction Unit
+uploadToRepository_ splitName expectedRevision (DomeinFile df) invertedQueries mapping source baseline mbasedOnVersion versionedModelManifest = do
+  unless (df.arc == normalizeTrailingWhitespace source)
+    $ throwError
+    $ error "Cannot store identity report: the compiled model does not match the source."
   let mVersion = expectedRevision
   retained <- lift case mVersion of
     Just revision -> _.attachments <$> readModelBundleAtRevision splitName.repositoryUrl splitName.documentName revision
@@ -289,10 +291,13 @@ uploadToRepository_ splitName expectedRevision (DomeinFile df) invertedQueries m
     dependenciesFile <- liftEffect $ toFile "modelDependencies.json" "application/json" (unsafeToForeign $ writeJSON df.modelDependencies)
     mappingFile <- liftEffect $ toFile "stableIdMapping.json" "application/json" (unsafeToForeign $ writeJSON mapping)
     queryFile <- liftEffect $ toFile "storedQueries.json" "application/json" (unsafeToForeign $ writeJSON invertedQueries)
+    reportId <- liftEffect $ cuid2 "identity-report"
+    reportFile <- liftEffect $ toFile "identityChanges.json" "application/json" (unsafeToForeign $ writeJSON (identityReport reportId bundledRevision source baseline mapping))
     pure $ fromFoldable
       [ Tuple "modelDependencies.json" (Tuple (MediaType "application/json") (Just $ unsafeCoerce dependenciesFile))
       , Tuple "stableIdMapping.json" (Tuple (MediaType "application/json") (Just $ unsafeCoerce mappingFile))
       , Tuple "storedQueries.json" (Tuple (MediaType "application/json") (Just $ unsafeCoerce queryFile))
+      , Tuple "identityChanges.json" (Tuple (MediaType "application/json") (Just $ unsafeCoerce reportFile))
       ]
 
   -- An empty translation table, used when there is no table to preserve or to seed from.
@@ -345,17 +350,6 @@ storeIdentityReport database document source baseline mapping = do
   reportId <- liftEffect $ cuid2 "identity-report"
   file <- liftEffect $ toFile "identityChanges.json" "application/json" (unsafeToForeign $ writeJSON (identityReport reportId storedRevision source baseline mapping))
   void $ lift $ addAttachment database document revision "identityChanges.json" file (MediaType "application/json")
-
-storeRepositoryIdentityReport :: String -> String -> String -> Maybe Sidecar.StableIdMapping -> Sidecar.StableIdMapping -> MonadPerspectivesTransaction Unit
-storeRepositoryIdentityReport database document source baseline mapping = do
-  bundle <- lift $ readModelBundle database document
-  unless ((unwrap bundle.model).arc == normalizeTrailingWhitespace source && writeJSON bundle.mapping == writeJSON mapping)
-    $ throwError
-    $ error "Cannot store identity report: the compiled model or mapping changed during storage."
-  reportId <- liftEffect $ cuid2 "identity-report"
-  file <- liftEffect $ toFile "identityChanges.json" "application/json" (unsafeToForeign $ writeJSON (identityReport reportId bundle.revision source baseline mapping))
-  let attachments = insert "identityChanges.json" (Tuple (MediaType "application/json") (Just $ unsafeCoerce file)) bundle.attachments
-  void $ lift $ writeModelBundle database document (Just bundle.revision) bundle.model attachments
 
 -- | The attachments to upload with a compiled model. The results of compilation take precedence over
 -- | retained (or seeded) attachments, which in turn take precedence over the defaults.

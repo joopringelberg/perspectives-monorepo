@@ -13,6 +13,21 @@ const Obj = await import("../output/Foreign.Object/index.js");
 const T = await import("../output/Perspectives.Representation.TypeIdentifiers/index.js");
 const Names = await import("../output/Perspectives.Names/index.js");
 const W = await import("../output/Perspectives.Warning/index.js");
+const Server = await import("../output/Perspectives.Lsp.Server/index.js");
+const Identity = await import("../output/Perspectives.Sidecar.IdentityChanges/index.js");
+const Either = await import("../output/Data.Either/index.js");
+
+test("resolves bundled identity reports to the verified containing revision", () => {
+  const report = { id: "report", revision: Identity.bundledRevision, source: "source", baselineAvailable: false, changes: [] };
+  const resolve = (arc, value) => Server.resolveRepositoryIdentityReport("3-current")(arc)(value);
+  const result = resolve("source\n", JSON.stringify(report));
+  assert.ok(result instanceof Either.Right);
+  assert.equal(JSON.parse(result.value0).revision, "3-current");
+  assert.ok(resolve("different\n", JSON.stringify(report)) instanceof Either.Left);
+  assert.ok(resolve("source\n", "invalid") instanceof Either.Left);
+  const legacy = JSON.stringify({ ...report, revision: "1-previous" });
+  assert.equal(resolve("different\n", legacy).value0, legacy);
+});
 
 const pos = (line, column) => ({ line, column });
 const fromMaybe = (m) => (m instanceof Maybe.Just ? m.value0 : null);
