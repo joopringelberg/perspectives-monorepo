@@ -163,8 +163,9 @@ const localUsers = new Pouchdb("localUsers");
 
 function getUserDocuments() : Promise<UserDocument[]>
 {
-  return localUsers.allDocs({ include_docs: true }).then((data: CouchdbData) => data.rows.map((row: any) => row.doc));
+  return localUsers.allDocs<UserDocument>({ include_docs: true }).then(data => data.rows.map(row => {
+    if (!row.doc) throw new Error(`Missing local user document: ${row.id}`);
+    return row.doc;
+  }));
 }
-type UserDocument = { userName : string, password : string, couchdbUrl : string, systemIdentifier : string, perspectivesUser : string }; 
-
-type CouchdbData = { rows: UserDocument[] };
+type UserDocument = { userName : string, password : string, couchdbUrl : string, systemIdentifier : string, perspectivesUser : string };

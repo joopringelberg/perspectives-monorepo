@@ -16,7 +16,6 @@
     "noEmit": true,
     "noUnusedLocals": false, // Disable errors for unused local variables
     "noUnusedParameters": false, // Disable errors for unused parameters
-    "preserveSymlinks": true,
     "paths": {
       "perspectives-core": ["../perspectives-core/dist/perspectives-core.js"],
       "/perspectives-core.js": ["../perspectives-core/dist/perspectives-core.js"],
