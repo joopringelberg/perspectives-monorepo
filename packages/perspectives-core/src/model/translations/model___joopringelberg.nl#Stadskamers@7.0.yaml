@@ -946,6 +946,12 @@ model://joopringelberg.nl#ud6o1wf5qr:
           translations:
             nl: "Route ondersteuner"
             en: "Supervisor"
+          notifications:
+            0:
+              translations:
+                orig: "De laatste voortgangsrapportage is meer dan 26 weken geleden. Maak een nieuwe voortgangsrapportage."
+                nl: "De laatste voortgangsrapportage is meer dan 26 weken geleden. Maak een nieuwe voortgangsrapportage."
+                en: "The last progress report was more than 26 weeks ago. Please create a new progress report."
           markdowns:
             0:
               translations:

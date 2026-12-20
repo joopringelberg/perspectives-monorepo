@@ -207,6 +207,10 @@ domain model://joopringelberg.nl#Stadskamers@7.0
       perspective on RelatieSoort
         only (Create, Fill, Remove)
         props (Name, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
+
+      perspective on Uitstroom
+        only (Create, Fill, Remove)
+        props (Name, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
       
       screen 
         who
@@ -240,15 +244,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
           tab "Organisatie"
             row
               markdown <### Stadskamer: de organisatie
-                        Hier kun je medewerkers en locaties beheren. 
-                        Er zijn twee soorte locaties: grote, met meerder activiteitencentra, en kleine, met één activiteitencentrum.
-                        Zo maak je een Locatie:
-
-                        * maak een Locatie of een Activiteitencentrum aan onder 'Waar' - Kamers
-                        * zorg dat de Medewerker die de locatie gaat beheren, op het clipboard staat
-                        * open de Locatie die je hebt aangemaakt
-                        * maak een lege rol aan onder 'Wie' - LocatieManager
-                        * vul de rol met de Medewerker-rol op het clipboard
+                        Hier kun je medewerkers en Kamers beheren. 
+                        Maak een Kamer aan onder 'Waar' - Kamers
                         >
             row
               form External
@@ -294,6 +291,11 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                         >
               table RelatieSoort
 
+            row
+              markdown <### Uitstroom
+                        Deze tabel geeft de verschillende manieren waarop iemand uit kan stromen.
+                        >
+              table RelatieSoort
         where
           Kamers
             master
@@ -314,19 +316,22 @@ domain model://joopringelberg.nl#Stadskamers@7.0
         props (Trede, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
       
       perspective on RedenNietGestart
-        props (Reden) verbs (Consult)
+        props (Reden, sys:SortedRole$Index) verbs (Consult)
       
       perspective on Woonsituatie
-        props (Dakloosheidsstatus) verbs (Consult)
+        props (Dakloosheidsstatus, sys:SortedRole$Index) verbs (Consult)
       
       perspective on ActivityKind
-        props (Kind) verbs (Consult)
+        props (Kind, sys:SortedRole$Index) verbs (Consult)
       
       perspective on MeldCode
-        props (Code) verbs (Consult)
+        props (Code, sys:SortedRole$Index) verbs (Consult)
       
       perspective on RelatieSoort
-        props (Name) verbs (Consult)
+        props (Name, sys:SortedRole$Index) verbs (Consult)
+
+      perspective on Uitstroom
+        props (Name, sys:SortedRole$Index) verbs (Consult)
 
       screen 
         who
@@ -450,6 +455,10 @@ domain model://joopringelberg.nl#Stadskamers@7.0
     thing RelatieSoort (relational)
       aspect sys:SortedRole
       aspect sys:RoleWithName
+    
+    thing Uitstroom (relational)
+      aspect sys:SortedRole
+      aspect sys:RoleWithName
 
   ----------------------------------
   case Kamer
@@ -469,15 +478,14 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             detail
         what
           row
-            markdown <### Dit activiteitencentrum heeft nog geen Groepswerker
-                      Hier kun je de Groepswerker benoemen.
-                      De Groepswerker organiseert de activiteiten.
-
-                      * maak een lege rol aan onder 'Wie' - Groepswerker
+            markdown <### Deze kamer heeft nog geen Groepswerker\n
+                      Hier kun je de Groepswerker benoemen.\n
+                      De Groepswerker organiseert de activiteiten.\n
+                      * maak een lege rol aan onder 'Wie' - Groepswerker\n
                       * vul met een Medewerker-rol op het clipboard of selecteer uit de lijst.
                       >
                     when not exists Groepswerker >> binding
-            markdown <### Dit activiteitencentrum heeft al een Groepswerker
+            markdown <### Deze kamer heeft al een Groepswerker
                       Je hebt eerder een Groepswerker benoemd.
                       >
                     when exists Groepswerker >> binding
@@ -510,16 +518,13 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             detail
         what
           row
-            markdown <### Activiteitencentrum: activiteiten
-                      Hier kun je activiteiten beheren. 
-                      Een activiteitencentrum kan meerdere activiteiten hebben.
-
-                      Zo maak je een Activiteit aan:
-
-                      * maak een Activiteit aan onder 'Wat' - Activiteiten
-                      * open de activiteit die je hebt aangemaakt
-
-                      Alle Groepswerkers van dit activiteitencentrum zijn automatisch Organisator van de activiteit.
+            markdown <### Kamer: activiteiten\n
+                      Hier kun je activiteiten beheren.\n
+                      Een Kamer kan meerdere activiteiten hebben.\n
+                      Zo maak je een Activiteit aan:\n
+                      * maak een Activiteit aan onder 'Wat' - Activiteiten\n
+                      * open de activiteit die je hebt aangemaakt\n
+                      Alle Regisseurs van deze Kamer zijn automatisch Organisator van de activiteit.
                       >
           row
             form External
@@ -546,8 +551,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
         who
         what
           row
-            markdown <### Activiteitencentrum: activiteiten
-                      Hier zie je wat je in dit activiteitencentrum kunt doen (kijk onder *Waar*, hoofdje *Activiteiten*).
+            markdown <### Kamer: activiteiten
+                      Hier zie je wat je in deze kamer kunt doen (kijk onder *Waar*, hoofdje *Activiteiten*).
                       >
           row
             form External
@@ -979,6 +984,9 @@ domain model://joopringelberg.nl#Stadskamers@7.0
         props (Name) verbs (Consult)
       perspective on MyActivities >> context >> Organizer
         props (FirstName,LastName) verbs (Consult)
+      perspective on BezochteBijeenkomsten
+        props (Datum,Titel) verbs (Consult)
+
       screen
         who
           Ambassadeur
@@ -1003,12 +1011,14 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             row
               form Deelnemer
                 norolecard
-                noidentifier
                 without props (FirstName, LastName, Street, HouseNumber, PostalCode, City, Phone, Geboortedatum, NoodTelefoon)
           tab "Risico-inventarisatie"
             form RisicoInventarisatie
               norolecard
               noidentifier
+          tab "Bezochte bijeenkomsten"
+            row
+              table BezochteBijeenkomsten
         where
           MyActivities
             master
@@ -1018,6 +1028,11 @@ domain model://joopringelberg.nl#Stadskamers@7.0
     ----------------------------------
     user Begeleider filledBy Stadskamer$Employees
       aspect sys:ContextWithNotification$NotifiedUser
+      state VoortgangAchterstallig = (exists binding) and
+        (sys:MySystem >> extern >> CurrentDate > ((context >> Voortgang >> Datum >>= maximum) + 26 weeks))
+        on entry
+          notify Begeleider
+            "De laatste voortgangsrapportage is meer dan 26 weken geleden. Maak een nieuwe voortgangsrapportage."
       perspective on Begeleider
         props (FirstName, LastName) verbs (Consult)
       perspective on Deelnemer
@@ -1052,6 +1067,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
       perspective on LocationsOfThisRoute
         only (Create, Fill, Remove)
         props (Name, Street, HouseNumber, PostalCode, City) verbs (Consult)
+      perspective on BezochteBijeenkomsten
+        props (Datum,Titel) verbs (Consult)
 
       screen
         who
@@ -1091,8 +1108,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
           tab "Route"
             form Deelnemer
               norolecard
-              noidentifier
-              with props (LastName,DatumWelkomstGesprek,WelkomstGesprek,Vraag,Bijzonderheden,NietGestartReden)
+              with props (LastName,DatumWelkomstGesprek,WelkomstGesprek,Vraag,Verheldering,Bijzonderheden,NietGestartReden)
+              fillproperty NietGestartReden from (Stadskamer >> context >> RedenNietGestart sorted by sys:SortedRole$Index) >> Reden
               fields
                 WelkomstGesprek
                   minLines = 3
@@ -1173,6 +1190,9 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                   Inhoud
                     minLines = 4
                     columnWeight = 3
+          tab "Bezochte bijeenkomsten"
+            row
+              table BezochteBijeenkomsten
         where
           MyActivities
             master
@@ -1280,8 +1300,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
             row 
               form Deelnemer
                 norolecard
-                noidentifier
-                with props (LastName,DatumWelkomstGesprek,WelkomstGesprek,Vraag,Bijzonderheden,NietGestartReden,Verheldering)
+                with props (LastName,DatumWelkomstGesprek,WelkomstGesprek,Vraag,Bijzonderheden,NietGestartReden)
                 fields
                   WelkomstGesprek
                     minLines = 3
@@ -1339,6 +1358,9 @@ domain model://joopringelberg.nl#Stadskamers@7.0
       perspective on Meldingen
         only (CreateAndFill, RemoveContext)
         props (Datum, SoortRapportage,Inhoud) verbs (Consult)
+      perspective on BezochteBijeenkomsten
+        props (Datum,Titel) verbs (Consult)
+
       screen
         who
           Begeleider
@@ -1369,8 +1391,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
           tab "Route"
             form Deelnemer
               norolecard
-              noidentifier
-              with props (LastName,DatumWelkomstGesprek,WelkomstGesprek,Vraag,Bijzonderheden,NietGestartReden)
+              with props (LastName,DatumWelkomstGesprek,WelkomstGesprek,Vraag,Verheldering,Bijzonderheden,NietGestartReden)
               fields
                 WelkomstGesprek
                   minLines = 3
@@ -1409,7 +1430,10 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                   Inhoud
                     minLines = 4
                     columnWeight = 3
-        where    
+          tab "Bezochte bijeenkomsten"
+            row
+              table BezochteBijeenkomsten
+        where
     ----------------------------------
     thing Financiering
       property Naam = context >> Deelnemer >> LastName
@@ -1459,6 +1483,8 @@ domain model://joopringelberg.nl#Stadskamers@7.0
     context Voortgang (relational) filledBy VoortgangsRapportage
     ----------------------------------
     context Meldingen (relational) filledBy Melding
+    ----------------------------------
+    context BezochteBijeenkomsten = Deelnemer >> binder Aanwezigen >> context >> extern
     ----------------------------------
     -- We want a public role with a limited view on the Route.
     -- All users that should be able to contribute to that perspective on the route should have writing rights
@@ -1579,14 +1605,14 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                 fillproperty MeldCode from (Stadskamer >> context >> MeldCode sorted by sys:SortedRole$Index) >> Code
                 fields 
                   Inhoud
-                    minLines = 10
+                    minLines = 30
 
             when extern >> SoortRapportage == "Ongewenst gedrag"
               form External
                 with props (Datum, Inhoud)
                 fields 
                   Inhoud
-                    minLines = 10
+                    minLines = 30
 
             when extern >> SoortRapportage == "Huisvesting"          
               form External
@@ -1594,7 +1620,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                 fillproperty Dakloosheid from (Stadskamer >> context >> Woonsituatie sorted by sys:SortedRole$Index) >> Dakloosheidsstatus
                 fields 
                   Inhoud
-                    minLines = 10
+                    minLines = 30
             
             when extern >> SoortRapportage == "Ontzegging"
               form External
@@ -1602,7 +1628,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
                 with props (Datum, TotDatum, Inhoud)
                 fields 
                   Inhoud
-                    minLines = 10
+                    minLines = 30
                 
         where
     
