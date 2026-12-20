@@ -24,7 +24,7 @@ const FlippingTitle: React.FC<FlippingTitleProps> = ({
   const [timer, setTimer] = useState<number | null>(null);
   const [canShowBoth, setCanShowBoth] = useState<boolean>(false);
 
-  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const headingRef = useRef<HTMLSpanElement | null>(null);
   const measureRef = useRef<HTMLSpanElement | null>(null);
 
   // Format the role type to be more readable
@@ -45,8 +45,8 @@ const FlippingTitle: React.FC<FlippingTitleProps> = ({
       const headingEl = headingRef.current;
 
       // Find the enclosing navbar and the elements that form the
-      // true horizontal boundaries: the NavDropdown on the left
-      // and the InternetConnectivityCheck spacer on the right.
+      // true horizontal boundaries: context actions on the left
+      // and the help button on the right.
       const navbarEl = headingEl.closest('#top-navbar') as HTMLElement | null
         || document.getElementById('top-navbar');
 
@@ -55,8 +55,8 @@ const FlippingTitle: React.FC<FlippingTitleProps> = ({
         return;
       }
 
-      const leftEl = navbarEl.querySelector('#nav-dropdown') as HTMLElement | null;
-      const rightEl = navbarEl.querySelector('.internet-connectivity-check') as HTMLElement | null;
+      const leftEl = navbarEl.querySelector('#context-actions-dropdown') as HTMLElement | null;
+      const rightEl = navbarEl.querySelector('.help-mode-toggle') as HTMLElement | null;
 
       if (!leftEl || !rightEl) {
         setCanShowBoth(false);
@@ -67,8 +67,7 @@ const FlippingTitle: React.FC<FlippingTitleProps> = ({
       const rightRect = rightEl.getBoundingClientRect();
 
       // Available horizontal space for the title+role is the gap
-      // between the right edge of the dropdown and the left edge
-      // of the connectivity component, minus a small padding.
+      // between context actions and the help button, minus padding.
       const horizontalPadding = 16; // px total safety margin
       const availableWidth = Math.max(rightRect.left - leftRect.right - horizontalPadding, 0);
 
@@ -120,21 +119,13 @@ const FlippingTitle: React.FC<FlippingTitleProps> = ({
 
   // If there is enough space and we have a role, show both title
   // and role statically; otherwise, use the flipping behaviour.
-  const interactive = helpModeActive || (!!userRoleType && !canShowBoth);
-  const activate = (element: HTMLElement) => {
-    if (helpModeActive) {
-      onHelpTarget?.(element);
-      return;
-    }
-    if (userRoleType && !canShowBoth) {
-      flipToRoleAndRevert();
-    }
-  };
+  const interactive = helpModeActive && !!onHelpTarget;
+  const activate = (element: HTMLElement) => onHelpTarget?.(element);
 
   return (
-    <h1
+    <span
       ref={headingRef}
-      className={`fs-4 mb-0 ${interactive ? 'cursor-pointer' : ''} ${helpModeActive ? 'help-target-active' : ''} ${!canShowBoth && showUserRole ? showRoleClass : showTitleClass}`}
+      className={`${interactive ? 'cursor-pointer' : ''} ${helpModeActive ? 'help-target-active' : ''} ${!canShowBoth && showUserRole ? showRoleClass : showTitleClass}`}
       onClick={interactive ? event => activate(event.currentTarget) : undefined}
       onKeyDown={interactive ? (e => {
         if (e.key === 'Enter' || e.key === ' ') {
@@ -142,16 +133,10 @@ const FlippingTitle: React.FC<FlippingTitleProps> = ({
           e.preventDefault();
         }
       }) : undefined}
-      tabIndex={interactive ? 0 : -1}
+      tabIndex={interactive ? 0 : undefined}
       role={interactive ? 'button' : undefined}
-      aria-label={helpModeActive
-        ? i18next.t('help_context_target', { ns: 'mycontexts', context: title })
-        : interactive
-        ? (showUserRole
-          ? `${formattedRoleType}. Click to show context name.`
-          : `Context: ${title}. Click to show your role.`)
-        : undefined}
-      style={{ position: 'relative' }}
+      aria-label={interactive ? i18next.t('help_context_target', { ns: 'mycontexts', context: title }) : undefined}
+      style={{ position: 'relative', display: 'block' }}
     >
       {/* Hidden measurement span for combined title + role text */}
       <span
@@ -176,7 +161,7 @@ const FlippingTitle: React.FC<FlippingTitleProps> = ({
           </>
         )
         : (showUserRole ? formattedRoleType : title)}
-    </h1>
+    </span>
   );
 };
 

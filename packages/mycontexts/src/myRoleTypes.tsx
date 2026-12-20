@@ -20,20 +20,23 @@
 
 import * as React from "react";
 import { PDRproxy, RoleInstanceT, UserRoleType, RoleType } from 'perspectives-proxy';
-import {deconstructLocalName, AppContext, UserMessagingPromise, PerspectivesComponent} from "perspectives-react";
+import {AppContext, UserMessagingPromise, PerspectivesComponent} from "perspectives-react";
 import i18next from "i18next";
-import { Table } from "react-bootstrap";
+import { Dropdown, Table } from "react-bootstrap";
 
 interface MyRoleTypesProps
 {
   externalRoleId: RoleInstanceT;
   title: string;
-  currentroletype: RoleType
+  currentroletype: RoleType;
+  presentation?: 'table' | 'dropdown';
 }
 
 interface MyRoleTypesState
 {
   myRoleTypes: Record<UserRoleType, string>;
+  loading: boolean;
+  failed: boolean;
 }
 
 export class MyRoleTypes extends PerspectivesComponent<MyRoleTypesProps, MyRoleTypesState>
@@ -41,33 +44,47 @@ export class MyRoleTypes extends PerspectivesComponent<MyRoleTypesProps, MyRoleT
   constructor( props: MyRoleTypesProps )
   {
     super( props);
-    this.state = {myRoleTypes: {}};
+    this.state = {myRoleTypes: {}, loading: true, failed: false};
   }
+
+  private requestId = 0;
 
   componentDidMount()
   {
-    const component = this;
-    PDRproxy.then(
-      function( pproxy )
-      {
-        pproxy.getAllMyRoleTypes( component.props.externalRoleId)
-          .then( myRoleTypes => component.setState({myRoleTypes}))
-          .catch(e => UserMessagingPromise.then( um => 
-            um.addMessageForEndUser(
-              { title: i18next.t("app_myroletypes_title", { ns: 'mycontexts' }) 
-              , message: i18next.t("app_myroletypes_message", {context: component.props.title, ns: 'mycontexts'})
-              , error: e.toString()
-            })));
-      }
-    );
+    this.loadRoleTypes();
   }
 
-  handleSelect(event: React.MouseEvent<HTMLTableRowElement>, userRoleType: UserRoleType)
+  componentWillUnmount()
   {
-    const component = this;
+    this.requestId++;
+    super.componentWillUnmount();
+  }
 
+  loadRoleTypes()
+  {
+    const requestId = ++this.requestId;
+    const { externalRoleId, title } = this.props;
+    this.setState({myRoleTypes: {}, loading: true, failed: false});
+    PDRproxy.then(pproxy => pproxy.getAllMyRoleTypes(externalRoleId))
+      .then(myRoleTypes => {
+        if (requestId === this.requestId) this.setState({myRoleTypes, loading: false});
+      })
+      .catch(e => {
+        if (requestId !== this.requestId) return;
+        this.setState({loading: false, failed: true});
+        UserMessagingPromise.then(um =>
+          um.addMessageForEndUser(
+            { title: i18next.t("app_myroletypes_title", { ns: 'mycontexts' })
+            , message: i18next.t("app_myroletypes_message", {context: title, ns: 'mycontexts'})
+            , error: e.toString()
+          }));
+      });
+  }
+
+  handleSelect(userRoleType: UserRoleType)
+  {
       PDRproxy
-        .then( pproxy => pproxy.setPreferredUserRoleType( component.props.externalRoleId, userRoleType) )
+        .then( pproxy => pproxy.setPreferredUserRoleType( this.props.externalRoleId, userRoleType) )
         .catch(e => UserMessagingPromise.then( um => 
           um.addMessageForEndUser(
             { title: i18next.t("setMyRoleTypes_title", { ns: 'mycontexts' }) 
@@ -79,28 +96,33 @@ export class MyRoleTypes extends PerspectivesComponent<MyRoleTypesProps, MyRoleT
   // Reset the user role types when we've got another role.
   componentDidUpdate(prevProps : MyRoleTypesProps )
   {
-    const component = this;
-    if (component.props.externalRoleId !== prevProps.externalRoleId )
+    if (this.props.externalRoleId !== prevProps.externalRoleId )
     {
-      PDRproxy.then(
-        function( pproxy )
-        {
-          pproxy.getAllMyRoleTypes( component.props.externalRoleId)
-            .then( myRoleTypes => component.setState({myRoleTypes}))
-            .catch(e => UserMessagingPromise.then( um => 
-              um.addMessageForEndUser(
-                { title: i18next.t("app_myroletypes_title", { ns: 'mycontexts' }) 
-                , message: i18next.t("app_myroletypes_message", {context: component.props.title, ns: 'mycontexts'})
-                , error: e.toString()
-              })));
-        }
-      );
+      this.loadRoleTypes();
     }
   }
 
   render()
   {
-    const component = this;
+    if (this.props.presentation === 'dropdown') {
+      if (this.state.loading) {
+        return <Dropdown.ItemText>{i18next.t("findContext_loading", {ns: 'mycontexts'})}</Dropdown.ItemText>;
+      }
+      if (this.state.failed) {
+        return <Dropdown.ItemText>{i18next.t("app_myroletypes_message", {context: this.props.title, ns: 'mycontexts'})}</Dropdown.ItemText>;
+      }
+      if (Object.keys(this.state.myRoleTypes).length === 0) {
+        return <Dropdown.ItemText>{i18next.t("myroles_empty", {ns: 'mycontexts'})}</Dropdown.ItemText>;
+      }
+      return <>
+        {Object.keys(this.state.myRoleTypes).map((rt: UserRoleType) =>
+          <Dropdown.Item key={rt} onClick={() => this.handleSelect(rt)} active={rt === this.props.currentroletype} aria-current={rt === this.props.currentroletype ? 'true' : undefined}>
+            {this.state.myRoleTypes[rt]}
+            {rt === this.props.currentroletype ? <i className="bi bi-check ms-2" aria-hidden="true" /> : null}
+          </Dropdown.Item>
+        )}
+      </>;
+    }
     // build a table.
     // Add an onclickhandler to the table. Handle it to set the current user role type.
     return  <Table striped bordered hover>
@@ -111,11 +133,11 @@ export class MyRoleTypes extends PerspectivesComponent<MyRoleTypesProps, MyRoleT
               </thead>
               <tbody>
                 {
-                  Object.keys( component.state.myRoleTypes ).map(
-                    function(rt: UserRoleType)
+                  Object.keys( this.state.myRoleTypes ).map(
+                    (rt: UserRoleType) =>
                     {
-                      return  <tr key={rt} onClick={e => component.handleSelect(e, rt)}>
-                                <td>{ component.state.myRoleTypes[rt] } { rt === component.props.currentroletype ? <i className="bi bi-check text-success"></i> : null }</td>
+                      return  <tr key={rt} onClick={() => this.handleSelect(rt)}>
+                                <td>{ this.state.myRoleTypes[rt] } { rt === this.props.currentroletype ? <i className="bi bi-check text-success"></i> : null }</td>
                               </tr>;
                     })
                 }

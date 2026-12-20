@@ -131,6 +131,7 @@
   , "www_pincontext_title": "Context vastgeprikt"
   , "www_pincontext_message": "Context is toegevoegd aan de lijst vastgeprikte contexten."
   , "www_myroles": "Mijn rollen"
+  , "myroles_empty": "Geen rollen beschikbaar."
   , "settings_notifications": "Notificaties"
   , "notifications_settings_title": "Notificatie-instellingen"
   , "notifications_current_status": "Huidige status"

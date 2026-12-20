@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Accordion, Col, Container, Navbar, NavDropdown, Offcanvas, Row, Tab, Tabs, DropdownDivider, Modal, OverlayTrigger, Tooltip, Button, Form, Nav } from 'react-bootstrap';
+import { Accordion, Col, Container, Navbar, NavDropdown, Dropdown, Offcanvas, Row, Tab, Tabs, DropdownDivider, Modal, OverlayTrigger, Tooltip, Button, Form, Nav } from 'react-bootstrap';
 
 // Add axe to the Window interface for TypeScript
 declare global {
@@ -55,6 +55,7 @@ interface WWWComponentState {
   showFindContext: boolean;
   showPendingTransactions: boolean;
   showThemeSelector: boolean;
+  showRoleMenu: boolean;
   leftPanelContent: 'about' | 'me' | 'settings' | 'apps' | 'myroles' | false;
   activeSection: Section;
   systemIdentifier: ContextInstanceT;
@@ -117,6 +118,7 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
       , showFindContext: false
       , showPendingTransactions: false
       , showThemeSelector: false
+      , showRoleMenu: false
       , leftPanelContent: false
       , activeSection: 'what' 
       , systemIdentifier: '' as ContextInstanceT
@@ -325,6 +327,7 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
     const component = this;
     const promises : Promise<any>[] = [];
     if (this.state.openContext !== prevState.openContext) {
+      if (this.state.showRoleMenu) this.setState({showRoleMenu: false});
       this.closeHelpViewer();
       if (this.getMeForContextUnsubscriber) {
         promises.push( PDRproxy.then( pproxy => pproxy.send(component.getMeForContextUnsubscriber!, function(){})));
@@ -424,7 +427,7 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
       this.setState({ helpModeActive: false }, this.closeHelpViewer);
       return;
     }
-    this.setState({ helpModeActive: true });
+    this.setState({ helpModeActive: true, showRoleMenu: false });
   };
 
   openConversationEditor = () => {
@@ -963,8 +966,13 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
             :
             null }
         </NavDropdown>
-      <Navbar.Brand href="#home" className='me-auto text-body navbar-title'>
-        {/* TODO If the available width is large enough, display both context- and role name. */}
+      <Dropdown
+        className="me-auto navbar-title"
+        show={this.state.showRoleMenu && !this.state.helpModeActive}
+        onToggle={showRoleMenu => this.setState({showRoleMenu})}
+      >
+        <h1 className="fs-4 mb-0">
+        {this.state.helpModeActive || !this.state.openContext ?
         <FlippingTitle
           title={this.state.title} 
           userRoleType={this.state.screen ? this.state.screen.userRole : (this.state.openContextUserType ? deconstructLocalName(this.state.openContextUserType) : '')} 
@@ -981,9 +989,20 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
             anchorRect: anchor.getBoundingClientRect(),
             triggerElement: anchor,
           }) : undefined}
-        />
-
-      </Navbar.Brand>
+        /> :
+        <Dropdown.Toggle variant="link" className="role-menu-toggle" aria-label={`${this.state.title}: ${i18next.t("www_myroles", {ns: 'mycontexts'})}`}>
+          <FlippingTitle
+            title={this.state.title}
+            userRoleType={this.state.screen ? this.state.screen.userRole : (this.state.openContextUserType ? deconstructLocalName(this.state.openContextUserType) : '')}
+            showTitleClass="text-primary"
+          />
+        </Dropdown.Toggle>}
+        </h1>
+        <Dropdown.Menu aria-label={i18next.t("www_myroles", {ns: 'mycontexts'})}>
+          {this.state.showRoleMenu && !this.state.helpModeActive && this.state.openContext ?
+            <MyRoleTypes key={this.state.openContext} externalRoleId={this.state.openContext} title={this.state.title} currentroletype={this.state.openContextUserType!} presentation="dropdown" /> : null}
+        </Dropdown.Menu>
+      </Dropdown>
       <Button
         variant={this.state.helpModeActive ? 'primary' : 'link'}
         className="help-mode-toggle"
