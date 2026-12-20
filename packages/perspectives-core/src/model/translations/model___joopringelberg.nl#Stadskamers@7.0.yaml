@@ -1096,28 +1096,28 @@ model://joopringelberg.nl#ud6o1wf5qr:
                 "Doetinchem":
                   translations:
                     orig: "Doetinchem"
-                    nl: "MISSING nl"
-                    en: "MISSING en"
+                    nl: "Doetinchem"
+                    en: "Doetinchem"
                 "Oost-Gelre":
                   translations:
                     orig: "Oost-Gelre"
-                    nl: "MISSING nl"
-                    en: "MISSING en"
+                    nl: "Oost-Gelre"
+                    en: "Oost-Gelre"
                 "Berkelland":
                   translations:
                     orig: "Berkelland"
-                    nl: "MISSING nl"
-                    en: "MISSING en"
+                    nl: "Berkelland"
+                    en: "Berkelland"
                 "Monterland":
                   translations:
                     orig: "Monterland"
-                    nl: "MISSING nl"
-                    en: "MISSING en"
+                    nl: "Monterland"
+                    en: "Monterland"
                 "Bronckhorst":
                   translations:
                     orig: "Bronckhorst"
-                    nl: "MISSING nl"
-                    en: "MISSING en"
+                    nl: "Bronckhorst"
+                    en: "Bronckhorst"
             BSN:
               translations:
                 nl: "Burger Service Nummer"
@@ -1222,23 +1222,23 @@ model://joopringelberg.nl#ud6o1wf5qr:
               "Ongewenst gedrag":
                 translations:
                   orig: "Ongewenst gedrag"
-                  nl: "MISSING nl"
-                  en: "MISSING en"
+                  nl: "Ongewenst gedrag"
+                  en: "Inappropriate behavior"
               "Meldcode":
                 translations:
                   orig: "Meldcode"
-                  nl: "MISSING nl"
-                  en: "MISSING en"
+                  nl: "Meldcode"
+                  en: "Reporting code"
               "Huisvesting":
                 translations:
                   orig: "Huisvesting"
-                  nl: "MISSING nl"
-                  en: "MISSING en"
+                  nl: "Huisvesting"
+                  en: "Housing"
               "Ontzegging":
                 translations:
                   orig: "Ontzegging"
-                  nl: "MISSING nl"
-                  en: "MISSING en"
+                  nl: "Ontzegging"
+                  en: "Exclusion"
           Inhoud:
             translations:
               nl: "Inhoud"
