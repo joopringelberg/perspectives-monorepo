@@ -161,7 +161,7 @@ theSuite = suite "Action settlement stages" do
             )
             (automaticEffects root)
 
-  test "repository upload settles before updating build and generating translations" do
+  test "repository upload settles before reporting success and generating translations" do
     source <- readTextFile UTF8 "src/model/systemmodels/couchdbManagement@12.4.arc"
     parsed <- runIndentParser source (domain <* eof)
     case parsed of
@@ -170,8 +170,23 @@ theSuite = suite "Action settlement stages" do
         assert "Expected upload and completion in separate settlement stages" $
           any
             ( case _ of
-                Let (LetStep { bindings: [], stages: [ [ ExternalEffect { effectName } ], completion ] }) ->
-                  effectName == "p:UploadToRepository" && map propertyName completion == [ "Build", "MustUpload", "GenerateYaml" ]
+                Let
+                  ( LetStep
+                      { bindings: []
+                      , stages:
+                          [ [ ExternalEffect { effectName } ]
+                          , [ PropertyAssignment build, PropertyAssignment feedback, PropertyAssignment upload, PropertyAssignment yaml ]
+                          ]
+                      }
+                  ) ->
+                  effectName == "p:UploadToRepository"
+                    && build.propertyIdentifier == "Build"
+                    && feedback.propertyIdentifier == "ArcFeedback"
+                    && isLiteral "OK: model bundle verified in the repository." feedback.valueExpression
+                    && upload.propertyIdentifier == "MustUpload"
+                    && isLiteral "false" upload.valueExpression
+                    && yaml.propertyIdentifier == "GenerateYaml"
+                    && isLiteral "true" yaml.valueExpression
                 _ -> false
             )
             (automaticEffects root)
