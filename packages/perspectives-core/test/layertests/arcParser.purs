@@ -32,6 +32,31 @@ import Test.Unit.Main (runTest)
 -- | Supplementary phase-one regressions not covered by Arc.Syntax.
 theSuite :: Free TestF Unit
 theSuite = suite "Perspectives.Parsing.Arc regressions" do
+  test "Column titles can be hidden on tables and master sections" do
+    for_ [ "Items\n  nocolumntitles\n  with props (Name)\n", "Items\n  with props (Name)\n  nocolumntitles\n", "Items\n" ] \source -> do
+      result <- runIndentParser source (setSubject testSubject *> withPos tableE <* eof)
+      case result of
+        Right (TableE _ fields) ->
+          assert "The option must be retained and default to false" (fields.noColumnTitles == (source /= "Items\n"))
+        Left err -> failure (show err)
+    result <- runIndentParser "Items master\n  nocolumntitles\n  with props (Name)\ndetail\n  noidentifier\n"
+      (setSubject testSubject *> withPos tableFormE <* eof)
+    case result of
+      Right (TableFormE _ (TableE _ table) (FormE _ form)) ->
+        assert "The option applies only to the master" (table.noColumnTitles && not form.noColumnTitles)
+      Left err -> failure (show err)
+
+  test "Column title suppression is rejected on forms and detail sections" do
+    result <- runIndentParser "Items\n  nocolumntitles\n" (withPos formE <* eof)
+    case result of
+      Left _ -> pure unit
+      Right _ -> failure "Expected forms to reject nocolumntitles"
+    detail <- runIndentParser "Items master\ndetail\n  nocolumntitles\n"
+      (setSubject testSubject *> withPos tableFormE <* eof)
+    case detail of
+      Left _ -> pure unit
+      Right _ -> failure "Expected details to reject nocolumntitles"
+
   test "Table column weights coexist with textarea constraints" do
     result <- runIndentParser
       "Items\n  fields\n    Description\n      columnWeight = 3\n      minLines = 2\n      maxLines = 6\n    Status\n      columnWeight = 1\n"

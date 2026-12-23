@@ -179,6 +179,7 @@ inheritedScreenPropertiesSuite = suite "Inherited screen properties" do
           <> "        who\n"
           <> "          Admin\n"
           <> "            master\n"
+          <> "              nocolumntitles\n"
           <> "              with props ("
           <> property
           <> ")\n"
@@ -246,6 +247,8 @@ inheritedScreenPropertiesSuite = suite "Inherited screen properties" do
                             Just (PlainTableFormDef (TableFormDef { table: TableDef { widgetCommonFields: tableFields }, form: FormDef { widgetCommonFields } })) -> do
                               assert "Master tables retain column weights"
                                 (map (map _.columnWeight) tableFields.fieldConstraints == Just [ Just 2 ])
+                              assert "Master tables retain column title suppression"
+                                (tableFields.noColumnTitles == Just true && widgetCommonFields.noColumnTitles == Just false)
                               assert "Compiled detail forms retain both display options"
                                 (widgetCommonFields.noRoleCard == Just true && widgetCommonFields.noIdentifier == Just true)
                               let
@@ -256,6 +259,13 @@ inheritedScreenPropertiesSuite = suite "Inherited screen properties" do
                                 Right (FormDef { widgetCommonFields: decodedFields }) ->
                                   assert "Older compiled forms retain the default display behavior"
                                     (decodedFields.noRoleCard == Nothing && decodedFields.noIdentifier == Nothing)
+                                Left err -> assert (show err) false
+                              let
+                                legacyTableFields = Record.delete (Proxy :: Proxy "noColumnTitles") tableFields
+                                legacyTableJSON = JSON.writeJSON { tag: "TableDef", markdown: ([] :: Array String), widgetCommonFields: legacyTableFields }
+                              case JSON.readJSON legacyTableJSON of
+                                Right (TableDef { widgetCommonFields: decodedFields }) ->
+                                  assert "Older compiled tables show column titles by default" (decodedFields.noColumnTitles == Nothing)
                                 Left err -> assert (show err) false
                             _ -> assert "Expected a compiled master-detail item" false
                           case JSON.readJSON (JSON.writeJSON screen) of
@@ -1297,6 +1307,7 @@ columnWeightsSuite = suite "Table column weights" do
           <> "    screen\n"
           <> "      row\n"
           <> "        table Items\n"
+          <> "          nocolumntitles\n"
           <> "          fields\n"
           <> "            Value\n"
           <> "              columnWeight = 3\n"
@@ -1321,8 +1332,12 @@ columnWeightsSuite = suite "Table column weights" do
                     Left err -> assert (show err) false
                     Right _ | withLines -> assert "Line constraints on Number must still be rejected" false
                     Right _ -> case head (fromFoldable $ EM.values screenState.dfr.screens) of
-                      Just (ScreenDefinition { rows: Just [ RowElementD (RowDef [ TableElementD (TableDef { widgetCommonFields: { fieldConstraints: Just [ constraint ] } }) ]) ] }) -> do
+                      Just (ScreenDefinition { rows: Just [ RowElementD (RowDef [ TableElementD table@(TableDef { widgetCommonFields: { fieldConstraints: Just [ constraint ], noColumnTitles } }) ]) ] }) -> do
                         assert "The compiled weight must be retained" (constraint.columnWeight == Just 3)
+                        assert "The compiled table hides column titles" (noColumnTitles == Just true)
+                        case JSON.readJSON (JSON.writeJSON table) of
+                          Right decoded -> assert "Column title suppression survives serialization" (decoded == table)
+                          Left err -> assert (show err) false
                         let legacy = Record.delete (Proxy :: Proxy "columnWeight") constraint
                         case (JSON.readJSON (JSON.writeJSON legacy) :: Either MultipleErrors FieldConstraintDef) of
                           Right decoded -> assert "Older field constraints must decode without a weight" (decoded.columnWeight == Nothing)

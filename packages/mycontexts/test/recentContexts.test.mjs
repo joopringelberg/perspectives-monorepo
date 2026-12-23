@@ -5,22 +5,22 @@ import { runInNewContext } from 'node:vm';
 import React from 'react';
 import ts from 'typescript';
 
-const source = readFileSync(new URL('../src/recentContexts.tsx', import.meta.url), 'utf8');
-const code = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true }
-}).outputText;
 const dependencies = {
   WWWUser: 'ShellUser', sysUser: 'SystemUser', system: 'System',
   recentContexts: 'History', lastShownOnScreen: 'LastShown'
 };
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function loadHistory(proxy, roleInstances = {}) {
+function loadComponent(file, proxy) {
+  const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+  const code = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true }
+  }).outputText;
   const mocks = {
     react: React,
     'perspectives-proxy': { PDRproxy: Promise.resolve(proxy) },
     'perspectives-react': {
-      ModelDependencies: dependencies, PerspectivesComponent: React.Component,
+      ModelDependencies: dependencies, PerspectivesComponent: React.Component, PerspectiveTable: 'PerspectiveTable',
       deconstructContext: value => value,
     },
   };
@@ -32,13 +32,30 @@ function loadHistory(proxy, roleInstances = {}) {
       return mocks[name];
     }
   });
-  const history = new exports.RecentContexts({
+  return exports;
+}
+
+function loadHistory(proxy, roleInstances = {}) {
+  const history = new (loadComponent('recentContexts.tsx', proxy).RecentContexts)({
     systemIdentifier: 'installation', systemuser: 'user', openContext: 'context$External'
   });
   history.state.perspective = { roleInstances };
   history.setState = state => Object.assign(history.state, state);
   return history;
 }
+
+test('bookmarks and history hide their table column titles', () => {
+  const Bookmarks = loadComponent('pinnedContexts.tsx', {}).PinnedContexts;
+  const bookmarks = new Bookmarks({ systemuser: 'user' });
+  bookmarks.state.perspective = { roleInstances: {} };
+  const history = loadHistory({});
+  for (const component of [bookmarks, history]) {
+    const table = component.render();
+    assert.equal(table.props.noColumnTitles, true);
+    assert.equal(table.props.showAsAccordionItem, true);
+  }
+  assert.equal(history.render().props.sortOnHiddenProperty, 'LastShown');
+});
 
 test('new recent entries are created on behalf of WWWUser', async () => {
   let binding;

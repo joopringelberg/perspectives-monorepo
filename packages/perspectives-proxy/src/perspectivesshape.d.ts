@@ -295,6 +295,7 @@ export type WidgetCommonFields = {
   fieldConstraints?: FieldDisplayConstraint[];
   noRoleCard?: boolean;
   noIdentifier?: boolean;
+  noColumnTitles?: boolean;
   typeAheadFillFromCandidates?: FilterValueEntry[];
 };
 

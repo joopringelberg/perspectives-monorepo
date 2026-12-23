@@ -215,6 +215,7 @@ interface PerspectiveTableProps
   , sortAscending?: boolean
   , typeAheadFillFromCandidates?: FilterValueEntry[]
   , fieldConstraints?: FieldDisplayConstraint[]
+  , noColumnTitles?: boolean
   , helpModeActive?: boolean
   , onHelpTarget?: (perspective: Perspective, anchor: HTMLElement) => void
   }
@@ -605,7 +606,7 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
               {component.propertyNames.map((pn, index) =>
                 <col key={pn} style={{ width: `${100 * weights[index] / totalWeight}%` }} />)}
             </colgroup>}
-            <thead>
+            <thead className={component.props.noColumnTitles ? "visually-hidden" : undefined}>
               <tr>
               {reorderable && <th><span className="visually-hidden">{i18next.t("table_rank_title", { ns: "preact" })}</span></th>}
               { component.propertyNames.map( pn =>

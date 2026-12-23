@@ -1837,10 +1837,10 @@ whenE = do
   pure $ WhenE condition context elements
 
 widgetCommonFields :: IP WidgetCommonFields
-widgetCommonFields = widgetCommonFieldsFor false
+widgetCommonFields = widgetCommonFieldsFor false false
 
-widgetCommonFieldsFor :: Boolean -> IP WidgetCommonFields
-widgetCommonFieldsFor isForm = do
+widgetCommonFieldsFor :: Boolean -> Boolean -> IP WidgetCommonFields
+widgetCommonFieldsFor isForm isTable = do
   start <- getPosition
   title <- optionMaybe token.stringLiteral
   pos <- getPosition
@@ -1849,7 +1849,7 @@ widgetCommonFieldsFor isForm = do
   -- We cannot know, at this point, whether the role is Calculated or Enumerated.
   -- Like with the filledBy clause, we assume Enumerated and repair that later.
   perspective <- pure (ExplicitRole ctxt (ENR $ EnumeratedRoleType $ roleName) pos)
-  widgetFieldsBody perspective start title false isForm
+  widgetFieldsBody perspective start title false isForm isTable
 
 -- | Parses a single field constraint entry: a property name followed by optional
 -- | line-count and relative column-width sub-constraints.
@@ -1891,22 +1891,24 @@ tableFormFields :: RoleIdentification -> Boolean -> IP WidgetCommonFields
 tableFormFields perspective isDetail = do
   start <- getPosition
   title <- optionMaybe token.stringLiteral
-  widgetFieldsBody perspective start title true isDetail
+  widgetFieldsBody perspective start title true isDetail (not isDetail)
 
--- Form display options may occur between any of the ordinary widget clauses.
-formOptions :: Boolean -> IP (List String)
-formOptions false = pure Nil
-formOptions true = many (checkIndent *> (reserved' "norolecard" <|> reserved' "noidentifier"))
+-- Display options may occur between ordinary widget clauses.
+displayOptions :: Boolean -> Boolean -> IP (List String)
+displayOptions isForm isTable =
+  if isForm then many (checkIndent *> (reserved' "norolecard" <|> reserved' "noidentifier"))
+  else if isTable then many (checkIndent *> reserved' "nocolumntitles")
+  else pure Nil
 
-widgetFieldsBody :: RoleIdentification -> ArcPosition -> Maybe String -> Boolean -> Boolean -> IP WidgetCommonFields
-widgetFieldsBody perspective start title isTableForm isForm = do
+widgetFieldsBody :: RoleIdentification -> ArcPosition -> Maybe String -> Boolean -> Boolean -> Boolean -> IP WidgetCommonFields
+widgetFieldsBody perspective start title isTableForm isForm isTable = do
   isIndented' <- isIndented
   protectObject do
     setObject perspective
     if isIndented'
     -- Set the reference position to the indented position following 'master' or 'detail'.
     then withPos do
-      optionsBefore <- formOptions isForm
+      optionsBefore <- displayOptions isForm isTable
       if isTableForm && isForm then do
         fillClausePos <- getPosition
         -- Consume the keyword (rather than using lookAhead) so the failure counts as consuming
@@ -1919,9 +1921,9 @@ widgetFieldsBody perspective start title isTableForm isForm = do
           Nothing -> pure unit
       else pure unit
       mFillFrom <- optionMaybe (reserved "fillfrom" *> step)
-      optionsAfterFill <- formOptions isForm
+      optionsAfterFill <- displayOptions isForm isTable
       mTypeAheadFillFromRole <- if isTableForm then optionMaybe (reserved "typeaheadfillfrom" *> arcIdentifier) else pure Nothing
-      optionsAfterTypeAhead <- formOptions isForm
+      optionsAfterTypeAhead <- displayOptions isForm isTable
       -- Parse at most one selector: either `with …` or `without …`.
       mSelection <- optionMaybe
         ( (Right <$> (reserved "with" *> withPropertiesAndPositions))
@@ -1938,19 +1940,19 @@ widgetFieldsBody perspective start title isTableForm isForm = do
         withoutProps = case mSelection of
           Just (Left p) -> Just p
           _ -> Nothing
-      optionsAfterSelection <- formOptions isForm
-      fillPropertyEntries <- many (checkIndent *> (Tuple <$> fillPropertyValueE <*> formOptions isForm))
+      optionsAfterSelection <- displayOptions isForm isTable
+      fillPropertyEntries <- many (checkIndent *> (Tuple <$> fillPropertyValueE <*> displayOptions isForm isTable))
       let fillPropertyValues = fst <$> fillPropertyEntries
       -- The default of parser propertyVerbs has propertyVerbs = Universal and propsOrView = AllProperties!
       -- entireBlock expects the same indentation, i.e. the position taken up after parsing the optional 'without' clause.
       -- This may be outdented! 
       -- Because propertyVerbs always succeeds, we must explicitly check the indentation.
-      verbEntries <- many (checkIndent *> (Tuple <$> propertyVerbs <*> formOptions isForm))
+      verbEntries <- many (checkIndent *> (Tuple <$> propertyVerbs <*> displayOptions isForm isTable))
       let withoutVerbs = fst <$> verbEntries
       mroleVerbs <- optionMaybe roleVerbs
-      optionsAfterVerbs <- formOptions isForm
+      optionsAfterVerbs <- displayOptions isForm isTable
       fieldConstraints <- option Nil (reserved "fields" *> nestedBlock fieldConstraintE)
-      optionsAfterFields <- formOptions isForm
+      optionsAfterFields <- displayOptions isForm isTable
       end <- getPosition
       let
         options = optionsBefore <> optionsAfterFill <> optionsAfterTypeAhead <> optionsAfterSelection
@@ -1972,6 +1974,7 @@ widgetFieldsBody perspective start title isTableForm isForm = do
         , fieldConstraints
         , noRoleCard: elem "norolecard" options
         , noIdentifier: elem "noidentifier" options
+        , noColumnTitles: elem "nocolumntitles" options
         , start
         , end
         }
@@ -1991,21 +1994,22 @@ widgetFieldsBody perspective start title isTableForm isForm = do
         , fieldConstraints: Nil
         , noRoleCard: false
         , noIdentifier: false
+        , noColumnTitles: false
         , start
         , end
         }
 
 formE :: IP FormE
-formE = FormE <$> option Nil (reserved "markdown" *> nestedBlock markdownE) <*> widgetCommonFieldsFor true
+formE = FormE <$> option Nil (reserved "markdown" *> nestedBlock markdownE) <*> widgetCommonFieldsFor true false
 
 tableE :: IP TableE
-tableE = TableE <$> option Nil (reserved "markdown" *> nestedBlock markdownE) <*> widgetCommonFields
+tableE = TableE <$> option Nil (reserved "markdown" *> nestedBlock markdownE) <*> widgetCommonFieldsFor false true
 
 typeAheadFillerE :: IP TypeAheadFillerE
 typeAheadFillerE = TypeAheadFillerE <$> widgetCommonFields
 
 typeAheadFormE :: IP TypeAheadFormE
-typeAheadFormE = TypeAheadFormE <$> widgetCommonFieldsFor true
+typeAheadFormE = TypeAheadFormE <$> widgetCommonFieldsFor true false
 
 markdownE :: IP MarkDownE
 markdownE = do

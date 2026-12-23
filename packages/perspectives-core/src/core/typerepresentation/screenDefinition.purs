@@ -171,6 +171,7 @@ type WidgetCommonFieldsDefWithoutPerspective f =
   -- Optional for compatibility with previously compiled screen definitions.
   , noRoleCard :: Maybe Boolean
   , noIdentifier :: Maybe Boolean
+  , noColumnTitles :: Maybe Boolean
   | f
   }
 
@@ -612,12 +613,13 @@ type ScreenMap = EncodableMap ScreenKey ScreenDefinition
 
 -- | Serialise widget display fields for the client side.
 writeWidgetCommonFields :: WidgetCommonFieldsDef -> Foreign
-writeWidgetCommonFields { title, perspective, fieldConstraints, noRoleCard, noIdentifier } = write
+writeWidgetCommonFields { title, perspective, fieldConstraints, noRoleCard, noIdentifier, noColumnTitles } = write
   { title: write title
   , perspective: write perspective
   , fieldConstraints: write fieldConstraints
   , noRoleCard: write noRoleCard
   , noIdentifier: write noIdentifier
+  , noColumnTitles: write noColumnTitles
   }
 
 -------------------------------------------------------------------------------

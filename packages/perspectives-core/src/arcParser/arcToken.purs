@@ -252,6 +252,7 @@ perspectDef = LanguageDef
       , "form"
       , "norolecard"
       , "noidentifier"
+      , "nocolumntitles"
       , "markdown"
       , "when"
       , "table"

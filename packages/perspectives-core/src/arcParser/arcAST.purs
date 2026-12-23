@@ -601,6 +601,7 @@ type WidgetCommonFields =
   , fieldConstraints :: List FieldConstraintE
   , noRoleCard :: Boolean
   , noIdentifier :: Boolean
+  , noColumnTitles :: Boolean
   , start :: ArcPosition
   , end :: ArcPosition
   }

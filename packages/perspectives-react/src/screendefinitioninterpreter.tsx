@@ -340,6 +340,7 @@ export default class ScreenDefinitionInterpreter extends PerspectivesComponent<S
         perspective={perspective}
         typeAheadFillFromCandidates={widgetCommonFields.typeAheadFillFromCandidates}
         fieldConstraints={widgetCommonFields.fieldConstraints}
+        noColumnTitles={widgetCommonFields.noColumnTitles}
         />);
   }
   buildForm({widgetCommonFields} : FormElementDef)

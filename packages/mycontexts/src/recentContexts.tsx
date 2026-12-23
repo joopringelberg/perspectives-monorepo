@@ -137,6 +137,7 @@ export class RecentContexts extends PerspectivesComponent<RecentContextsProps, R
               showcontrolsandcaption={false}
               showAsAccordionItem={true}
               sortOnHiddenProperty={ModelDependencies.lastShownOnScreen}
+              noColumnTitles
               />;
     }
   }

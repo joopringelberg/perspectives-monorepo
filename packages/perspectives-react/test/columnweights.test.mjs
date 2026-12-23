@@ -53,7 +53,7 @@ const constraint = (property, columnWeight) => ({
   columnWeight
 });
 
-function renderTable(fieldConstraints, propertyOrder = ['Status', 'Title', 'Description'], sortOnHiddenProperty) {
+function renderTable(fieldConstraints, propertyOrder = ['Status', 'Title', 'Description'], sortOnHiddenProperty, noColumnTitles) {
   return new PerspectiveTable({
     perspective: {
       id: 'table', roleInstances: {}, identifyingProperty: 'Title',
@@ -61,9 +61,69 @@ function renderTable(fieldConstraints, propertyOrder = ['Status', 'Title', 'Desc
       properties: Object.fromEntries(propertyOrder.map(id => [id, { id, displayName: id }]))
     },
     fieldConstraints,
-    sortOnHiddenProperty
+    sortOnHiddenProperty,
+    noColumnTitles
   }).constructTable();
 }
+
+test('column titles are visible by default and visually hidden when requested', () => {
+  for (const [option, expected] of [[undefined, undefined], [false, undefined], [true, 'visually-hidden']]) {
+    const table = renderTable([constraint('Title', 2)], ['Title', 'Status'], undefined, option);
+    const header = React.Children.toArray(table.props.children).find(child => child.type === 'thead');
+    assert.equal(header.props.className, expected);
+    const cells = React.Children.toArray(header.props.children.props.children);
+    assert.deepEqual(cells.map(cell => cell.props.children), ['Title', 'Status']);
+    assert.equal(columns(table).length, 2);
+  }
+});
+
+test('both screen interpreters pass the table display option through', () => {
+  const loadScreen = file => {
+    const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+    const code = ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true }
+    }).outputText;
+    const exports = {};
+    const mocks = {
+      react: React,
+      'perspectives-proxy': {},
+      './perspectivesComponent': { default: React.Component, __esModule: true },
+      './reactcontexts.js': {},
+      './perspectivebasedform.js': {},
+      './perspectivetable.js': { default: 'PerspectiveTable', __esModule: true },
+      './perspectivestabs.js': {},
+      './userMessaging.js': {},
+      'i18next': {},
+      './roletypeaheadfiller.js': {},
+      './roletypeaheadform.js': {},
+      'react-bootstrap': {},
+      './markdownWidget.js': {},
+      './smartfieldcontrol.js': {},
+      './chatcomponent.js': {},
+      './urifunctions.js': {},
+      './modelDependencies': {},
+      './utilities': {}
+    };
+    runInNewContext(code, {
+      exports,
+      require(name) {
+        assert.ok(Object.hasOwn(mocks, name), `Unexpected screen dependency: ${name}`);
+        return mocks[name];
+      }
+    });
+    return exports;
+  };
+  const freeForm = loadScreen('freeformscreen.tsx');
+  const Interpreter = loadScreen('screendefinitioninterpreter.tsx').default;
+  for (const option of [undefined, false, true]) {
+    const definition = { markdown: [], widgetCommonFields: { perspective: { id: 'table' }, noColumnTitles: option } };
+    const fragment = freeForm.buildTable(definition, false, true);
+    const table = React.Children.toArray(fragment.props.children).find(child => child.type === 'PerspectiveTable');
+    assert.equal(table.props.noColumnTitles, option);
+    assert.equal(table.props.showAsAccordionItem, true);
+    assert.equal(new Interpreter({}).buildTable(definition).props.noColumnTitles, option);
+  }
+});
 
 function columns(table) {
   const group = React.Children.toArray(table.props.children).find(child => child.type === 'colgroup');

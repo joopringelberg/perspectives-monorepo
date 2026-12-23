@@ -417,6 +417,7 @@ export function buildTable(
         onHelpTarget={onHelpTarget}
         typeAheadFillFromCandidates={table.widgetCommonFields.typeAheadFillFromCandidates}
         fieldConstraints={table.widgetCommonFields.fieldConstraints}
+        noColumnTitles={table.widgetCommonFields.noColumnTitles}
         />
     </>);
 }

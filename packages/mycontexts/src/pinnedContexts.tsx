@@ -11,7 +11,7 @@ interface PinnedContextsState {
 }
 
 export class PinnedContexts extends PerspectivesComponent<PinnedContextsProps, PinnedContextsState> {
-  constructor(props: {}) {
+  constructor(props: PinnedContextsProps) {
     super(props);
     this.state = { perspective: undefined };
   }
@@ -31,7 +31,7 @@ export class PinnedContexts extends PerspectivesComponent<PinnedContextsProps, P
     }
     else {
       // We have a perspective, produce a form.
-      return <PerspectiveTable perspective={this.state.perspective} showcontrolsandcaption={false} showAsAccordionItem={true}/>;
+      return <PerspectiveTable perspective={this.state.perspective} showcontrolsandcaption={false} showAsAccordionItem={true} noColumnTitles/>;
     }
   }
 }

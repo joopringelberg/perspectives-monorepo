@@ -62,6 +62,7 @@ A table-form item describes a role with a master (table) and a detail (form) vie
 <RoleName>
   master
     [markdown <...>]
+    [nocolumntitles]
     [fillfrom <expression>]
     [typeaheadfillfrom <RoleName>]
     [props (<PropertyName>{, <PropertyName>}*) [verbs (<PropertyVerb>{, <PropertyVerb>}*)]]
@@ -70,7 +71,7 @@ A table-form item describes a role with a master (table) and a detail (form) vie
     [only (<RoleVerb>{, <RoleVerb>}*)]
     [no roleverbs]
   detail
-    [same sub-clauses as master, except fillfrom and typeaheadfillfrom]
+    [same sub-clauses as master, except fillfrom, typeaheadfillfrom and nocolumntitles]
 ----
 
 The `master` section configures the table (list view); `detail` configures the form (single-item view). Both sections support:
@@ -81,6 +82,7 @@ The `master` section configures the table (list view); `detail` configures the f
 * `only (...)` — restricts available role-level operations.
 * `no roleverbs` — hides all role-level buttons.
 * `markdown <...>` — inserts a static or computed markdown block above the table or form.
+* `nocolumntitles` — visually hides the table's column titles. Allowed in `master` only.
 * `fillfrom <expression>` — determines (through a query expression) which candidates are offered when filling new role instances; it does not create fillers automatically. Allowed in `master` only.
 * `typeaheadfillfrom <RoleName>` — uses the named role as candidate source and renders a typeahead picker. Allowed in `master` only.
 
@@ -175,6 +177,7 @@ The following elements may appear inside `row`, `column`, or `tab` blocks.
 [source]
 ----
 table <RoleName>
+  [nocolumntitles]
   [fillfrom <expression>]
   [with props (<PropertyName>{, <PropertyName>}*)]
   [without props (<PropertyName>{, <PropertyName>}*)]
@@ -197,6 +200,7 @@ Displays the instances of `<RoleName>` in a table. The optional sub-clauses rest
 [[keyword-fillfrom]]
 * `fillfrom <expression>` — determines (through a query expression) which candidates are offered when filling new role instances; it does not create fillers automatically.
 * `fields` — set display constraints (text line counts and relative column widths) for individual properties.
+* `nocolumntitles` — visually hide column titles.
 
 For String properties, `minLines` renders a multiline text control with the requested number of rows; `maxLines` limits its height and allows vertical scrolling. These constraints also apply to the identifying column and to `master` tables, in both read-only display and editing.
 
@@ -207,6 +211,11 @@ table Tasks
   with props (Title, Status)
   only (Create, Remove)
 ----
+
+[[keyword-nocolumntitles]]
+===== Hiding column titles
+
+Use `nocolumntitles` to visually hide column titles while retaining accessible table headers. It can appear between ordinary table clauses and also applies to a `master` table. Titles remain visible by default.
 
 [[keyword-columnWeight]]
 ===== Relative column widths

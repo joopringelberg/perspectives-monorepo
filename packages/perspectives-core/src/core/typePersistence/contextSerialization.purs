@@ -207,6 +207,7 @@ constructDefaultScreen userRoleInstance userRoleType cid title translatedUserRol
         , fieldConstraints: Nothing
         , noRoleCard: Nothing
         , noIdentifier: Nothing
+        , noColumnTitles: Nothing
         }
       element =
         if isFunctional then FormElementD $ FormDef { markdown: [], widgetCommonFields }
@@ -241,6 +242,7 @@ constructDefaultScreen userRoleInstance userRoleType cid title translatedUserRol
         , fieldConstraints: Nothing
         , noRoleCard: Nothing
         , noIdentifier: Nothing
+        , noColumnTitles: Nothing
         }
     in
       if isFunctional then FormElementD $ FormDef { markdown: [], widgetCommonFields }
@@ -300,6 +302,7 @@ makeTableFormDef userRoleType p@{ id, displayName } =
       , fieldConstraints: Nothing
       , noRoleCard: Nothing
       , noIdentifier: Nothing
+      , noColumnTitles: Nothing
       }
   in
     TableFormDef
@@ -665,6 +668,7 @@ constructDefaultTableForm userRoleInstance userRoleType objectRoleType cid = do
               , fieldConstraints: Nothing
               , noRoleCard: Nothing
               , noIdentifier: Nothing
+              , noColumnTitles: Nothing
               }
           }
       , form: FormDef
@@ -686,6 +690,7 @@ constructDefaultTableForm userRoleInstance userRoleType objectRoleType cid = do
               , fieldConstraints: Nothing
               , noRoleCard: Nothing
               , noIdentifier: Nothing
+              , noColumnTitles: Nothing
               }
           }
       }
