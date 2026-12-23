@@ -8,7 +8,8 @@ import
   { Table
   , Form,
   Accordion,
-  AccordionContext
+  AccordionContext,
+  useAccordionButton
   } from "react-bootstrap";
 import "././styles/components.css";
 import { CardProperties } from "./cardbehaviour";
@@ -35,7 +36,8 @@ const TableItemContextMenuWithOpen: React.FC<{
   const ctx = useContext(AccordionContext);
   const active = ctx?.activeEventKey;
   const isOpen = Array.isArray(active) ? active.includes(eventKey) : active === eventKey;
-  return <TableItemContextMenu {...rest} isOpen={isOpen} />;
+  const toggleAccordion = useAccordionButton(eventKey);
+  return <TableItemContextMenu {...rest} isOpen={isOpen} onOpenAccordion={isOpen ? undefined : toggleAccordion} />;
 };
 
 // Floating row context menu, shown at a screen position (right-click / long-press).
@@ -698,9 +700,6 @@ export default class PerspectiveTable extends PerspectivesComponent<PerspectiveT
                 const anchor = (event.target as HTMLElement).closest('.accordion-button') as HTMLElement | null;
                 component.props.onHelpTarget(perspective, anchor ?? event.currentTarget);
               }}
-              onClick={() => component.eventDiv.current?.dispatchEvent(
-                new CustomEvent('OpenAccordionItem', { detail: perspective.roleType, bubbles: true })
-              )}
             >
               <div className="d-flex align-items-center w-100" style={{ minWidth: 0 }}>
                 <span

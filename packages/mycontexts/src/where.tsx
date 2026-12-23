@@ -52,17 +52,6 @@ export class Where extends PerspectivesComponent<WhereProps, WhereState> {
         },
         false
       );
-      this.ref.current.addEventListener(
-        'OpenAccordionItem',
-        (e: CustomEvent) => {
-          if (component.state.accordionOpen.indexOf(e.detail) === -1) {
-            component.setState({ accordionOpen: [e.detail] });
-          } else {
-            component.setState({ accordionOpen: [] });
-          }
-        },
-        false
-      );
     }
     this.refreshModelGraph();
     this.restartWiderContextsSubscription();
@@ -170,7 +159,12 @@ export class Where extends PerspectivesComponent<WhereProps, WhereState> {
             ))}
             <div className="markdown">
               <WiderContexts externalrole={component.props.openContext} />
-              <Accordion activeKey={this.state.accordionOpen} flush className="pb-3">
+              <Accordion
+                activeKey={this.state.accordionOpen[0] ?? null}
+                onSelect={key => this.setState({ accordionOpen: typeof key === 'string' ? [key] : key ?? [] })}
+                flush
+                className="pb-3"
+              >
                 <PinnedContexts systemuser={this.props.systemUser} />
                 <RecentContexts
                   systemuser={this.props.systemUser}
@@ -182,6 +176,7 @@ export class Where extends PerspectivesComponent<WhereProps, WhereState> {
             {this.props.screenelements.contextRoles.length > 0 ? (
               <div>
                 <TableForms
+                  contextInstance={value.contextinstance}
                   screenelements={this.props.screenelements.contextRoles}
                   showTablesAndForm={this.props.showTablesAndForm}
                 />

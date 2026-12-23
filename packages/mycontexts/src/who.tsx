@@ -38,7 +38,7 @@ export class Who extends Component<WhoProps> {
         {this.props.screenelements.markdown.map((markdown, index) => 
           <div key={index} className="markdown">{ buildMarkDown(value.contextinstance, value.myroletype, markdown) }</div>
         )}
-        <TableForms screenelements={this.props.screenelements.userRoles} showTablesAndForm={this.props.showTablesAndForm} />
+        <TableForms contextInstance={value.contextinstance} screenelements={this.props.screenelements.userRoles} showTablesAndForm={this.props.showTablesAndForm} />
       </div>
       }</PSContext.Consumer>;
   }

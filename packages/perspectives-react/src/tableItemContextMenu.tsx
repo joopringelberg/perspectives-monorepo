@@ -56,6 +56,7 @@ interface TableItemContextMenuProps {
   // When absent, we fall back to dispatching from this component's own ref.
   onOpenContextOfRole?: (roleInstance: RoleInstanceT) => void;
   onCreated?: (roleInstance: RoleInstanceT) => void;
+  onOpenAccordion?: React.MouseEventHandler<HTMLElement>;
 }
 
 interface TableItemContextMenuState {
@@ -893,6 +894,7 @@ export default class TableItemContextMenu extends Component<TableItemContextMenu
               </>
             } 
             className="hide-caret accordion-menu"
+            onClickCapture={this.props.onOpenAccordion}
             onClick={e => e.stopPropagation()}
             align="end"
           >

@@ -1,17 +1,57 @@
 import * as React from "react";
 const { Component } = React;
-import { FormElementDef, Perspective, TableFormDef } from "perspectives-proxy";
+import { ContextInstanceT, FormElementDef, Perspective, TableFormDef } from "perspectives-proxy";
 import { buildForm, buildMarkDown, buildTable } from "perspectives-react";
 import { Accordion } from "react-bootstrap";
 import MSComponent, { SlidingPanelContentProps } from "./mscomponent";
 import { HelpModeContext } from "./helpTypes";
 
 interface TableFormsProps {
+  contextInstance: ContextInstanceT;
   screenelements: TableFormDef[];
   showTablesAndForm: boolean;
 }
 
-export class TableForms extends Component<TableFormsProps> {
+interface TableFormsState {
+  activeKeys: string[];
+}
+
+export class TableForms extends Component<TableFormsProps, TableFormsState> {
+  state: TableFormsState = { activeKeys: ["0"] };
+
+  componentDidUpdate(prevProps: TableFormsProps) {
+    if (prevProps.contextInstance !== this.props.contextInstance) return;
+    const belongsToContext = ({ table }: TableFormDef) =>
+      table.widgetCommonFields.perspective.contextInstance === this.props.contextInstance;
+    if (!prevProps.screenelements.every(belongsToContext) || !this.props.screenelements.every(belongsToContext)) return;
+
+    const previousPerspectives = new Map(
+      prevProps.screenelements.map(({ table }) => {
+        const perspective = table.widgetCommonFields.perspective;
+        return [perspective.id, perspective] as const;
+      })
+    );
+    const added = this.props.screenelements.filter(({ table }) => {
+      const perspective = table.widgetCommonFields.perspective;
+      const previous = previousPerspectives.get(perspective.id);
+      return Object.keys(perspective.roleInstances).some(
+        roleId => !previous || !Object.hasOwn(previous.roleInstances, roleId)
+      );
+    });
+    const addedKeys = added.map(({ table }) => table.widgetCommonFields.perspective.roleType);
+    if (addedKeys.some(key => !this.state.activeKeys.includes(key))) {
+      this.setState(state => ({ activeKeys: [...new Set([...state.activeKeys, ...addedKeys])] }));
+    }
+  }
+
+  private selectAccordion = (activeKey: string | string[] | null | undefined) => {
+    const activeKeys = Array.isArray(activeKey) ? activeKey : activeKey ? [activeKey] : [];
+    this.setState(state => {
+      const opened = activeKeys.find(key => !state.activeKeys.includes(key));
+      return { activeKeys: opened ? [opened] : activeKeys };
+    });
+  };
+
   render() {
     const forms = this.props.screenelements.map(({ form }) => form);
     if (forms.length > 0) {
@@ -22,7 +62,7 @@ export class TableForms extends Component<TableFormsProps> {
         >
           <HelpModeContext.Consumer>
             {help => (
-              <Accordion defaultActiveKey="0" flush>
+              <Accordion alwaysOpen activeKey={this.state.activeKeys} onSelect={this.selectAccordion} flush>
                 {this.props.screenelements.map(({markdown, table}, index) => {
                   const perspective = table.widgetCommonFields.perspective;
                   const openRoleHelp = (targetPerspective: Perspective, anchor: HTMLElement) => help.openHelp({

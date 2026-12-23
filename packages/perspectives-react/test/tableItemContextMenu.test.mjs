@@ -33,7 +33,7 @@ async function loadMenu({ providedTypeCompatible = true, requiredRole = 'copied'
   };
   const mocks = {
     'react': React,
-    'react-bootstrap': { Dropdown: { Item: 'Dropdown.Item' } },
+    'react-bootstrap': { Dropdown: { Item: 'Dropdown.Item' }, NavDropdown: 'NavDropdown' },
     'i18next': i18n,
     'perspectives-proxy': { PDRproxy: Promise.resolve(proxy) },
     './userMessaging': {},
@@ -118,4 +118,29 @@ test('creation reports the new table role, not the new context external role', a
   menu.createRole('ContextType');
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(created, ['new-role', 'context-role']);
+});
+
+test('the add menu opens its accordion without blocking dropdown interaction', async () => {
+  const { menu } = await loadMenu();
+  for (const name of [
+    'computeOpenDetailsItem', 'computeCopyItem', 'computeFillItem', 'computeReplaceFillerItem',
+    'computeRemovalItems', 'computeOpenContextOfFillerItem', 'computeOpenContextOfRoleItem',
+    'computeActionItems', 'computeTakeOnThisRoleItem', 'computeRestoreContextForUserItem', 'computePublicUrl'
+  ]) menu[name] = () => [];
+  menu.computeAddItems = () => ['create'];
+  let opened = 0;
+  menu.props.mode = 'addOnly';
+  menu.props.isOpen = false;
+  menu.props.onOpenAccordion = () => { opened++; };
+  const closed = menu.render();
+  closed.props.onClickCapture({});
+  assert.equal(opened, 1);
+  let stopped = false;
+  closed.props.onClick({ stopPropagation: () => { stopped = true; } });
+  assert.equal(stopped, true);
+  menu.props.isOpen = true;
+  menu.props.onOpenAccordion = undefined;
+  const open = menu.render();
+  assert.equal(open.props.onClickCapture, undefined);
+  assert.deepEqual(Array.from(open.props.children), ['create']);
 });

@@ -3,11 +3,13 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AccordionContext, useAccordionButton } from "react-bootstrap";
 import ts from "typescript";
 import * as ranks from "perspectives-core/src/core/computedValues/fractionalIndex.js";
 
-function load(file, mocks = {}) {
-  const source = readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
+function load(file, mocks = {}, extraSource = "") {
+  const source = readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8") + extraSource;
   const code = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true }
   }).outputText;
@@ -32,24 +34,25 @@ const PerspectivesComponent = load("perspectivesComponent.tsx", {
   react: React,
   "perspectives-proxy": {}
 }).default;
-const Table = load("perspectivetable.tsx", {
+let accordionMenuProps;
+const { default: Table, TableItemContextMenuWithOpen } = load("perspectivetable.tsx", {
   react: React,
   "perspectives-proxy": { PDRproxy: Promise.resolve({ setProperty: (...args) => write(...args) }) },
   "./perspectivesComponent": { default: PerspectivesComponent, __esModule: true },
   "./maproleverbstobehaviours.js": { mapRoleVerbsToBehaviourNames: () => [] },
   "./tablerow.js": { default: "TableRow", __esModule: true },
   "./tablecontrols.js": {},
-  "react-bootstrap": { Table: "table", Form: { Control: "control" } },
+  "react-bootstrap": { Table: "table", Form: { Control: "control" }, AccordionContext, useAccordionButton },
   "././styles/components.css": {},
   "./adorningComponentWrapper": { CardWithFixedBehaviour: () => "RoleCard" },
   "./reactcontexts": {},
-  "./tableItemContextMenu": {},
+  "./tableItemContextMenu": { default: props => { accordionMenuProps = props; return null; }, __esModule: true },
   "./utilities": utilities,
   "./modelDependencies": { default: { sortedRoleIndex: "Index" }, __esModule: true },
   "./rankedTable": helpers,
   "./userMessaging.js": { UserMessagingPromise: Promise.resolve({ addMessageForEndUser: message => messages.push(message) }) },
   i18next: translate
-}).default;
+}, "\nexport { TableItemContextMenuWithOpen };");
 const Row = load("tablerow.tsx", {
   react: React,
   "./perspectivesComponent": { default: React.Component, __esModule: true },
@@ -81,6 +84,23 @@ function renderedRows(table) {
   return React.Children.toArray(table.constructTable().props.children)
     .find(child => child.type === "tbody").props.children;
 }
+
+test("the add menu opens a closed accordion but never toggles an open one", () => {
+  const selections = [];
+  const renderMenu = activeEventKey => renderToStaticMarkup(
+    React.createElement(AccordionContext.Provider, {
+      value: { activeEventKey, alwaysOpen: true, onSelect: key => selections.push(key) }
+    }, React.createElement(TableItemContextMenuWithOpen, { eventKey: "Items", mode: "addOnly" }))
+  );
+  renderMenu([]);
+  assert.equal(accordionMenuProps.isOpen, false);
+  accordionMenuProps.onOpenAccordion({});
+  assert.deepEqual(selections, [["Items"]]);
+  renderMenu(["Items"]);
+  assert.equal(accordionMenuProps.isOpen, true);
+  assert.equal(accordionMenuProps.onOpenAccordion, undefined);
+  assert.equal(selections.length, 1);
+});
 
 test("ranked tables hide Index and order lexically, with identifier ties and missing ranks last", () => {
   const table = makeTable([instance("b", "U"), instance("a", "U"), instance("c", "UU"), instance("missing")]);
