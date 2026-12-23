@@ -645,7 +645,7 @@ domain model://perspectives.domains#System@7.0
     -- PDRDEPENDENCY
     user WWWUser (mandatory) filledBy (Persons + PerspectivesUsers)
       perspective on User
-        props (FirstName, LastName) verbs (Consult)
+        props (FirstName, LastName) verbs (Consult, SetPropertyValue)
       perspective on ItemsOnClipboard
         only (Create, Fill, Remove, Delete)
         props (Name, TypeName) verbs (Consult)
