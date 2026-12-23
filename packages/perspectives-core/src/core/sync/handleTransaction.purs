@@ -87,6 +87,7 @@ import Perspectives.Sync.Causal (coversClock, stampClock)
 import Perspectives.Sync.ConstructionBaseline (ConstructionBaseline, causallyBefore, inferConstructionBaselines, sameResource, sameSignedContent, selectContextConstruction, selectRoleConstruction)
 import Perspectives.SaveUserData (removeBinding, removeReceivedContextIfUnbound, replaceBinding, scheduleReceivedContextRemoval, scheduleReceivedRoleRemoval, setFirstBinding)
 import Perspectives.SideCar.PhantomTypedNewtypes (ModelUri(..))
+import Perspectives.Sidecar.ToReadable (toReadable)
 import Perspectives.StrippedDelta (addPublicResourceScheme, addResourceSchemes, addSchemeToResourceIdentifier)
 import Perspectives.Sync.SignedDelta (SignedDelta(..))
 import Perspectives.Sync.PropertyHistory (checkpoint, conflictPrecedence, isCheckpoint, isPropertyOperation, propertyHistory, validateCheckpoint)
@@ -593,29 +594,34 @@ provenUnauthorizedPropertyDeltas :: TransactionForPeer -> MonadPerspectivesTrans
 provenUnauthorizedPropertyDeltas (TransactionForPeer { deltas }) = lift $ catMaybes <$> for deltas \(SignedDelta { author, encryptedDelta }) ->
   if isCheckpoint encryptedDelta then pure Nothing
   else case parseIncomingDelta encryptedDelta of
-    Right (RolePropertyEnvelope (RolePropertyDelta { id, property, deltaType, subject, provenance })) -> case propertyDeltaVerbs deltaType of
-      [] -> pure Nothing
-      verbs -> try (maybe (pure false) (refutedPropertyProvenance subject) provenance) >>= case _ of
-        Right true -> pure $ Just $ "author " <> unwrap author <> " as " <> show subject
-          <> " claims an evaluation context whose type cannot hold that subject ("
-          <> show deltaType
-          <> " of "
-          <> unwrap property
-          <> " on "
-          <> unwrap id
-          <> ")"
-        _ -> try (subjectCannotWriteAnyPropertyWith subject verbs) >>= case _ of
-          Right true -> pure $ Just $ "author " <> unwrap author <> " as " <> show subject
-            <> " has no perspective to "
-            <> show verbs
-            <> " any property ("
+    Right (RolePropertyEnvelope (RolePropertyDelta { id, property, deltaType, subject, provenance })) -> do
+      let
+        describe reason = do
+          subjectResult <- try $ toReadable subject
+          propertyResult <- try $ toReadable property
+          let
+            readableSubject = case subjectResult of
+              Right name -> show name
+              Left err -> show subject <> " (readable name unavailable: " <> show err <> ")"
+            readableProperty = case propertyResult of
+              Right name -> unwrap name
+              Left err -> unwrap property <> " (readable name unavailable: " <> show err <> ")"
+          pure $ Just $ "author " <> unwrap author <> " as " <> readableSubject
+            <> reason
+            <> " ("
             <> show deltaType
             <> " of "
-            <> unwrap property
+            <> readableProperty
             <> " on "
             <> unwrap id
             <> ")"
-          _ -> pure Nothing
+      case propertyDeltaVerbs deltaType of
+        [] -> pure Nothing
+        verbs -> try (maybe (pure false) (refutedPropertyProvenance subject) provenance) >>= case _ of
+          Right true -> describe " claims an evaluation context whose type cannot hold that subject"
+          _ -> try (subjectCannotWriteAnyPropertyWith subject verbs) >>= case _ of
+            Right true -> describe $ " has no perspective to " <> show verbs <> " any property"
+            _ -> pure Nothing
     _ -> pure Nothing
 
 -- | The verbs any of which authorizes a property delta type (compare executeRolePropertyDelta_).

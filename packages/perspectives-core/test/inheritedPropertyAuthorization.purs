@@ -29,7 +29,7 @@ import Data.Array (filter, length)
 import Data.Either (Either(..), isLeft)
 import Data.Maybe (Maybe(..))
 import Data.Newtype (over, unwrap)
-import Data.String (Pattern(..), contains)
+import Data.String (Pattern(..), Replacement(..), contains, replaceAll)
 import Data.Tuple (Tuple(..))
 import Data.Foldable (any, for_)
 import Effect (Effect)
@@ -76,7 +76,7 @@ import Perspectives.Representation.TypeIdentifiers (ContextType(..), EnumeratedP
 import Perspectives.Representation.Verbs (PropertyVerb(..))
 import Perspectives.RoleAssignment (filledPointsTo, fillerPointsTo)
 import Perspectives.Sync.SignedDelta (SignedDelta(..))
-import Perspectives.Sync.HandleTransaction (Delta(..), TransactionOutcome(..), executeDeltas, executeRolePropertyDelta, executeTransaction, executeTransactionWithOutcome)
+import Perspectives.Sync.HandleTransaction (Delta(..), TransactionOutcome(..), executeDeltas, executeRolePropertyDelta, executeTransaction, executeTransactionWithOutcome, provenUnauthorizedPropertyDeltas)
 import Perspectives.Sync.Causal (currentCausalEpoch)
 import Perspectives.Sync.VersionedDelta (currentUniverseEpoch)
 import Simple.JSON (writeJSON)
@@ -477,29 +477,63 @@ theSuite = suite "Instance-aware inherited property authorization" do
             assert "The actor's context cannot replace the declaring evaluation context" wrongContext
 
   test "a subject that cannot write any property is quarantined, not retried" $
+    bracket (liftEffect captureLogs) (liftEffect <<< _.restore) \captured ->
+      Verification.withSigningFixture true \key -> do
+        let
+          readableSubject = EnumeratedRoleType $ Binding.model <> "$Context$ReadableSubject"
+          readableProperty = EnumeratedPropertyType $ Binding.model <> "$Context$Visible$ReadableValue"
+        lift do
+          installInheritance
+          changePerspective \(Perspective p) -> Perspective p { propertyVerbs = EM.empty }
+          EnumeratedRole subject <- getEnumeratedRole Binding.userType
+          cacheInDomeinFile Binding.userType $ EnumeratedRole subject { readableName = readableSubject }
+          cacheInDomeinFile readableSubject $ EnumeratedRole subject { id = readableSubject, readableName = readableSubject }
+          EnumeratedProperty property <- getEnumeratedProperty Binding.visibleProperty
+          cacheInDomeinFile Binding.visibleProperty $ EnumeratedProperty property { readableName = readableProperty }
+          cacheInDomeinFile readableProperty $ EnumeratedProperty property { id = readableProperty, readableName = readableProperty }
+        signed <- Verification.signAs Verification.localAuthor
+        let
+          incoming = Verification.transaction [ signed ] $
+            EM.singleton Verification.publicAuthor { key, transportKey: "unused", deltas: [] }
+          hasDetails message =
+            contains (Pattern ("author " <> unwrap Verification.localAuthor)) message
+              && contains (Pattern $ show (ENR readableSubject)) message
+              && contains (Pattern $ unwrap readableProperty) message
+              && contains (Pattern " on visible)") message
+        before <- lift $ getDeltasForResource propertyKey
+        outcome <- executeTransactionWithOutcome incoming
+        after <- lift $ getDeltasForResource propertyKey
+        version <- lift $ getResourceVersion propertyKey
+        values <- lift (Binding.visibleId ##= getProperty Binding.visibleProperty)
+        quarantined <- lift getQuarantinedTransactions
+        logs <- liftEffect captured.read
+        liftAff do
+          assert "A model-deterministic lack of authority must quarantine the transaction" $ case outcome of
+            Quarantined -> true
+            _ -> false
+          assert "The quarantine reason must include the author, readable types and instance" $
+            any (\(QuarantinedTransaction q) -> hasDetails q.reason) quarantined
+          assert "The quarantine warning must include the same readable details" $
+            any (\message -> contains (Pattern "Quarantined transaction") message && hasDetails message) logs
+          equal (map (\(DeltaStoreRecord r) -> r._id) before) (map (\(DeltaStoreRecord r) -> r._id) after)
+          equal 0 version
+          equal [ Value "visible-value" ] values
+
+  test "quarantine diagnostics retain an unknown property identifier" $
     Verification.withSigningFixture true \key -> do
       lift do
         installInheritance
         changePerspective \(Perspective p) -> Perspective p { propertyVerbs = EM.empty }
-      signed <- Verification.signAs Verification.localAuthor
+      let unknownProperty = unwrap Binding.visibleProperty <> "Unknown"
+      signed <- Verification.signAsWith
+        (replaceAll (Pattern $ unwrap Binding.visibleProperty) (Replacement unknownProperty))
+        Verification.localAuthor
       let
         incoming = Verification.transaction [ signed ] $
           EM.singleton Verification.publicAuthor { key, transportKey: "unused", deltas: [] }
-      before <- lift $ getDeltasForResource propertyKey
-      outcome <- executeTransactionWithOutcome incoming
-      after <- lift $ getDeltasForResource propertyKey
-      version <- lift $ getResourceVersion propertyKey
-      values <- lift (Binding.visibleId ##= getProperty Binding.visibleProperty)
-      quarantined <- lift getQuarantinedTransactions
-      liftAff do
-        assert "A model-deterministic lack of authority must quarantine the transaction" $ case outcome of
-          Quarantined -> true
-          _ -> false
-        assert "The quarantine record must attribute the signed author" $
-          any (\(QuarantinedTransaction q) -> contains (Pattern ("author " <> unwrap Verification.localAuthor)) q.reason) quarantined
-        equal (map (\(DeltaStoreRecord r) -> r._id) before) (map (\(DeltaStoreRecord r) -> r._id) after)
-        equal 0 version
-        equal [ Value "visible-value" ] values
+      reasons <- provenUnauthorizedPropertyDeltas incoming
+      liftAff $ assert "An unavailable readable name must not prevent quarantine or hide the property identifier" $
+        any (contains (Pattern unknownProperty)) reasons
 
   test "finds calculated authority through cyclic containment and rejects stale links" $
     Binding.withFixture Binding.localPeer [] [] do
