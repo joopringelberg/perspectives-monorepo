@@ -166,6 +166,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
         props (FirstName, LastName) verbs (Consult)
       
       perspective on Employees
+        only (Create, Fill, Remove)
         props (FirstName, LastName) verbs (Consult)
       
       perspective on HRmedewerker
@@ -186,31 +187,31 @@ domain model://joopringelberg.nl#Stadskamers@7.0
       
       perspective on Participatieladder
         only (Create, Fill, Remove)
-        props (Trede, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
+        props (Trede, sys:SortedRole$Index) verbs (Consult, SetPropertyValue, RemovePropertyValue)
       
       perspective on RedenNietGestart
         only (Create, Fill, Remove)
-        props (Reden, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
+        props (Reden, sys:SortedRole$Index) verbs (Consult, SetPropertyValue, RemovePropertyValue)
       
       perspective on Woonsituatie
         only (Create, Fill, Remove)
-        props (Dakloosheidsstatus, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
+        props (Dakloosheidsstatus, sys:SortedRole$Index) verbs (Consult, SetPropertyValue, RemovePropertyValue)
       
       perspective on ActivityKind
         only (Create, Fill, Remove)
-        props (Kind, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
+        props (Kind, sys:SortedRole$Index) verbs (Consult, SetPropertyValue, RemovePropertyValue)
       
       perspective on MeldCode
         only (Create, Fill, Remove)
-        props (Code, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
+        props (Code, sys:SortedRole$Index) verbs (Consult, SetPropertyValue, RemovePropertyValue)
       
       perspective on RelatieSoort
         only (Create, Fill, Remove)
-        props (Name, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
+        props (Name, sys:SortedRole$Index) verbs (Consult, SetPropertyValue, RemovePropertyValue)
 
       perspective on Uitstroom
         only (Create, Fill, Remove)
-        props (Name, sys:SortedRole$Index) verbs (Consult, SetPropertyValue)
+        props (Name, sys:SortedRole$Index) verbs (Consult, SetPropertyValue, RemovePropertyValue)
       
       screen 
         who
@@ -295,7 +296,7 @@ domain model://joopringelberg.nl#Stadskamers@7.0
               markdown <### Uitstroom
                         Deze tabel geeft de verschillende manieren waarop iemand uit kan stromen.
                         >
-              table RelatieSoort
+              table Uitstroom
         where
           Kamers
             master
