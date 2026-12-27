@@ -90,6 +90,25 @@ exclusive, non-blocking installation lease, held until the marker is closed;
 tests cover a competing process and release after it is killed. The lock file
 must not be removed while an installation is in use. This only protects
 callers that acquire the lease; it does not yet govern a PDR or sidecar.
+The prototype also journals runtime startup and clean shutdown. Snapshot
+eligibility requires a completed installation and a clean shutdown recorded by
+the same store instance that started the runtime; starting again invalidates
+eligibility before returning. An interrupted runtime remains in the running
+state and cannot be restarted or snapshotted through this prototype.
+Version-1 markers migrate as unclean. An isolated restored marker can be
+marked as requiring reconciliation, which persistently blocks runtime startup;
+there is no method to clear that condition.
+
+These are only host-controlled prerequisites, not proof of a consistent
+snapshot or an implemented restore gate. The host must actually stop and join
+all writers, flush data and close handles before recording a clean shutdown.
+The store is not integrated into PDR startup, IPC, a snapshot operation or a
+restore workflow. A future restore must remain inaccessible in isolated staging
+until its reconciliation marker is committed; merely copying a clean marker
+and opening it normally would not identify it as a restore. Orphan processes,
+non-cooperating writers, recovery after interruption, storage durability and
+peer reconciliation remain unresolved. Do not use the prototype with real
+installations.
 The store is not connected to the UI or runtime; the caller will
 need to establish key and PDR database durability before marking completion.
 This is not a power-loss test, a backup, encrypted storage, or a replacement

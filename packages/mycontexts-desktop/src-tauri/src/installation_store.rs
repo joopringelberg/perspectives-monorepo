@@ -7,7 +7,7 @@ use std::{
 };
 
 const APPLICATION_ID: i64 = 0x4d435458;
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallationPhase {
@@ -30,6 +30,9 @@ pub enum StoreError {
     InvalidStore,
     IdentityMismatch,
     AlreadyOpen,
+    InvalidLifecycle,
+    SnapshotNotReady,
+    ReconciliationRequired,
 }
 
 impl std::fmt::Display for StoreError {
@@ -41,6 +44,15 @@ impl std::fmt::Display for StoreError {
             Self::InvalidStore => f.write_str("Invalid or incompatible installation store"),
             Self::IdentityMismatch => f.write_str("Installation identity does not match"),
             Self::AlreadyOpen => f.write_str("Installation is already open by another process"),
+            Self::InvalidLifecycle => {
+                f.write_str("Invalid installation runtime lifecycle transition")
+            }
+            Self::SnapshotNotReady => {
+                f.write_str("Installation is not ready for an offline snapshot")
+            }
+            Self::ReconciliationRequired => {
+                f.write_str("Restored installation requires reconciliation before writing")
+            }
         }
     }
 }
@@ -62,9 +74,22 @@ impl From<rusqlite::Error> for StoreError {
 pub struct InstallationStore {
     connection: Connection,
     _lease: InstallationLease,
+    runtime_started: bool,
 }
 
 struct InstallationLease(fs::File);
+
+#[derive(Debug, PartialEq, Eq)]
+enum RuntimeState {
+    Unclean,
+    Running,
+    Clean,
+}
+
+struct Lifecycle {
+    runtime: RuntimeState,
+    reconciliation_required: bool,
+}
 
 impl Drop for InstallationLease {
     fn drop(&mut self) {
@@ -103,7 +128,13 @@ impl InstallationStore {
                  user_id TEXT NOT NULL,
                  device_name TEXT NOT NULL,
                  phase TEXT NOT NULL CHECK (phase IN ('installing', 'complete'))
-             );"
+             );
+             CREATE TABLE lifecycle (
+                 singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                 runtime TEXT NOT NULL CHECK (runtime IN ('unclean', 'running', 'clean')),
+                 reconciliation_required INTEGER NOT NULL CHECK (reconciliation_required IN (0, 1))
+             );
+             INSERT INTO lifecycle VALUES (1, 'unclean', 0);"
         ))?;
         transaction.execute(
             "INSERT INTO installation VALUES (1, ?1, ?2, 'installing')",
@@ -114,6 +145,7 @@ impl InstallationStore {
         Ok(Self {
             connection,
             _lease: lease,
+            runtime_started: false,
         })
     }
 
@@ -127,14 +159,29 @@ impl InstallationStore {
         let application_id: i64 =
             connection.pragma_query_value(None, "application_id", |r| r.get(0))?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if application_id != APPLICATION_ID || version != SCHEMA_VERSION {
+        if application_id != APPLICATION_ID || !(1..=SCHEMA_VERSION).contains(&version) {
             return Err(StoreError::InvalidStore);
         }
-        let store = Self {
+        let mut store = Self {
             connection,
             _lease: lease,
+            runtime_started: false,
         };
         store.read()?;
+        if version == 1 {
+            let transaction = store.connection.transaction()?;
+            transaction.execute_batch(
+                "CREATE TABLE lifecycle (
+                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                    runtime TEXT NOT NULL CHECK (runtime IN ('unclean', 'running', 'clean')),
+                    reconciliation_required INTEGER NOT NULL CHECK (reconciliation_required IN (0, 1))
+                 );
+                 INSERT INTO lifecycle VALUES (1, 'unclean', 0);
+                 PRAGMA user_version = 2;",
+            )?;
+            transaction.commit()?;
+        }
+        store.lifecycle()?;
         Ok(store)
     }
 
@@ -205,6 +252,100 @@ impl InstallationStore {
         transaction.commit()?;
         Ok(())
     }
+
+    fn lifecycle(&self) -> Result<Lifecycle, StoreError> {
+        let row: Option<(String, i64)> = self
+            .connection
+            .query_row(
+                "SELECT runtime, reconciliation_required FROM lifecycle WHERE singleton = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let (runtime, reconciliation_required) = row.ok_or(StoreError::InvalidStore)?;
+        Ok(Lifecycle {
+            runtime: match runtime.as_str() {
+                "unclean" => RuntimeState::Unclean,
+                "running" => RuntimeState::Running,
+                "clean" => RuntimeState::Clean,
+                _ => return Err(StoreError::InvalidStore),
+            },
+            reconciliation_required: match reconciliation_required {
+                0 => false,
+                1 => true,
+                _ => return Err(StoreError::InvalidStore),
+            },
+        })
+    }
+
+    /// Record this before starting any installation writer.
+    pub fn start_runtime(&mut self) -> Result<(), StoreError> {
+        if self.runtime_started || self.read()?.phase != InstallationPhase::Complete {
+            return Err(StoreError::InvalidLifecycle);
+        }
+        let lifecycle = self.lifecycle()?;
+        if lifecycle.reconciliation_required {
+            return Err(StoreError::ReconciliationRequired);
+        }
+        if lifecycle.runtime == RuntimeState::Running {
+            return Err(StoreError::InvalidLifecycle);
+        }
+        let changed = self.connection.execute(
+            "UPDATE lifecycle SET runtime = 'running' WHERE singleton = 1 AND reconciliation_required = 0",
+            [],
+        )?;
+        if changed != 1 {
+            return Err(StoreError::InvalidStore);
+        }
+        self.runtime_started = true;
+        Ok(())
+    }
+
+    /// Call only after all writers have stopped, dirty data is flushed, and handles are closed.
+    pub fn record_clean_shutdown(&mut self) -> Result<(), StoreError> {
+        if !self.runtime_started {
+            return Err(StoreError::InvalidLifecycle);
+        }
+        let changed = self.connection.execute(
+            "UPDATE lifecycle SET runtime = 'clean' WHERE singleton = 1",
+            [],
+        )?;
+        if changed != 1 {
+            return Err(StoreError::InvalidStore);
+        }
+        self.runtime_started = false;
+        Ok(())
+    }
+
+    /// Mark an isolated restored profile before exposing it to any writer.
+    pub fn require_reconciliation(&mut self) -> Result<(), StoreError> {
+        if self.runtime_started {
+            return Err(StoreError::InvalidLifecycle);
+        }
+        let changed = self.connection.execute(
+            "UPDATE lifecycle SET runtime = 'unclean', reconciliation_required = 1 WHERE singleton = 1",
+            [],
+        )?;
+        if changed != 1 {
+            return Err(StoreError::InvalidStore);
+        }
+        Ok(())
+    }
+
+    /// This journal check is necessary but not sufficient for a consistent snapshot.
+    pub fn ensure_snapshot_ready(&self) -> Result<(), StoreError> {
+        let lifecycle = self.lifecycle()?;
+        if lifecycle.reconciliation_required {
+            return Err(StoreError::ReconciliationRequired);
+        }
+        if self.runtime_started
+            || self.read()?.phase != InstallationPhase::Complete
+            || lifecycle.runtime != RuntimeState::Clean
+        {
+            return Err(StoreError::SnapshotNotReady);
+        }
+        Ok(())
+    }
 }
 
 fn validate_identity(user_id: &str, device_name: &str) -> Result<(), StoreError> {
@@ -272,7 +413,9 @@ fn check_header(path: &Path) -> Result<(), StoreError> {
     let mut header = [0_u8; 100];
     file.read_exact(&mut header)?;
     if &header[..16] != b"SQLite format 3\0"
-        || i64::from(u32::from_be_bytes(header[60..64].try_into().unwrap())) != SCHEMA_VERSION
+        || !(1..=SCHEMA_VERSION).contains(&i64::from(u32::from_be_bytes(
+            header[60..64].try_into().unwrap(),
+        )))
         || i64::from(u32::from_be_bytes(header[68..72].try_into().unwrap())) != APPLICATION_ID
     {
         return Err(StoreError::InvalidStore);
@@ -337,6 +480,148 @@ mod tests {
                 .phase,
             InstallationPhase::Complete
         );
+    }
+
+    #[test]
+    fn snapshot_eligibility_requires_a_clean_shutdown_in_this_session() {
+        let dir = private_tempdir();
+        let path = dir.path().join("installation.sqlite");
+        let mut store = InstallationStore::create(&path, "user", "device").unwrap();
+        assert!(matches!(
+            store.start_runtime(),
+            Err(StoreError::InvalidLifecycle)
+        ));
+        store.mark_complete("user", "device").unwrap();
+        assert!(matches!(
+            store.ensure_snapshot_ready(),
+            Err(StoreError::SnapshotNotReady)
+        ));
+        assert!(matches!(
+            store.record_clean_shutdown(),
+            Err(StoreError::InvalidLifecycle)
+        ));
+        store.start_runtime().unwrap();
+        assert!(matches!(
+            store.ensure_snapshot_ready(),
+            Err(StoreError::SnapshotNotReady)
+        ));
+        assert!(matches!(
+            store.require_reconciliation(),
+            Err(StoreError::InvalidLifecycle)
+        ));
+        store.record_clean_shutdown().unwrap();
+        store.ensure_snapshot_ready().unwrap();
+        drop(store);
+
+        let mut store = InstallationStore::open(&path).unwrap();
+        store.ensure_snapshot_ready().unwrap();
+        store.start_runtime().unwrap();
+        drop(store);
+        let mut store = InstallationStore::open(&path).unwrap();
+        assert!(matches!(
+            store.ensure_snapshot_ready(),
+            Err(StoreError::SnapshotNotReady)
+        ));
+        assert!(matches!(
+            store.record_clean_shutdown(),
+            Err(StoreError::InvalidLifecycle)
+        ));
+        assert!(matches!(
+            store.start_runtime(),
+            Err(StoreError::InvalidLifecycle)
+        ));
+    }
+
+    #[test]
+    fn restored_marker_blocks_writers_across_reopen_without_changing_source() {
+        let source = private_tempdir();
+        let target = private_tempdir();
+        let source_path = source.path().join("installation.sqlite");
+        let target_path = target.path().join("installation.sqlite");
+        let mut original = InstallationStore::create(&source_path, "user", "device").unwrap();
+        original.mark_complete("user", "device").unwrap();
+        original.start_runtime().unwrap();
+        original.record_clean_shutdown().unwrap();
+        fs::copy(&source_path, &target_path).unwrap();
+        let mut restored = InstallationStore::open(&target_path).unwrap();
+        restored.require_reconciliation().unwrap();
+        assert!(matches!(
+            restored.start_runtime(),
+            Err(StoreError::ReconciliationRequired)
+        ));
+        assert!(matches!(
+            restored.ensure_snapshot_ready(),
+            Err(StoreError::ReconciliationRequired)
+        ));
+        drop(restored);
+        let mut restored = InstallationStore::open(&target_path).unwrap();
+        assert!(matches!(
+            restored.start_runtime(),
+            Err(StoreError::ReconciliationRequired)
+        ));
+        original.ensure_snapshot_ready().unwrap();
+    }
+
+    #[test]
+    fn legacy_store_migration_never_infers_a_clean_shutdown() {
+        let dir = private_tempdir();
+        let path = dir.path().join("installation.sqlite");
+        let mut store = InstallationStore::create(&path, "user", "device").unwrap();
+        store.mark_complete("user", "device").unwrap();
+        store
+            .connection
+            .execute_batch("DROP TABLE lifecycle; PRAGMA user_version = 1;")
+            .unwrap();
+        drop(store);
+        let store = InstallationStore::open(&path).unwrap();
+        assert!(matches!(
+            store.ensure_snapshot_ready(),
+            Err(StoreError::SnapshotNotReady)
+        ));
+        assert_eq!(store.lifecycle().unwrap().runtime, RuntimeState::Unclean);
+        drop(store);
+        assert!(InstallationStore::open(&path).is_ok());
+    }
+
+    #[test]
+    fn failed_lifecycle_writes_do_not_authorize_start_or_clean_shutdown() {
+        let dir = private_tempdir();
+        let path = dir.path().join("installation.sqlite");
+        let mut store = InstallationStore::create(&path, "user", "device").unwrap();
+        store.mark_complete("user", "device").unwrap();
+        store
+            .connection
+            .execute_batch(
+                "CREATE TEMP TRIGGER reject_lifecycle BEFORE UPDATE ON lifecycle
+                 BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+            )
+            .unwrap();
+        assert!(matches!(
+            store.start_runtime(),
+            Err(StoreError::Database(_))
+        ));
+        assert!(matches!(
+            store.record_clean_shutdown(),
+            Err(StoreError::InvalidLifecycle)
+        ));
+        store
+            .connection
+            .execute_batch("DROP TRIGGER reject_lifecycle;")
+            .unwrap();
+        store.start_runtime().unwrap();
+        store
+            .connection
+            .execute("DELETE FROM lifecycle", [])
+            .unwrap();
+        assert!(matches!(
+            store.record_clean_shutdown(),
+            Err(StoreError::InvalidStore)
+        ));
+        drop(store);
+        assert!(matches!(
+            InstallationStore::open(&path),
+            Err(StoreError::InvalidStore)
+        ));
     }
 
     #[test]
@@ -422,7 +707,10 @@ mod tests {
     fn lease_process_helper() {
         use std::io::Write;
         let path = std::env::var_os("MYCONTEXTS_TEST_LEASE_PATH").expect("test path");
-        let _store = InstallationStore::open(Path::new(&path)).unwrap();
+        let mut store = InstallationStore::open(Path::new(&path)).unwrap();
+        if std::env::var_os("MYCONTEXTS_TEST_START_RUNTIME").is_some() {
+            store.start_runtime().unwrap();
+        }
         println!("installation lease acquired");
         std::io::stdout().flush().unwrap();
         std::thread::sleep(Duration::from_secs(30));
@@ -436,7 +724,9 @@ mod tests {
         };
         let dir = private_tempdir();
         let path = dir.path().join("installation.sqlite");
-        drop(InstallationStore::create(&path, "user", "device").unwrap());
+        let mut store = InstallationStore::create(&path, "user", "device").unwrap();
+        store.mark_complete("user", "device").unwrap();
+        drop(store);
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -445,6 +735,7 @@ mod tests {
                 "--nocapture",
             ])
             .env("MYCONTEXTS_TEST_LEASE_PATH", &path)
+            .env("MYCONTEXTS_TEST_START_RUNTIME", "1")
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
@@ -467,14 +758,16 @@ mod tests {
         ));
         child.kill().unwrap();
         child.wait().unwrap();
-        assert_eq!(
-            InstallationStore::open(&path)
-                .unwrap()
-                .read()
-                .unwrap()
-                .user_id,
-            "user"
-        );
+        let mut reopened = InstallationStore::open(&path).unwrap();
+        assert_eq!(reopened.read().unwrap().user_id, "user");
+        assert!(matches!(
+            reopened.ensure_snapshot_ready(),
+            Err(StoreError::SnapshotNotReady)
+        ));
+        assert!(matches!(
+            reopened.start_runtime(),
+            Err(StoreError::InvalidLifecycle)
+        ));
     }
 
     #[cfg(target_os = "macos")]

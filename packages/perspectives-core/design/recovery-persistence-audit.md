@@ -161,7 +161,13 @@ inventory and publish a checkpoint. Crash recovery and durable shutdown
 evidence, non-cooperating writers, storage flush guarantees, and secure key
 capture remain to be designed and tested. An unexpected process exit or
 acquiring the existing diagnostic lease alone does not establish this boundary.
-No such snapshot mechanism is implemented yet.
+The desktop installation-store prototype now records runtime-start and
+clean-shutdown states and refuses snapshot eligibility after interruption.
+It can also persistently mark a restored installation as requiring
+reconciliation. Neither mechanism is connected to the PDR, its processes,
+backup or restore; a copied clean marker is not automatically recognized as
+a restore. See the [desktop prototype](../../mycontexts-desktop/README.md#installation-state-prototype).
+No snapshot mechanism is implemented yet.
 
 The synthetic counter test in [`causalSync.purs`](../test/causalSync.purs)
 models rollback of a role clock and resource version after later writes. Without
@@ -171,6 +177,17 @@ repeats. This characterizes the local hazard, not a complete restore or peer
 convergence test. Restored installations must remain unable to write until a
 reconciliation protocol covers both counters, pending/outbox state and peers
 that observed later writes. A strict resource flush alone is not that protocol.
+
+One conservative protocol to investigate would first fence the original writer
+using an authority outside the restored checkpoint, then reconcile the restored
+state with a durable, authoritative record of later writes and delivery state.
+The record would need to cover every relevant resource and causal actor, not
+just peers currently online or history that may have been pruned. Merely
+raising counters to observed maxima does not reconstruct missing effects or
+settle outstanding messages. Before releasing the write block, validation must
+show that no old writer can resume, required history and effects are applied,
+outbox and pending transactions are resolved, and future counter allocations
+cannot roll back. Such an authority and protocol do not currently exist.
 
 Additional recovery domains:
 
