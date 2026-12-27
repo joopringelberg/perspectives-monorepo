@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "sidecar-diagnostic",
+  "description": "Permissions for the disposable sidecar diagnostic windows",
+  "windows": ["sidecar-a", "sidecar-b"],
+  "permissions": ["core:default"]
+}

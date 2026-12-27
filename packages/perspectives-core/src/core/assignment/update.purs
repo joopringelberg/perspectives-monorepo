@@ -552,7 +552,7 @@ saveFile r property arrayBuf mimeType fileName = do
         , database: dbLoc
         , roleFileName: documentName
         }
-      Right rec -> pure $ writePerspectivesFile $ rec { fileName = fromMaybe rec.fileName fileName, database = dbLoc, roleFileName = documentName }
+      Right rec -> pure $ writePerspectivesFile $ rec { fileName = fromMaybe rec.fileName fileName, propertyType = replacementProperty, mimeType = mimeType, database = dbLoc, roleFileName = documentName }
   case parsePerspectivesFile usedVal of
     Left e -> throwError $ error ("Could not parse '" <> usedVal <> "' trying to save file:" <> show e)
     Right rec -> do

@@ -106,7 +106,7 @@ export const PDRproxy: Promise<PerspectivesProxy> = new Promise(
 
 // sharedWorkerUrl and sharedWorkerName allow a separately built page (such as the standalone ARC editor) to connect
 // to the very same SharedWorker as MyContexts. A SharedWorker is identified by its script URL, its name and the origin.
-type Options = { pageHostingPDRPort?: (pdr: any) => MessagePort; sharedWorkerUrl?: string | URL; sharedWorkerName?: string; traceTimings?: boolean };
+type Options = { pageHostingPDRPort?: (pdr: any) => MessagePort; messagePort?: MessagePort; sharedWorkerUrl?: string | URL; sharedWorkerName?: string; traceTimings?: boolean };
 
 // The name MyContexts uses for its SharedWorker. Changes with every MyContexts build.
 export const PDR_SHARED_WORKER_NAME = `pdr-${__MYCONTEXTS_VERSION__}-${__BUILD_ID__}`;
@@ -137,7 +137,7 @@ export function getSharedWorkerConnection(): SharedWorkerConnection | undefined 
   return sharedWorkerConnection;
 }
 
-export function configurePDRproxy(channeltype: "internalChannel" | "sharedWorkerChannel" | "hostPageChannel", options: Options): void 
+export function configurePDRproxy(channeltype: "internalChannel" | "sharedWorkerChannel" | "hostPageChannel" | "messagePortChannel", options: Options): void
 {
   let sharedWorkerChannel, sharedWorker;
   const cursor = new Cursor();
@@ -171,6 +171,17 @@ export function configurePDRproxy(channeltype: "internalChannel" | "sharedWorker
         }
         pdrProxyResolver(instance);
       });
+      break;
+    }
+    case "messagePortChannel": {
+      if (!options.messagePort) throw new Error("A MessagePort is required for messagePortChannel");
+      sharedWorkerChannel = new SharedWorkerChannel(options.messagePort, cursor, options.traceTimings);
+      sharedWorkerChannelResolver(sharedWorkerChannel);
+      const instance = new PerspectivesProxy(sharedWorkerChannel, cursor);
+      if (typeof window !== "undefined") {
+        (window as any).pdr = instance;
+      }
+      pdrProxyResolver(instance);
       break;
     }
   }
@@ -465,6 +476,14 @@ type UserChoicePayload = {
 //// This code will be executed by the client!
 //// The SharedWorkerChannel is a proxy for the ServiceWorker for the client.
 ////////////////////////////////////////////////////////////////////////////////
+
+const CHANNEL_WIDTH = 1000000;
+const MAX_CORRELATION_ID = 2147483647;
+
+function isValidChannelId(channelId: number): boolean {
+  return Number.isInteger(channelId) && channelId >= CHANNEL_WIDTH &&
+    channelId % CHANNEL_WIDTH === 0 && channelId + CHANNEL_WIDTH - 1 <= MAX_CORRELATION_ID;
+}
 
 class SharedWorkerChannel
 {
@@ -808,6 +827,12 @@ class SharedWorkerChannel
     return this.channelId.then(
       function( channelId )
       {
+          if (!isValidChannelId(channelId)) {
+            throw new Error("Invalid PDR channel identifier.");
+          }
+          if (proxy.requestId >= CHANNEL_WIDTH - 1) {
+            throw new Error("PDR channel identifier space exhausted; reconnect this client.");
+          }
           proxy.requestId = proxy.requestId + 1;
           return proxy.requestId + channelId;
       }
@@ -818,7 +843,17 @@ class SharedWorkerChannel
   send ( req : RequestRecord ) : Promise<Unsubscriber>
   {
     const proxy = this;
-    return this.nextRequestId().then(
+    const requestedId = req.corrId;
+    const requestId = requestedId !== undefined && requestedId !== 0
+      ? this.channelId.then(channelId => {
+          if (!isValidChannelId(channelId) || !Number.isInteger(requestedId) ||
+              requestedId < channelId || requestedId >= channelId + CHANNEL_WIDTH) {
+            throw new Error("Request correlation identifier does not belong to this PDR channel.");
+          }
+          return requestedId;
+        })
+      : this.nextRequestId();
+    return requestId.then(
       function( reqId )
       {
         const setter = req.reactStateSetter;

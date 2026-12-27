@@ -11,7 +11,7 @@ import { SaveKeyPair } from './saveKeypair.js';
 import {i18next} from 'perspectives-react';
 import { SharedWorkerChannelPromise as PDRHandler, PouchdbUser, RuntimeOptions } from 'perspectives-proxy';
 import { constructPouchdbUser, getInstallationData } from './installationData.js';
-import { startPDR } from './startPDR.js';
+import { startPDR, waitForStandalonePDR } from './startPDR.js';
 import { Button, Container, Row } from 'react-bootstrap';
 import WWWComponent from './www.js';
 import { getInstalledVersion, runUpgrade, setMyContextsVersion, toWWW } from './dataUpgrade.js';
@@ -27,6 +27,8 @@ interface AppState {
   installationResult: InstallationResult,
   wwwComponentReady: boolean,
   updateAvailable: boolean,
+  pdrStartupError: boolean,
+  pdrReady: boolean,
 }
 
 export default class App extends Component<Record<string, never>, AppState>
@@ -40,7 +42,11 @@ export default class App extends Component<Record<string, never>, AppState>
       , installationResult: { type: 'NoKeyPairData', perspectivesUserId: 'newuser' }
       , wwwComponentReady: false
       , updateAvailable: false
+      , pdrStartupError: false
+      , pdrReady: window.__MYCONTEXTS_HOST__ !== "standalone"
       };
+
+    if (window.__MYCONTEXTS_HOST__ === "standalone") return;
     
     // ONLY listen for update notifications, don't check for updates
     if ('serviceWorker' in navigator) {
@@ -55,10 +61,20 @@ export default class App extends Component<Record<string, never>, AppState>
       });
     }
     
-    this.runDataUpgrades().then( () => startPDR());
+    this.runDataUpgrades().then(async () => {
+      startPDR();
+      if (window.__MYCONTEXTS_HOST__ === "standalone") {
+        await waitForStandalonePDR();
+        this.setState({ pdrReady: true });
+      }
+    }).catch(error => {
+      console.error("Could not start the Perspectives runtime:", error);
+      this.setState({ pdrStartupError: true });
+    });
   }
 
   componentDidMount(): void {
+    if (window.__MYCONTEXTS_HOST__ === "standalone") return;
     const params = new URLSearchParams(document.location.search.substring(1));
     if (params.get("reinstall") != undefined)
     {
@@ -220,6 +236,19 @@ export default class App extends Component<Record<string, never>, AppState>
   render()
   {
     const component = this;
+    if (window.__MYCONTEXTS_HOST__ === "standalone") {
+      return <Container role="alert">
+        <h2>{i18next.t("desktopUnavailable_title", { ns: "mycontexts" })}</h2>
+        <p>{i18next.t("desktopUnavailable_message", { ns: "mycontexts" })}</p>
+      </Container>;
+    }
+    if (this.state.pdrStartupError) {
+      return <Container role="alert">
+        <h2>{i18next.t("runtimeStartError_title", { ns: "mycontexts" })}</h2>
+        <p>{i18next.t("runtimeStartError_message", { ns: "mycontexts" })}</p>
+      </Container>;
+    }
+    if (!this.state.pdrReady) return <LoadingScreen />;
     const updateNotification = <UpdateNotification
               show={component.state.updateAvailable} 
               onUpdate={() => component.handleUpdate()} 

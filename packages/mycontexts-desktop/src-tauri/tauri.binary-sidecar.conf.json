@@ -1,0 +1,22 @@
+{
+  "productName": "MyContexts Binary Sidecar Diagnostic",
+  "identifier": "domains.perspectives.mycontexts.binary-sidecar-diagnostic",
+  "build": {
+    "frontendDist": "../dist/diagnostics",
+    "beforeBuildCommand": "pnpm run build:diagnostic-assets"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "binary-sidecar-probe",
+        "create": false,
+        "title": "Binary sidecar IPC diagnostic",
+        "url": "probe/binary.html",
+        "width": 650,
+        "height": 300
+      }
+    ]
+  },
+  "bundle": { "active": true }
+}

@@ -1,0 +1,31 @@
+[package]
+name = "mycontexts-desktop-spike"
+version = "0.1.0"
+description = "Experimental MyContexts desktop shell"
+license = "GPL-3.0-or-later"
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+name = "mycontexts_desktop_spike"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.5.3", features = [] }
+
+[dependencies]
+serde_json = "1"
+tauri = { version = "2.13.1", features = [] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rusqlite = { version = "0.38", features = ["bundled"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+base64 = "0.22"
+security-framework = "3.5"
+
+[dev-dependencies]
+tempfile = "3"
+tauri = { version = "2.13.1", features = ["test"] }

@@ -1,0 +1,19 @@
+{
+  "productName": "MyContexts Network Control Diagnostic",
+  "identifier": "domains.perspectives.mycontexts.network-control-diagnostic",
+  "build": {
+    "frontendDist": "../dist/diagnostics",
+    "beforeBuildCommand": "pnpm run build:diagnostic-assets"
+  },
+  "app": {
+    "windows": [{
+      "label": "network-probe",
+      "create": false,
+      "title": "Network control diagnostic",
+      "url": "probe/network.html",
+      "width": 900,
+      "height": 700
+    }]
+  },
+  "bundle": { "active": true }
+}

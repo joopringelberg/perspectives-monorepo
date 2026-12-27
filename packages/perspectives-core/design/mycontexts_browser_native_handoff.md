@@ -2,6 +2,144 @@
 
 **Status:** recommended design and staged implementation plan. The platform choices below are Capacitor for mobile and Tauri for desktop, subject to the stated proof-of-concept gates. **Prepared:** 2026-10-28.
 
+## Desktop feasibility update — 2026-12-25
+
+The desktop-first Tauri spike retains the SharedWorker and does not use the
+browser-only pageworker fallback. In an isolated macOS 26.6.2 guest, the
+embedded `tauri:` WebView could open IndexedDB, but its SharedWorker had a
+`null` origin: IndexedDB, PouchDB and a synthetic Blob read failed there. A
+separate loopback-HTTP origin control let the SharedWorker use IndexedDB and
+PouchDB, retain synthetic markers across an app-process restart, and decode
+captured public model bundles and manifests through the browser PDR.
+
+This identifies a desktop hosting gate, not a production solution. A loopback
+origin needs a secure endpoint-ownership and stable-origin design; storage
+isolation, crash durability, recovery, installation and other platforms remain
+unproven. See the [desktop spike results](../../mycontexts-desktop/README.md)
+before choosing a runtime host or storage adapter.
+
+An additional Node-sidecar diagnostic runs the existing PDR request handler in
+a child process with two simulated clients and exercises the actual proxy over
+a MessagePort. In a disposable macOS guest, a two-window Tauri pipe bridge
+gave the windows distinct channel IDs and each received its own status
+response. An initial broadcast-routing defect was corrected; this manual check
+does not establish the complete IPC isolation or subscription contract. A Node-only
+database factory selects diagnostic filesystem-backed PouchDB; synthetic
+documents, attachments, views and replication were exercised across a child
+restart, including a write and read through the compiled PureScript persistence API.
+This is not yet an installation: the PDR is not started, the diagnostic
+key-value adapter accepts synthetic strings only, and the complete
+proxy/subscription contract, real key persistence and native lifecycle are not
+validated. See the
+[diagnostic instructions and limits](../../mycontexts-desktop/README.md#disposable-node-sidecar-diagnostic).
+The Node runtime now exposes a one-time key-value provider selection seam;
+the sidecar uses a synthetic-only provider, not a platform key store. On the
+development macOS host, a separate Node process sandbox test blocked tested
+non-allowlisted TCP, HTTP, XHR, WebSocket and redirect traffic while allowing
+a loopback fixture endpoint. The compiled Node PDR also validated captured
+model bundles and manifests through that endpoint under the sandbox. This is
+not an installation or a complete network-isolation proof. The diagnostic
+Tauri sidecar launcher now uses a deny-all outbound policy, but no production
+network gateway exists.
+
+An isolated macOS Keychain and account-bound private-pipe prototype now
+provisions synthetic signing and transport keys as one write-once bundle and
+reloads them into a second Node process as non-extractable CryptoKeys. It is
+exercises the Node PDR key-value seam with a test-only metadata store; it is
+not yet connected to installation, a running PDR or the Tauri launcher.
+The Node sandbox probe also tested UDP and a Unix-domain socket against local
+listeners, with unrestricted controls; both tested routes were blocked on the
+development host. These observations do not establish comprehensive isolation.
+See the [desktop prototype](../../mycontexts-desktop/README.md#experimental-protected-identity-storage)
+for the remaining gates.
+
+The standalone MyContexts UI is explicitly blocked until these gates are met.
+An unintegrated SQLite installation marker records an installing or complete
+phase and survives a tested process interruption; it does not store runtime
+databases, credentials or backups. The diagnostic validates ownership of
+client channel and correlation IDs, but production IPC still needs binary
+attachment integration, subscription cleanup on disconnect and process
+lifecycle handling. An isolated framed-stream test transferred a synthetic
+32 MiB-plus payload through a Node child without JSON. A disposable macOS VM
+diagnostic also verified 33,554,449 synthetic bytes in sequential raw chunks
+through webview, native host and a separate Node echo child. It did not use
+PDR file operations, and guest-side checksums of the staged artifacts were not
+verified. Android requires an alternative to Tauri raw request bodies. The shared proxy now
+rejects cross-channel and out-of-range correlation IDs, and unsubscribe
+retains the original ID; range exhaustion fails explicitly rather than
+misrouting.
+
+The Node diagnostic separately writes and reopens empty and 33,554,449-byte
+synthetic attachments via the compiled PDR persistence API, checking bytes,
+revision and MIME metadata. It passes whole ArrayBuffers over Node IPC and does
+not exercise the role-level file API, peer synchronization or a webview.
+The existing frontend also reads the entire file into an ArrayBuffer. Separate
+model-backed tests now exercise the role-level `SaveFile` transaction and
+`GetFile` API, including selected filenames, replacement MIME types and stored
+bytes. These tests do not exercise desktop IPC or peer synchronization.
+Same-role aspect replacements now use the replacing property for file lookup
+and update the stored metadata accordingly. Cross-role files still need
+compatibility work: saving uses the requested role for the attachment while
+metadata uses the property-bearing role. Legacy metadata does not identify the
+requested role, so multiple possible old locations cannot reliably be ordered
+or selected as the latest file. Retrieval through a different role retains its
+previous behavior; a migration must not silently choose potentially stale bytes.
+Incoming non-public `UploadFile` deltas do not transfer the file bytes, so these
+tests also do not demonstrate peer file delivery.
+
+## Remaining work for a production desktop release
+
+The standalone shell remains blocked and must not be used with real
+installations. The following work is still required; the diagnostic results
+above are not production implementations.
+
+1. **Local PDR storage:** choose and integrate a supported durable backend;
+   preserve all installation databases, revisions and attachments. Define
+   explicit creation, upgrade and recovery rules, surface I/O failures, and
+   validate crash and power-loss behavior. The diagnostic LevelDB adapter
+   depends on deprecated internals and has unresolved PouchDB error paths.
+2. **Local files:** connect file selection and storage to real desktop PDR
+   operations using bounded transfer. Resolve cross-role attachment placement
+   and ambiguous legacy attachments without silently selecting stale bytes.
+3. **Peer file delivery:** implement transfer and authorization of file bytes,
+   including integrity, retry, resumption, retention and deletion. Current
+   `UploadFile` handling does not establish delivery of private file bytes.
+4. **Durable postboxes:** evaluate and implement PGMQ/PostgreSQL or another
+   transport that meets explicit offline retention and capacity requirements.
+   Define recipient isolation, authorization, retries, deduplication,
+   acknowledgement after durable handling, monitoring, and RabbitMQ
+   coexistence and migration.
+5. **Large transactions and files:** define the boundary between postbox
+   messages and object storage, coordinate file availability with transaction
+   processing, and test interrupted transfers and constrained memory.
+6. **Backup and recovery:** capture a consistent, independently protected
+   installation backup including databases, files and keys. Validate isolated
+   restore, prevent concurrent writers, and resolve restored-writer causal and
+   resource-counter reuse before allowing writes.
+7. **Production runtime and IPC:** start and supervise the real PDR sidecar;
+   implement the proxy contract, window ownership, subscription cleanup,
+   bounded binary transfers, cancellation and crash handling.
+8. **Installation and keys:** integrate durable installation metadata,
+   protected credentials and identity keys, provisioning and recovery.
+   Browser migration must account for non-extractable keys.
+9. **Isolation and networking:** replace the diagnostic deny-all network
+   policy with a usable, restricted gateway, and validate webview capabilities
+   and process boundaries on each supported platform.
+10. **Lifecycle and release:** handle sleep, shutdown, restart, upgrades and
+    rollback; package and sign the application and its sidecar; define the
+    supported desktop operating systems.
+11. **End-to-end validation and operations:** test real installation and
+    migration, low disk space, interrupted writes, long offline periods,
+    large dossiers, recovery and peer convergence. Expose delivery, storage
+    and backup failures, and establish server retention and monitoring.
+
+Mobile lifecycle, push and platform validation remain follow-on work, not a
+desktop-release prerequisite. Replacing RabbitMQ is not intrinsically required
+for desktop packaging, but the selected postbox must meet offline-retention
+requirements. See the [recovery audit](recovery-persistence-audit.md), the
+[messaging handoff](mycontexts_messaging_supabase_handoff.md), and the
+[desktop diagnostic](../../mycontexts-desktop/README.md).
+
 ## Current architecture
 
 MyContexts is a local-first distributed application. Its PureScript Perspectives Distributed Runtime (`perspectives-core`) runs in a browser **SharedWorker**, used by multiple tabs/pages via `perspectives-proxy` and the React UI (`perspectives-react`). Local state is stored in **PouchDB on IndexedDB**. Peers exchange deltas over **RabbitMQ/STOMP via WSS**. A prior Electron packaging approach existed. The browser application has PWA capabilities. The objective is to retain a largely shared application/runtime while making it installable and functional on desktop and mobile, including reliable offline messaging and as much background synchronization as OS policies allow.

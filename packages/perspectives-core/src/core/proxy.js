@@ -86,7 +86,7 @@ class InternalChannel
   send ( req )
   {
     // Create a correlation identifier and store it in the request.
-    if ( !req.corrId )
+    if ( req.corrId == null )
     {
       req.corrId = this.nextRequestId();
     }
@@ -110,7 +110,7 @@ class InternalChannel
   unsubscribe(req)
   {
     this.send(
-      {request: "Unsubscribe", subject: req.subject, predicate: req.predicate, setterId: req.setterId}
+      {request: "Unsubscribe", subject: req.subject, predicate: req.predicate, corrId: req.corrId}
     );
   }
 

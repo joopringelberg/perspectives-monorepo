@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Network isolation diagnostic</title>
+    <script type="module" src="./network.js"></script>
+  </head>
+  <body>
+    <h1>Network isolation diagnostic</h1>
+    <p id="network-description">These probes contact only two temporary servers on this computer. No account is created.</p>
+    <p id="network-mode">One endpoint is allowlisted by the sandbox; the other is denied. The control app does not apply the sandbox.</p>
+    <h2>Native process TCP</h2>
+    <pre id="native-results">Checking...</pre>
+    <h2>Window</h2>
+    <pre id="window-results">Checking...</pre>
+    <h2>SharedWorker</h2>
+    <pre id="worker-results">Checking...</pre>
+  </body>
+</html>

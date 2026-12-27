@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Offline fixture SharedWorker diagnostic</title>
+    <style>pre { white-space: pre-wrap; overflow-wrap: anywhere; }</style>
+    <script type="module" src="./fixture.js"></script>
+  </head>
+  <body>
+    <h1>Offline fixture SharedWorker diagnostic</h1>
+    <p>Reads public fixtures and writes synthetic storage markers only. No installation or account is created.</p>
+    <h2>WebView IndexedDB</h2>
+    <pre id="page-storage">Checking...</pre>
+    <h2>SharedWorker: normal PDR storage</h2>
+    <pre id="result">Checking...</pre>
+    <h2>SharedWorker: key-value storage disabled for read-only model validation</h2>
+    <pre id="no-keyval-result">Checking...</pre>
+  </body>
+</html>

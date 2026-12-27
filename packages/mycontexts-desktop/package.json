@@ -1,0 +1,33 @@
+{
+  "name": "mycontexts-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev:desktop": "tauri dev",
+    "build:desktop": "tauri build --no-bundle",
+    "build:diagnostic": "tauri build --debug --bundles app --config src-tauri/tauri.diagnostic.conf.json",
+    "build:storage-diagnostic": "tauri build --debug --bundles app --config src-tauri/tauri.storage-isolation.conf.json",
+    "build:storage-collision-diagnostic": "tauri build --debug --bundles app --config src-tauri/tauri.storage-collision.conf.json",
+    "build:network-control": "tauri build --debug --bundles app --config src-tauri/tauri.network-control.conf.json",
+    "build:network-sandbox": "tauri build --debug --bundles app --config src-tauri/tauri.network-sandbox.conf.json",
+    "build:network-guest": "tauri build --debug --bundles app --config src-tauri/tauri.network-guest.conf.json",
+    "build:fixture-guest": "tauri build --debug --bundles app --config src-tauri/tauri.fixture-guest.conf.json",
+    "build:fixture-http-guest": "tauri build --debug --bundles app --config src-tauri/tauri.fixture-http-guest.conf.json",
+    "build:fixture-assets": "pnpm --dir ../perspectives-core exec spago build --offline && pnpm --dir ../perspectives-core exec rollup -c ../mycontexts-desktop/diagnostics/rollup.fixture-browser.config.mjs && vite build --config diagnostics/vite.fixture.config.js",
+    "build:sidecar-diagnostic": "pnpm --dir ../perspectives-core exec spago build --offline && pnpm --dir ../perspectives-core exec rollup -c ../mycontexts-desktop/diagnostics/rollup.sidecar.config.mjs",
+    "build:sidecar-app": "tauri build --debug --bundles app --config src-tauri/tauri.sidecar.conf.json",
+    "build:binary-diagnostic": "tauri build --debug --bundles app --config src-tauri/tauri.binary.conf.json",
+    "build:binary-sidecar-diagnostic": "tauri build --debug --bundles app --config src-tauri/tauri.binary-sidecar.conf.json",
+    "build:diagnostic-assets": "vite build --config diagnostics/vite.config.js"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.9.6",
+    "eventsource": "^2.0.2",
+    "leveldown": "6.1.1",
+    "pouchdb-adapter-http": "9.0.0",
+    "pouchdb-adapter-leveldb-core": "9.0.0",
+    "pouchdb-core": "9.0.0",
+    "pouchdb-mapreduce": "9.0.0",
+    "pouchdb-replication": "9.0.0"
+  }
+}

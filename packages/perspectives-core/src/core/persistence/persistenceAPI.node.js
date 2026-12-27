@@ -20,6 +20,7 @@ import PouchDB from "pouchdb-core";
 import PouchDBMemoryAdapter from "pouchdb-adapter-memory";
 import PouchDBHttpAdapter from "pouchdb-adapter-http";
 import PouchDBMapReduce from "pouchdb-mapreduce";
+import PouchDBReplication from "pouchdb-replication";
 import { createRequire } from "module";
 import { dirname } from "path";
 import { ensureDatabaseInfoImpl, withDatabaseInfoCache } from "./databaseInfo.js";
@@ -29,6 +30,7 @@ export { ensureDatabaseInfoImpl };
 PouchDB.plugin(PouchDBMemoryAdapter);
 PouchDB.plugin(PouchDBHttpAdapter);
 PouchDB.plugin(PouchDBMapReduce);
+PouchDB.plugin(PouchDBReplication);
 
 const require = createRequire(import.meta.url);
 const pouchdbAdapterHttpDir = dirname(require.resolve("pouchdb-adapter-http"));
@@ -121,8 +123,19 @@ export function basicAuthenticationHeader(username)
 // instance backed by pouchdb-adapter-http.  This happens e.g. when the PDR opens
 // a read-only view on a public repository such as
 // "https://perspectives.domains/cw_perspectives_domains".
-// For all other names (plain identifiers) we use the in-memory adapter, which is
-// appropriate for unit/integration tests that should not touch the filesystem.
+// For all other names (plain identifiers) the default is the in-memory adapter.
+let localDatabaseFactory = databaseName => new PouchDB(databaseName, { adapter: 'memory' });
+let localDatabaseOpened = false;
+
+// Configure a Node host before it opens any local databases. Browser persistence
+// and the default Node test behavior are unaffected.
+export function configureNodeLocalDatabaseFactory(factory)
+{
+  if (localDatabaseOpened) throw new Error("Local databases have already been opened");
+  if (typeof factory !== "function") throw new TypeError("Expected a local database factory");
+  localDatabaseFactory = factory;
+}
+
 export function createDatabaseImpl( databaseName, username, password )
 {
   if (databaseName.startsWith('http://') || databaseName.startsWith('https://'))
@@ -137,7 +150,8 @@ export function createDatabaseImpl( databaseName, username, password )
       retryingFetch
     );
   }
-  return new PouchDB( databaseName, { adapter: 'memory' } );
+  localDatabaseOpened = true;
+  return localDatabaseFactory(databaseName);
 }
 
 export function createRemoteDatabaseImpl( databaseName, couchdbUrl, username, password )

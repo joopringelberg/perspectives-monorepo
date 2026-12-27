@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "binary-diagnostic",
+  "description": "Permissions for the disposable binary IPC diagnostic window",
+  "windows": ["binary-probe"],
+  "permissions": ["core:default"]
+}

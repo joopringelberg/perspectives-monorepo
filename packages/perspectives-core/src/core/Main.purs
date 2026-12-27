@@ -74,8 +74,12 @@ import Perspectives.Names (getMySystem)
 import Perspectives.Parsing.Messages (PerspectivesError(..))
 import Perspectives.Persistence.API (DatabaseName, Keys(..), PouchdbUser, UserName, compactDatabase, createDatabase, databaseInfo, decodePouchdbUser', deleteDatabase, replicateDatabase)
 import Perspectives.Persistence.API (recoverFromRecoveryPoint) as Persistence
+import Perspectives.Persistence.CausalStore (causalDatabaseName)
 import Perspectives.Persistence.CouchdbFunctions (setSecurityDocument)
 import Perspectives.Persistence.DeltaStore (deltaStoreDatabaseName)
+import Perspectives.Persistence.PeerDeliveryStore (peerDeliveryDatabaseName)
+import Perspectives.Persistence.PendingTransactionStore (pendingTransactionDatabaseName)
+import Perspectives.Persistence.QuarantineStore (quarantineDatabaseName)
 import Perspectives.Persistence.ResourceVersionStore (resourceVersionDatabaseName)
 import Perspectives.Persistence.State (getSystemIdentifier, withCouchdbUrl)
 import Perspectives.Persistence.Types (Credential(..))
@@ -517,7 +521,11 @@ backupUserDatabases url = do
   post <- postDatabaseName
   resourceVersions <- resourceVersionDatabaseName
   deltaStore <- deltaStoreDatabaseName
-  for_ [ models, entities, invertedQueries, post, resourceVersions, deltaStore ] \source ->
+  pendingTransactions <- pendingTransactionDatabaseName
+  peerDelivery <- peerDeliveryDatabaseName
+  causal <- causalDatabaseName
+  quarantine <- quarantineDatabaseName
+  for_ [ models, entities, invertedQueries, post, resourceVersions, deltaStore, pendingTransactions, peerDelivery, causal, quarantine ] \source ->
     catchError
       ( do
           let target = url <> source
@@ -840,7 +848,7 @@ removeAccount usr rawPouchdbUser callback = void $ runAff handler
             -- Remove recovery databases, too.
             entitiesDatabaseName >>= deleteDb <<< ((<>) "_recovery")
             modelsDatabaseName >>= deleteDb <<< ((<>) "_recovery")
-            liftAff $ liftEffect clear
+            liftAff clear
           state
   where
   handler :: Either Error Unit -> Effect Unit

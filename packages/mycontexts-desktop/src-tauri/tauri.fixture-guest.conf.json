@@ -1,0 +1,19 @@
+{
+  "productName": "MyContexts Guest Fixture Diagnostic",
+  "identifier": "domains.perspectives.mycontexts.fixture-guest-diagnostic",
+  "build": {
+    "frontendDist": "../dist/fixture-diagnostic",
+    "beforeBuildCommand": "pnpm run build:fixture-assets"
+  },
+  "app": {
+    "windows": [{
+      "label": "fixture-probe",
+      "create": false,
+      "title": "Guest fixture SharedWorker diagnostic",
+      "url": "probe/fixture.html",
+      "width": 900,
+      "height": 500
+    }]
+  },
+  "bundle": { "active": true }
+}

@@ -1,0 +1,137 @@
+use security_framework::base::Error as KeychainError;
+use security_framework::os::macos::keychain::SecKeychain;
+use security_framework::os::macos::passwords::SecKeychainItemPassword;
+use std::fmt;
+
+const SERVICE: &str = "domains.perspectives.mycontexts.identity.v1";
+const MAX_ACCOUNT_BYTES: usize = 1024;
+const MAX_BUNDLE_BYTES: usize = 65536;
+
+#[derive(Debug)]
+pub enum VaultError {
+    InvalidAccount,
+    InvalidBundle,
+    Keychain(KeychainError),
+}
+
+impl fmt::Display for VaultError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidAccount => f.write_str("Invalid identity account"),
+            Self::InvalidBundle => f.write_str("Invalid identity bundle size"),
+            Self::Keychain(error) => write!(f, "Keychain operation failed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for VaultError {}
+
+pub struct KeychainVault {
+    keychain: SecKeychain,
+}
+
+impl KeychainVault {
+    pub fn new(keychain: SecKeychain) -> Self {
+        Self { keychain }
+    }
+
+    pub fn write_once(&self, account: &str, bundle: &[u8]) -> Result<(), VaultError> {
+        validate_account(account)?;
+        if bundle.is_empty() || bundle.len() > MAX_BUNDLE_BYTES {
+            return Err(VaultError::InvalidBundle);
+        }
+        self.keychain
+            .add_generic_password(SERVICE, account, bundle)
+            .map_err(VaultError::Keychain)
+    }
+
+    pub fn read(&self, account: &str) -> Result<SecKeychainItemPassword, VaultError> {
+        validate_account(account)?;
+        self.keychain
+            .find_generic_password(SERVICE, account)
+            .map(|(password, _)| password)
+            .map_err(VaultError::Keychain)
+    }
+}
+
+fn validate_account(account: &str) -> Result<(), VaultError> {
+    if account.is_empty()
+        || account.len() > MAX_ACCOUNT_BYTES
+        || account.chars().any(char::is_control)
+    {
+        return Err(VaultError::InvalidAccount);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use security_framework::os::macos::keychain::CreateOptions;
+
+    #[test]
+    fn isolated_keychain_preserves_write_once_identity_and_reports_errors() {
+        let _lock = crate::KEYCHAIN_TEST_LOCK.lock().unwrap();
+        let _interaction = SecKeychain::disable_user_interaction().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("synthetic.keychain");
+        let keychain = CreateOptions::new()
+            .password("synthetic-test-password")
+            .create(&path)
+            .unwrap();
+        let vault = KeychainVault::new(keychain);
+        let original = b"synthetic identity bundle";
+
+        assert!(matches!(
+            vault.read("missing"),
+            Err(VaultError::Keychain(_))
+        ));
+        assert!(matches!(
+            vault.write_once("", original),
+            Err(VaultError::InvalidAccount)
+        ));
+        assert!(matches!(
+            vault.write_once("account", b""),
+            Err(VaultError::InvalidBundle)
+        ));
+        assert!(matches!(
+            vault.write_once("account", &vec![0; MAX_BUNDLE_BYTES + 1]),
+            Err(VaultError::InvalidBundle)
+        ));
+        vault.write_once("account", original).unwrap();
+        assert!(matches!(
+            vault.write_once("account", b"replacement"),
+            Err(VaultError::Keychain(_))
+        ));
+        assert_eq!(vault.read("account").unwrap().as_ref(), original);
+
+        let results = std::thread::scope(|scope| {
+            let first = scope.spawn(|| vault.write_once("concurrent", b"first"));
+            let second = scope.spawn(|| vault.write_once("concurrent", b"second"));
+            [
+                first.join().unwrap().is_ok(),
+                second.join().unwrap().is_ok(),
+            ]
+        });
+        assert_eq!(results.into_iter().filter(|success| *success).count(), 1);
+        let stored = vault.read("concurrent").unwrap();
+        assert!(stored.as_ref() == b"first" || stored.as_ref() == b"second");
+        drop(stored);
+        drop(vault);
+        let mut keychain = SecKeychain::open(&path).unwrap();
+        let reopened = KeychainVault::new(keychain.clone());
+        assert_eq!(reopened.read("account").unwrap().as_ref(), original);
+        assert!(std::process::Command::new("/usr/bin/security")
+            .arg("lock-keychain")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success());
+        assert!(matches!(
+            reopened.read("account"),
+            Err(VaultError::Keychain(_))
+        ));
+        keychain.unlock(Some("synthetic-test-password")).unwrap();
+        assert_eq!(reopened.read("account").unwrap().as_ref(), original);
+    }
+}

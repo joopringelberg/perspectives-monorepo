@@ -16,7 +16,7 @@ const monorepoRoot = resolve(__dirname, '../..');
 const pageDispatcherVersion = "1";
 
 // https://vite.dev/config/
-export default defineConfig(async ({ mode }) => {
+export default defineConfig(async ({ mode, command }) => {
   const isDev = mode === 'development'
   const devBase = '/'
   const { buildId, buildPath: jsonBuildPath } = await ensureBuildMeta()
@@ -112,10 +112,10 @@ export default defineConfig(async ({ mode }) => {
     server: {
       port: 5177,
       host: '0.0.0.0',
-      https: {
+      https: command === 'serve' ? {
         key: fs.readFileSync(resolve(monorepoRoot, 'certificates/key.pem')),
         cert: fs.readFileSync(resolve(monorepoRoot, 'certificates/cert.pem')),
-      },
+      } : undefined,
       fs: {
         allow: [
           '..', 

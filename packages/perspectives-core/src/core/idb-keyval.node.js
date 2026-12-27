@@ -12,6 +12,7 @@
 // the current working directory.  Set to "" to disable persistence (memory-only).
 
 import { readFileSync, writeFileSync, existsSync } from 'fs';
+import process from 'node:process';
 
 const STORE_FILE = process.env.PERSPECTIVES_KEYVAL_STORE !== undefined
   ? process.env.PERSPECTIVES_KEYVAL_STORE
@@ -31,7 +32,7 @@ function load() {
   return new Map();
 }
 
-const store = load();
+let store;
 
 function save() {
   if (STORE_FILE) {
@@ -44,28 +45,59 @@ function save() {
   }
 }
 
-// These exports match the idb-keyval npm package API so that the compiled
-// output/IDBKeyVal/foreign.js (which does `import * as idbKeyval from 'idb-keyval'`
-// and re-exports idbKeyval.get / idbKeyval.set) works when the alias redirects
-// 'idb-keyval' to this file.
-export function get(key) {
-  return Promise.resolve(store.has(key) ? store.get(key) : undefined);
+const defaultStore = {
+  get(key) {
+    return Promise.resolve(store.has(key) ? store.get(key) : undefined);
+  },
+  set(key, value) {
+    store.set(key, value);
+    save();
+    return Promise.resolve();
+  },
+  del(key) {
+    store.delete(key);
+    save();
+    return Promise.resolve();
+  },
+  clear() {
+    store.clear();
+    save();
+    return Promise.resolve();
+  }
+};
+
+let configuredStore;
+let storeInUse = false;
+
+// A Node host must select its provider before the PDR accesses any key-value data.
+export function configureNodeKeyValueStore(provider) {
+  if (storeInUse || configuredStore) throw new Error('Node key-value store is already configured or in use');
+  if (!provider || !['get', 'set', 'del', 'clear'].every(method => typeof provider[method] === 'function')) {
+    throw new TypeError('Expected a key-value provider with get, set, del and clear methods');
+  }
+  configuredStore = provider;
 }
 
-export function set(key, value) {
-  store.set(key, value);
-  save();
-  return Promise.resolve();
+function activeStore() {
+  storeInUse = true;
+  if (!configuredStore) {
+    store = load();
+    configuredStore = defaultStore;
+  }
+  return configuredStore;
 }
 
-export function del(key) {
-  store.delete(key);
-  save();
-  return Promise.resolve();
+function invoke(method, ...args) {
+  const provider = activeStore();
+  try {
+    return Promise.resolve(provider[method](...args));
+  } catch (error) {
+    return Promise.reject(error);
+  }
 }
 
-export function clear() {
-  store.clear();
-  save();
-  return Promise.resolve();
-}
+// Match the idb-keyval API used by the compiled PureScript FFI.
+export function get(key) { return invoke('get', key); }
+export function set(key, value) { return invoke('set', key, value); }
+export function del(key) { return invoke('del', key); }
+export function clear() { return invoke('clear'); }

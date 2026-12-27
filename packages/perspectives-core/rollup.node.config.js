@@ -37,7 +37,8 @@ import url from '@rollup/plugin-url';
 import replace from '@rollup/plugin-replace';
 import sourcemaps from 'rollup-plugin-sourcemaps';
 import { promises as fs, readFileSync } from 'fs';
-import { fileURLToPath } from 'url';
+import process from 'node:process';
+import { fileURLToPath, URL } from 'url';
 import path from 'path';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -47,7 +48,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 //   ROLLUP_INPUT=./output/Test.Main/index.js \
 //   ROLLUP_OUTPUT=./dist/test.node.js \
 //   rollup -c rollup.node.config.js
-const inputFile = process.env.ROLLUP_INPUT ?? './output/Main/index.js';
+const inputFile = process.env.ROLLUP_INPUT ?? './src/node.js';
 const outputFile = process.env.ROLLUP_OUTPUT ?? './dist/perspectives-core.node.js';
 // When building the test bundle, PureScript only *exports* main() — it does not
 // call it.  Appending `main();` via outro ensures Node.js actually runs the tests

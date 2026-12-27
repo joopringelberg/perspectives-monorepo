@@ -25,7 +25,7 @@ import Effect.Aff.Class (liftAff)
 import Effect.Aff.Compat (EffectFnAff, fromEffectFnAff)
 import Effect.Class (liftEffect)
 import Foreign.Object (insert, lookup, singleton)
-import Main (forkReferentialIntegrityFixer)
+import Main (backupUserDatabases, forkReferentialIntegrityFixer)
 import Perspectives.Assignment.Update (addRoleInstanceToContext)
 import Perspectives.ContextAndRole (defaultContextRecord, defaultRolRecord)
 import Perspectives.CoreTypes (ResourceToBeStored(..))
@@ -82,6 +82,33 @@ main = runTest theSuite
 
 theSuite :: TestSuite
 theSuite = suite "Persistence recovery" do
+  test "automatic remote copy includes runtime and synchronisation databases" $
+    runPerspectivesWithoutCouchdb "backup-coverage" do
+      let
+        prefix = "backup-coveragemacbook"
+        targetPrefix = "backup_"
+        suffixes =
+          [ "_models"
+          , "_entities"
+          , "_invertedqueries"
+          , "_post"
+          , "_resourceversions"
+          , "_deltastore"
+          , "_pendingtransactions"
+          , "_peerdelivery"
+          , "_causal"
+          , "_quarantinedtransactions"
+          ]
+      for_ suffixes \suffix ->
+        void $ addDocument (prefix <> suffix) role "manifest"
+      backupUserDatabases targetPrefix
+      for_ suffixes \suffix -> do
+        copied <- getDocument (targetPrefix <> prefix <> suffix) "manifest"
+        liftAff $ equal roleId (unwrap (copied :: PerspectRol)).id
+      for_ suffixes \suffix -> do
+        deleteDatabase (prefix <> suffix)
+        deleteDatabase (targetPrefix <> prefix <> suffix)
+
   for_ [ "persisted", "pending", "new", "absent" ] \mode ->
     test ("repeated publication cache invalidation makes no HTTP requests: " <> mode) $
       bracket (fromEffectFnAff remoteDatabase) (\server -> fromEffectFnAff server.close) \server ->

@@ -1,0 +1,30 @@
+{
+  "productName": "MyContexts Sidecar Diagnostic",
+  "identifier": "domains.perspectives.mycontexts.sidecar-diagnostic",
+  "build": {
+    "frontendDist": "../dist/diagnostics",
+    "beforeBuildCommand": "pnpm run build:diagnostic-assets"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "sidecar-a",
+        "create": false,
+        "title": "Sidecar diagnostic - A",
+        "url": "probe/sidecar.html",
+        "width": 650,
+        "height": 450
+      },
+      {
+        "label": "sidecar-b",
+        "create": false,
+        "title": "Sidecar diagnostic - B",
+        "url": "probe/sidecar.html",
+        "width": 650,
+        "height": 450
+      }
+    ]
+  },
+  "bundle": { "active": true }
+}

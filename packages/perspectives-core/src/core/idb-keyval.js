@@ -6,4 +6,4 @@ export const setKeyValueImpl = idbKeyval.set;
 
 export const delKeyValueImpl = idbKeyval.del;
 
-export function clear () { idbKeyval.clear(); }
+export function clearImpl () { return idbKeyval.clear(); }

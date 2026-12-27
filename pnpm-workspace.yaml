@@ -2,6 +2,7 @@ packages:
   - packages/arc-editor
   - packages/language-perspectives-arcII
   - packages/mycontexts
+  - packages/mycontexts-desktop
   - packages/perspectives-apitypes
   - packages/perspectives-core
   - packages/perspectives-mcp

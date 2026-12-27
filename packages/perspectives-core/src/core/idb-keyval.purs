@@ -36,7 +36,6 @@ import Data.Maybe (Maybe)
 import Data.Nullable (Nullable, toMaybe)
 import Effect (Effect)
 import Effect.Aff (Aff)
-import Effect.Class (liftEffect)
 import Effect.Uncurried (EffectFn1, EffectFn2, runEffectFn1, runEffectFn2)
 import Foreign (Foreign)
 
@@ -48,17 +47,20 @@ idbGet = getValueByKeyImpl_ >>> toAffE >>> map toMaybe
 getValueByKeyImpl_ :: String -> Effect (Promise (Nullable Foreign))
 getValueByKeyImpl_ = runEffectFn1 getValueByKeyImpl
 
-foreign import setKeyValueImpl :: EffectFn2 String Foreign Unit
+foreign import setKeyValueImpl :: EffectFn2 String Foreign (Promise Unit)
 
-setKeyValueImpl_ :: String -> Foreign -> Effect Unit
+setKeyValueImpl_ :: String -> Foreign -> Effect (Promise Unit)
 setKeyValueImpl_ = runEffectFn2 setKeyValueImpl
 
 idbSet :: String -> Foreign -> Aff Unit
-idbSet key value = liftEffect (setKeyValueImpl_ key value)
+idbSet key value = toAffE (setKeyValueImpl_ key value)
 
-foreign import delKeyValueImpl :: EffectFn1 String Unit
+foreign import delKeyValueImpl :: EffectFn1 String (Promise Unit)
 
 idbDel :: String -> Aff Unit
-idbDel key = liftEffect (runEffectFn1 delKeyValueImpl key)
+idbDel key = toAffE (runEffectFn1 delKeyValueImpl key)
 
-foreign import clear :: Effect Unit
+foreign import clearImpl :: Effect (Promise Unit)
+
+clear :: Aff Unit
+clear = toAffE clearImpl

@@ -1,0 +1,31 @@
+{
+  "productName": "MyContexts Storage Collision Diagnostic",
+  "identifier": "domains.perspectives.mycontexts.storage-collision-diagnostic",
+  "build": {
+    "frontendDist": "../dist/diagnostics",
+    "beforeBuildCommand": "pnpm run build:diagnostic-assets"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "profile-a",
+        "create": false,
+        "title": "Collision diagnostic - Profile A",
+        "url": "probe/profile-a.html",
+        "width": 650,
+        "height": 450
+      },
+      {
+        "label": "profile-b",
+        "create": false,
+        "title": "Collision diagnostic - Profile B",
+        "url": "probe/profile-b.html",
+        "width": 650,
+        "height": 450
+      }
+    ]
+  },
+  "bundle": {
+    "active": true
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "binary-sidecar-diagnostic",
+  "description": "Permissions for the disposable binary sidecar diagnostic window",
+  "windows": ["binary-sidecar-probe"],
+  "permissions": ["core:default"]
+}

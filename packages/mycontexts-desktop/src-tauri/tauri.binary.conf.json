@@ -1,0 +1,22 @@
+{
+  "productName": "MyContexts Binary Diagnostic",
+  "identifier": "domains.perspectives.mycontexts.binary-diagnostic",
+  "build": {
+    "frontendDist": "../dist/diagnostics",
+    "beforeBuildCommand": "pnpm run build:diagnostic-assets"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "binary-probe",
+        "create": false,
+        "title": "Binary IPC diagnostic",
+        "url": "probe/binary.html",
+        "width": 650,
+        "height": 300
+      }
+    ]
+  },
+  "bundle": { "active": true }
+}

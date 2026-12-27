@@ -43,6 +43,7 @@
     "build:layer3": "pnpm exec spago build && ROLLUP_INPUT=./output/Test.Layer3/index.js ROLLUP_OUTPUT=./dist/test.layer3.node.js rollup -c rollup.node.config.js",
     "test:layer1": "pnpm exec spago build && ROLLUP_INPUT=./output/Test.Layer1/index.js ROLLUP_OUTPUT=./dist/test.layer1.node.js rollup -c rollup.node.config.js && NODE_EXTRA_CA_CERTS=\"$(mkcert -CAROOT)/rootCA.pem\" node dist/test.layer1.node.js && node --test test/*.test.mjs",
     "test:fractionalIndex": "node --test test/fractionalIndex.test.mjs",
+    "test:roleFiles": "pnpm exec spago build && ROLLUP_INPUT=./output/Test.RoleFiles/index.js ROLLUP_OUTPUT=./dist/test.roleFiles.node.js rollup -c rollup.node.config.js && node dist/test.roleFiles.node.js",
     "test:modelTranslation": "pnpm exec spago build && ROLLUP_INPUT=./output/Test.FocussedAliasTests.ModelTranslation/index.js ROLLUP_OUTPUT=./dist/test.modelTranslation.node.js rollup -c rollup.node.config.js && node dist/test.modelTranslation.node.js",
     "test:layer2": "pnpm exec spago build && ROLLUP_INPUT=./output/Test.Layer2/index.js ROLLUP_OUTPUT=./dist/test.layer2.node.js rollup -c rollup.node.config.js && NODE_EXTRA_CA_CERTS=\"$(mkcert -CAROOT)/rootCA.pem\" node dist/test.layer2.node.js",
     "test:layer3": "pnpm exec spago build && ROLLUP_INPUT=./output/Test.Layer3/index.js ROLLUP_OUTPUT=./dist/test.layer3.node.js rollup -c rollup.node.config.js && clear && NODE_EXTRA_CA_CERTS=\"$(mkcert -CAROOT)/rootCA.pem\" node dist/test.layer3.node.js",
@@ -95,6 +96,7 @@
     "pouchdb-adapter-memory": "^9.0.0",
     "pouchdb-core": "^9.0.0",
     "pouchdb-mapreduce": "^9.0.0",
+    "pouchdb-replication": "^9.0.0",
     "rollup-plugin-delete": "^3.0.1",
     "rollup-plugin-sourcemaps": "^0.6.3",
     "xhr2": "^0.2.1"

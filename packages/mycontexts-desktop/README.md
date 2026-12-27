@@ -1,0 +1,645 @@
+# MyContexts desktop spike
+
+This is an experimental Tauri shell around the existing MyContexts web build.
+It is **not a supported application** and must not be used with real
+installations or sensitive data. It does not implement backup, browser-to-desktop
+migration, native storage, updates, signing, or production security policy.
+
+The shared MyContexts UI blocks standalone startup and installation with an
+explicit message until the native storage and isolation gates are complete.
+Browser behavior is unchanged.
+
+The desktop shell has its own experimental application identifier and does not
+automatically import the browser installation. Its storage location and
+isolation from existing browser profiles must be verified before use. The
+identifier and storage location may change. The UI and PDR remain shared with
+the browser application.
+
+## Prerequisites
+
+Install the workspace dependencies, a current Rust toolchain, and the platform
+prerequisites in the [Tauri guide](https://v2.tauri.app/start/prerequisites/).
+Build the shared packages needed by MyContexts, including `perspectives-core`,
+`perspectives-proxy`, `perspectives-react`, `perspectives-pageworker` and
+`perspectives-sharedworker`. A MyContexts Vite development server also needs
+the local HTTPS certificates described in [local development](../../localdevelopment.md);
+the production frontend build does not.
+
+From the monorepo root:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter perspectives-core run build
+pnpm --filter perspectives-proxy run build
+pnpm --filter perspectives-react run build
+pnpm --filter perspectives-pageworker run build
+pnpm --filter mycontexts run build:root
+pnpm --filter mycontexts-desktop run dev:desktop
+```
+
+The dev command uses Tauri's built-in development server for the already-built
+frontend; rebuild MyContexts after frontend changes.
+`pnpm --filter mycontexts-desktop run build:desktop` asks MyContexts to build its root-path
+frontend and builds a native executable without an installer. These commands
+depend on the shared package builds and certificates above.
+
+## Experimental protected identity storage
+
+The macOS prototype contains a Keychain generic-password vault and an
+account-bound, length-limited pipe protocol. The host chooses the account;
+the child cannot choose a different one. Provisioning stores the signing and
+transport JWKs together in a single write-once entry. The Node prototype
+validates both key pairs before writing or loading and imports private keys as
+non-extractable Web Crypto keys. Missing, locked, malformed, mismatched and
+duplicate entries fail rather than creating replacement keys. Key material
+still enters the native and Node processes' memory; this is not a
+hardware-backed-key claim.
+
+Tests create separate temporary keychains containing synthetic data only. They
+exercise a separate Node process over dedicated pipes, a second child restart,
+concurrent writes, locked/unlocked and missing entries, malformed frames,
+account mismatches and disconnects. A diagnostic adapter also supplies the
+four keys through the Node PDR key-value seam; its metadata store is only an
+in-memory test store, and deletion or clearing is deliberately rejected. The
+user Keychain search list and default
+were unchanged on the development host. Run on macOS with Node and Rust:
+
+```sh
+cargo test --manifest-path packages/mycontexts-desktop/src-tauri/Cargo.toml keychain_
+node --test packages/mycontexts-desktop/diagnostics/identity-bundle.test.mjs \
+  packages/mycontexts-desktop/diagnostics/identity-ipc.test.mjs
+```
+
+This is **not wired into the Tauri launcher, a running PDR, or installation**,
+and the existing diagnostic webview bridge is not used for secrets. The
+prototype uses deprecated macOS Keychain APIs; production access
+control, signed and bundled executable identity, process
+ownership, provisioning UI, recovery, storage and network policy remain
+unvalidated. Do not use this prototype with real keys or installations.
+
+## Installation-state prototype
+
+The Unix native host includes a SQLite installation marker containing only a
+user ID, device name and installing/complete phase, not credentials or PDR
+data. Creation is exclusive, writes are transactional with full synchronous
+settings, and opening requires an existing recognized database in a
+user-owned, private directory. Tests cover restart, a killed process with an
+uncommitted transaction, mismatched identities, unsafe permissions and
+symlinks. A persistent adjacent lock file gives cooperating native hosts an
+exclusive, non-blocking installation lease, held until the marker is closed;
+tests cover a competing process and release after it is killed. The lock file
+must not be removed while an installation is in use. This only protects
+callers that acquire the lease; it does not yet govern a PDR or sidecar.
+The store is not connected to the UI or runtime; the caller will
+need to establish key and PDR database durability before marking completion.
+This is not a power-loss test, a backup, encrypted storage, or a replacement
+for the PDR databases. Access-control lists, full host/sidecar lifecycle and
+packaged-app filesystem behavior remain unverified.
+
+```sh
+cargo test --manifest-path packages/mycontexts-desktop/src-tauri/Cargo.toml installation_store
+```
+
+## Disposable Node sidecar diagnostic
+
+This is a diagnostic, **not a supported desktop app**. Its command-line test
+forks the actual Node PDR bundle and simulates two clients. It also checks the
+real MyContexts proxy over a MessagePort and framed stdio. A separate Tauri
+diagnostic app supervises the same sidecar and presents two windows. In a
+disposable macOS guest, the two windows connected with distinct channel IDs
+and each received its own status response. An initial version broadcast events
+to both windows; the corrected diagnostic targets both the emission and the
+listener by window. This is a limited manual check, not a complete isolation
+or subscription test.
+Both transports test the channel-ID handshake and read-only `pdrStarted`
+request. Account creation and all other PDR requests are rejected; the PDR is
+not started. The Tauri diagnostic serializes window requests with disconnects,
+disconnects a connected window when it is destroyed, and permits reconnecting
+with a new channel ID. Native unit tests cover command ordering and IPC write
+failures; a Node test covers sidecar reconnection. These do not exercise a
+real webview destruction event or clean up running PDR subscriptions.
+
+The test creates and removes a uniquely named temporary profile containing only
+synthetic data. A Node-only database-factory seam leaves the normal in-memory
+test default unchanged and selects a diagnostic PouchDB/LevelDB adapter before
+any local database is opened. The test writes a document and attachment, runs a
+view, replicates them to a second local database, terminates the child, and
+checks the original document, revision, attachment and view after a new child
+starts. The compiled PureScript persistence API also writes a separate document
+and reads it after restart. A separate test-only key-value adapter persists
+only one fixed synthetic string, rejects CryptoKeys and other entries, and
+checks write, read and deletion across restart. The tests also check client-ID
+isolation, duplicate-write failure and explicit reporting of disk errors.
+The sidecar selects that adapter through the Node PDR's key-value provider
+seam before its first key-value operation. A provider must implement `get`,
+`set`, `del` and `clear`; it cannot be replaced after selection or use.
+The standard Node bundle exports `configureNodeKeyValueStore` and
+`configureNodeLocalDatabaseFactory` for host setup. Providers must preserve
+the expected value types, distinguish missing data from errors, and propagate
+failures; these hooks do not themselves implement secure or durable storage.
+The experimental LevelDB factory also has an existing-only mode for reopening
+an installation: missing or empty databases fail instead of being created.
+It requires a private, user-owned profile directory, rejects symlink database
+paths and invalid or oversized names, and permits PouchDB to rebuild dependent
+view indexes only at names derived from the source database. Tests exercise a
+missing database through the compiled PDR, restart after a killed process,
+revisions, conflicts, deleted documents, attachments and a new view index.
+The crash test is not a power-loss test. This mode is not used by the desktop
+launcher: installation, migration and recovery still need an explicit
+inventory and authorization for legitimately new databases. LevelDB durability
+under power loss, backups and filesystem race resistance remain unverified; the
+LevelDB dependencies are deprecated.
+
+The diagnostic requests LevelDB synchronous writes for puts, deletes and
+batches, and rejects range clearing because the current native implementation
+does not support synchronous clearing. It detects underlying metadata I/O
+errors that PouchDB otherwise treats as missing data, blocks further guarded
+operations on the affected connection and serializes concurrent opens.
+Tests inject read and write failures and check the options received by LevelDB.
+Other error paths are not covered: in particular, the upstream adapter ignores
+an error fetching a document during an `allDocs` query with `include_docs`.
+This uses
+private methods of the pinned, deprecated LevelDOWN implementation; it is not
+a supported production adapter. Requesting synchronization is not proof of
+power-loss durability, filesystem flush behavior, safe database destruction,
+or consistency across databases.
+
+The diagnostic also validates each client's channel and correlation IDs,
+including unsubscribe IDs; it still accepts only the read-only status request.
+Correlation IDs are signed 32-bit integers in one-million-ID client ranges.
+The proxy refuses cross-channel IDs and fails explicitly when a range is
+exhausted; unsubscribing reuses the original ID even after exhaustion.
+
+Run the storage checks with:
+
+```sh
+node --test packages/mycontexts-desktop/diagnostics/synchronous-leveldown.test.mjs \
+  packages/mycontexts-desktop/diagnostics/storage.test.mjs \
+  packages/mycontexts-desktop/diagnostics/sidecar.test.mjs
+```
+
+A separate binary-stream prototype uses bounded 64 KiB frames and an explicit
+receiver size limit. A synthetic 32 MiB-plus payload was checked byte-for-byte
+through a Node child and back, without converting it to JSON; truncated,
+oversized and empty transfers are tested. A failed transfer can leave partial
+output, which the eventual caller must discard.
+
+A separate Tauri diagnostic checks raw webview-to-native IPC. It sends one
+synthetic 64 KiB-or-smaller chunk at a time, verifies every returned byte and
+checks empty, oversized and JSON inputs. In a disposable macOS VM it reported
+success for 33,554,449 bytes. The app was staged in a fresh read-only share;
+the guest-side checksum could not be verified because the temporary guest RPC
+was unavailable. Mock-IPC tests also check that the command rejects calls
+from other windows and app identifiers. The native size check happens after
+Tauri has received the request, so it is not a defense against a malicious
+webview sending an arbitrarily large body. Android does not support Tauri's
+raw request body and needs a different path.
+
+A third diagnostic connects that webview probe to a separate synthetic Node
+echo child through private framed pipes. In the disposable macOS VM it also
+reported 33,554,449 bytes verified end-to-end, in sequential 64 KiB-or-smaller
+chunks. The app, Node executable and fixture were staged in a fresh read-only
+share, but guest-side checksums could not be verified because guest RPC was
+unavailable. The diagnostic permits one named window and one in-flight
+request, times out and terminates an unresponsive child, and does not reuse a
+failed child. Mock-IPC and process tests cover these restrictions and failures.
+
+Separately, a Node integration test exercises the compiled PDR persistence
+API's `toFile`, `addAttachment` and `getAttachment` against the disposable
+LevelDB profile. It writes empty and 33,554,449-byte synthetic ArrayBuffers,
+restarts the child, and compares all retrieved bytes, revisions, names and
+MIME metadata. Invalid input, a duplicate document and an unavailable database
+fail explicitly. This test uses Node's whole-message IPC and materializes each
+attachment in memory; it is not connected to the webview streaming diagnostic
+or the PDR's role-level `SaveFile`/`GetFile` operations.
+
+Separate model-backed PDR tests cover role-level `SaveFile` and `GetFile`,
+including filenames, replacement MIME types, same-role property replacements
+and stored bytes. Cross-role attachment placement and legacy recovery remain
+unresolved. These tests do not connect the role API to desktop IPC or test
+synchronization.
+
+The streaming diagnostic's echo child is not the PDR and never accesses files
+or installation data.
+The size check occurs after Tauri receives a request; arbitrary concurrent
+webview calls are not globally memory-bounded. Production transfer ownership,
+cancellation, multiplexing, File metadata, persistence and recovery remain
+unimplemented. The diagnostic child inherits the macOS outbound-deny
+sandbox but does not establish a complete security boundary. Do not treat
+this as production IPC.
+
+```sh
+cargo test --manifest-path packages/mycontexts-desktop/src-tauri/Cargo.toml binary_transfer
+cargo test --manifest-path packages/mycontexts-desktop/src-tauri/Cargo.toml binary_probe
+cargo test --manifest-path packages/mycontexts-desktop/src-tauri/Cargo.toml binary_sidecar
+node --test packages/mycontexts-desktop/diagnostics/binary-check.test.mjs \
+  packages/mycontexts-desktop/diagnostics/binary-echo-server.test.mjs
+pnpm --filter mycontexts-desktop run build:binary-diagnostic
+```
+
+For the macOS Node echo diagnostic, supply absolute paths when building or
+launching it. These are diagnostic executables, not packaged dependencies:
+
+```sh
+MYCONTEXTS_BINARY_NODE="$(command -v node)" \
+MYCONTEXTS_BINARY_SCRIPT="$PWD/packages/mycontexts-desktop/diagnostics/sidecar/binary-echo-server.mjs" \
+  pnpm --filter mycontexts-desktop run build:binary-sidecar-diagnostic
+```
+
+The values can be embedded at build time as above, or supplied in the app's
+environment at launch. Outside macOS the child fails closed.
+
+```sh
+pnpm --filter perspectives-proxy run build
+pnpm --filter mycontexts-desktop run build:sidecar-diagnostic
+node --test packages/mycontexts-desktop/diagnostics/sidecar.test.mjs \
+  packages/perspectives-core/test/nodeLocalDatabaseFactory.test.mjs \
+  packages/perspectives-core/test/nodeKeyValueStore.test.mjs
+```
+
+Spago's dependencies must already be cached for the offline build. The native
+LevelDB dependency must have a binary compatible with the host's Node version
+and architecture. It is deprecated and used here only for feasibility, not
+selected as a production storage backend.
+
+The Tauri bridge uses pipes, not the Node `fork` IPC test transport. It is
+diagnostic-only, limited to two named windows and the read-only status request,
+and must not be treated as a production IPC boundary. The app expects an
+absolute Node executable, sidecar script and marked disposable profile through
+`MYCONTEXTS_SIDECAR_NODE`, `MYCONTEXTS_SIDECAR_SCRIPT` and
+`MYCONTEXTS_SIDECAR_TEST_PROFILE`; these can also be supplied when compiling the
+diagnostic. It does not package Node or its dependencies.
+On macOS this diagnostic launcher clears inherited environment variables and
+starts the child under an outbound-deny sandbox. It fails closed on other
+platforms. This does not isolate the webview and permits no production broker
+or model-server traffic; the network gateway remains unimplemented.
+
+This does not demonstrate PDR startup, an installation, complete proxy or
+subscription behavior, real key persistence, crash durability, network
+isolation, migration, or backup. The synthetic key-value adapter is not a key
+store. The existing general Node key-value stub is also unsuitable for real
+installations. Do not supply real installation data.
+
+## Disposable runtime diagnostic
+
+On macOS, after building the shared packages, run:
+
+```sh
+pnpm --filter mycontexts-desktop run build:diagnostic
+node --test packages/mycontexts-desktop/diagnostics/relay-sw.test.mjs
+```
+
+Open the resulting debug application shown in the build output. It has a
+different application identifier from the desktop spike. It creates no account
+and does not read installation data. Its IndexedDB and PouchDB tests write fixed
+markers in dedicated diagnostic databases; quit and reopen the app to check
+the markers. It does not delete them.
+
+The desktop shell marks its webviews as standalone before frontend scripts run.
+The shared UI blocks standalone startup and installation; the diagnostic can
+still invoke the SharedWorker startup path directly. Browser selection is
+unchanged. A future mobile host must explicitly provide the same host marker
+and validate its own worker and lifecycle support.
+
+The diagnostic invokes the same `startPDR` and proxy used by MyContexts,
+checks the selected transport and channel handshake, and sends a read-only
+`pdrStarted` request. It does not start an installation. For a page-hosted
+transport it registers a **single-client test relay** under a dedicated scope,
+not the production service worker; it does not exercise production caching,
+updates, multiple windows or relay behavior. The diagnostic is not evidence
+that a complete installation can be created or recovered.
+
+## Disposable profile-isolation diagnostic
+
+On macOS, build the separate diagnostic:
+
+```sh
+pnpm --filter mycontexts-desktop run build:storage-diagnostic
+node --test packages/mycontexts-desktop/diagnostics/isolation-marker.test.mjs
+```
+
+Open the resulting app shown in the build output. It opens Profile A and Profile
+B windows at the same origin, with distinct, fixed WebKit profile identifiers.
+Each writes its own synthetic marker to the same named IndexedDB and PouchDB
+databases, without creating an account or running the PDR. Check **both**
+windows for errors. Quit the entire app and reopen it: both databases in both
+windows should report their own marker. An unexpected marker is reported and
+not overwritten; a simultaneous write conflict is also a failure. The app
+does not delete the markers.
+
+The test demonstrates only separation and restart persistence between these two
+profiles in this app on the tested OS. It does not establish isolation from
+Safari or other applications, an on-disk location, crash durability or backup.
+The experimental desktop spike itself still uses the default WebKit data store;
+the diagnostic does not change it. WebKit named profiles require macOS 14 or
+later (iOS 17 or later); Tauri/Wry can fall back to the default store on older
+systems, so merely specifying identifiers is not a fail-closed isolation policy.
+The diagnostic does not enforce network isolation and is not an installation
+environment.
+
+On 2026-12-24, on macOS 26.6.2, the diagnostic was opened, quit and reopened.
+The user reported that both IndexedDB and PouchDB in both windows found their
+own markers after restart. Profile B's two results were also observed in the
+app's accessibility tree. No account was created.
+
+For a negative control, build and open the separate collision diagnostic:
+
+```sh
+pnpm --filter mycontexts-desktop run build:storage-collision-diagnostic
+```
+
+Its two windows deliberately use the **same** third synthetic profile. For
+each database, at least one window should report an unexpected marker or a
+write conflict. This control does not touch the two profiles above. On the
+same macOS test, the user observed an IndexedDB collision and a PouchDB write
+conflict, and after restart both databases reported Profile A's marker in the
+Profile B window. These failures are expected for the collision control.
+
+## Local network-boundary diagnostic
+
+The following macOS-only diagnostic pair starts two ephemeral HTTP listeners
+bound to `127.0.0.1`. It does not start the PDR, create an account, access
+external services or modify system firewall settings:
+
+```sh
+pnpm --filter mycontexts-desktop run build:network-control
+pnpm --filter mycontexts-desktop run build:network-sandbox
+node --test packages/mycontexts-desktop/diagnostics/network-check.test.mjs
+```
+
+Open the two resulting apps individually. The control applies no policy. The
+sandbox diagnostic applies a process-local macOS sandbox policy that denies
+outbound network connections except to one listener. The native process
+reports whether it can connect to each port. The WebView and SharedWorker then
+attempt HTTP, an HTTP redirect, and WebSocket connections. The listeners count
+connections; their WebSocket endpoints deliberately reject the handshake, so a
+rejected WebSocket with a recorded connection means the endpoint was reached,
+not that the sandbox blocked it. When the allowed listener is inaccessible from
+the WebView, its counters are unavailable and the results say `null`.
+
+On macOS 26.6.2 on 2026-12-24, the control reached both listeners from native
+code, the WebView and SharedWorker; redirect and WebSocket connection attempts
+were observed. In the sandbox diagnostic, native TCP reached the allowed port
+and failed to connect to the denied port, but HTTP to both ports failed in the
+WebView and SharedWorker, including the allowed port. The counter endpoint was
+also unavailable, so the WebSocket and redirect results are inconclusive.
+This process sandbox is **not a usable installation test boundary** as tested:
+the application cannot reach its required local services. Its WebKit subprocess
+coverage and behavior on other OS versions remain unproven. Do not infer safety
+from failed requests or use this diagnostic policy for a real installation.
+
+For comparison, a separate Node-only macOS diagnostic runs a child under
+`sandbox-exec` and uses ephemeral loopback TCP/UDP and Unix-domain listeners. It
+requires a Node version with the built-in `WebSocket` API (for example Node 22
+or later):
+
+```sh
+node --test packages/mycontexts-desktop/diagnostics/node-network-sandbox.test.mjs
+```
+
+On the development host, sandboxed Node reached the allowed listener through
+`fetch` and `xhr2`; direct fetch, XHR, TCP, WebSocket and redirected fetch to
+the other listener did not reach it. The tested UDP datagram and Unix-domain
+connection were also blocked; an unrestricted child reached all three local
+listeners and the WebSocket endpoint. This does not start the PDR, cover all
+network APIs, other processes or operating systems, or prove a complete offline
+boundary. Separately, the sidecar test runs the compiled PDR's
+synthetic local persistence operations with outbound networking denied; it
+does not start the PDR or install an account. The deny-all policy is now used by
+the diagnostic Tauri sidecar launcher, not by a production runtime.
+
+## Feasibility gates
+
+The shell is only a starting point. The browser pageworker uses a Service
+Worker to relay ports, while the standalone deliberately does not use that
+fallback. Production Tauri assets and the development server have different
+origins and WebView behavior. A Rust compile check alone does not establish
+that either path works.
+
+Before any real use, test both development and bundled assets with disposable
+data: UI startup, PDR port connection, worker support, database reopen after
+restart, multiple windows, broker reconnect, sleep/resume, upgrade, and storage
+location/backup. Validate CSP and narrowly scoped native permissions before
+release. Do not equate an app wrapper or IndexedDB persistence with a backup.
+
+## Initial macOS result
+
+On 2026-12-24, the shared PDR and MyContexts frontend built successfully, and
+`build:desktop` produced a macOS executable with the frontend embedded. This
+confirms compilation and asset packaging.
+
+A separate debug `.app` bundle was built using the already-built frontend and
+opened manually on macOS, with no Vite development server configured. The
+MyContexts welcome screen appeared. No installation or account action was
+performed. This verifies initial rendering of embedded assets only; it does not
+establish PDR port connectivity, storage isolation, persistence or recovery.
+To reproduce the bundle after building the frontend:
+
+```sh
+pnpm --filter mycontexts-desktop exec tauri build --debug --bundles app \
+  --config '{"bundle":{"active":true},"build":{"beforeBuildCommand":""}}'
+```
+
+This command embeds the existing `mycontexts/dist` without rebuilding it.
+
+The separate diagnostic, opened and restarted on the same macOS machine on
+2026-12-24, reported a secure `tauri:` context, selected SharedWorker, received
+the channel handshake and a `pdrStarted` response (`false`, as expected without
+starting an installation), and found its IndexedDB marker after restart.
+Although `navigator.serviceWorker` was present, registering the diagnostic
+service worker failed because WebKit requires an HTTP or HTTPS script URL.
+Consequently the page-hosted service-worker relay, production offline caching,
+service-worker-based updates and notifications cannot be assumed to work on
+this embedded origin. These results do not verify PDR startup, real PouchDB
+databases, storage isolation, backups or other platforms.
+
+After explicit host selection was added, the diagnostic reported `standalone`
+and again received the SharedWorker handshake and read-only status response.
+Its dedicated PouchDB marker was written, reopened and found after a process
+restart. A separate disposable host-check bundle reached the real welcome
+screen after the handshake. No account or installation was created.
+
+## Preparing an isolated installation test
+
+Do not install into this spike yet. `setupUser` retrieves the System and
+repository-registry model bundles from repositories derived from their model
+URIs through the runtime's HTTPS URL mapping, and model initialization can
+trigger further activity. Supplying a local CouchDB URL in the installation
+form alone does not redirect those model requests. A separate app identifier
+alone does not prove storage or network isolation.
+
+For preparation only, the fixture collector performs anonymous read-only HTTPS
+GETs to `perspectives.domains`, refuses redirects and unsupported domains, and
+writes a **new** file without overwriting an existing one. It follows model
+dependencies and captures revisioned model documents, their inline attachments,
+and installation/versioned manifests. It does not collect accounts or user
+installation data. Build `perspectives-core` first, then from the repository
+root use a new absolute path outside the repository:
+
+```sh
+node packages/mycontexts-desktop/diagnostics/collect-public-model-fixtures.mjs \
+  /absolute/path/to/new-public-model-fixtures.json
+node --test packages/mycontexts-desktop/diagnostics/public-model-fixtures.test.mjs
+```
+
+On 2026-12-24 the collector captured 11 model bundles and 33 documents, including
+System 7.0. All 11 bundles were subsequently decoded and checked with the
+runtime's `readModelBundle` validation, using in-memory PouchDB and a disabled
+key-value store. A deliberately mismatched stable mapping was rejected. To
+repeat runtime validation, set `FIXTURE` to the captured file's absolute path:
+
+```sh
+cd packages/perspectives-core
+pnpm exec spago build --offline
+ROLLUP_INPUT=./output/Test.PublicModelFixtures/index.js \
+  ROLLUP_OUTPUT=./dist/test.public-model-fixtures.node.js \
+  pnpm exec rollup -c rollup.node.config.js
+PERSPECTIVES_KEYVAL_STORE='' MYCONTEXTS_PUBLIC_MODEL_FIXTURES="$FIXTURE" \
+  node dist/test.public-model-fixtures.node.js
+```
+
+The test-only fixture server binds to IPv4 loopback and serves captured
+documents, their recorded revisions and attachment bytes. It normally selects
+an ephemeral port; a fixed port and an explicit directory of diagnostic HTML
+and JavaScript assets can be supplied for the HTTP-origin control below.
+Unknown requests fail; writes are refused and nothing is forwarded. After
+building the runtime test above, exercise it with the real PDR/PouchDB HTTP
+client using:
+
+```sh
+cd /absolute/path/to/repository
+node packages/mycontexts-desktop/diagnostics/public-model-server.integration.mjs \
+  /absolute/path/to/public-model-fixtures.json \
+  /absolute/path/to/perspectives-core/dist/test.public-model-fixtures.node.js
+# On macOS, additionally restrict the Node test process to the fixture port:
+node packages/mycontexts-desktop/diagnostics/public-model-server.integration.mjs \
+  /absolute/path/to/public-model-fixtures.json \
+  /absolute/path/to/perspectives-core/dist/test.public-model-fixtures.node.js --sandbox
+node --test packages/mycontexts-desktop/diagnostics/public-model-server.test.mjs \
+  packages/mycontexts-desktop/diagnostics/offline-fixture-fetch.test.mjs
+```
+
+On the development macOS host, the sandboxed Node test also decoded all 11
+captured model bundles and 22 manifests through the fixture server. This is
+model validation, not a PDR installation or proof of complete network isolation.
+In the disposable macOS guest, these tests passed using the existing signed
+Node runtime and its PouchDB fetch dependency bundled into the read-only test
+share. The PDR decoded all 11 captured model bundles and all 22 manifest
+documents through the local HTTP server; manifest semantics were not checked.
+Overwriting a file on the host share produced stale, inconsistent contents in
+the guest; use a fresh directory for each run and verify input hashes.
+The separate fetch router rewrites only public model-repository reads to the
+loopback server and rejects redirects, writes and other destinations. It is
+test-only and is **not installed in the app or worker**. It does not intercept
+other network mechanisms such as XMLHttpRequest or WebSockets.
+
+These individually revisioned documents are not an atomic repository snapshot.
+The captured file is a disposable test input, not a backup. Neither the server
+nor the router establishes browser compatibility, redirects an installation,
+proves complete network isolation, or proves that an installation will succeed.
+
+The guest-only SharedWorker diagnostic exercises the browser PDR bundle and
+PouchDB against the fixture server. It installs the test router before loading
+the runtime, reads the server's model and manifest index, and displays the
+number of decoded records. Separate WebView and worker checks write fixed
+synthetic IndexedDB markers; each worker also writes and reopens a PouchDB
+marker. They do not delete the markers. A second worker disables only the PDR
+language key-value read, as a diagnostic control, not a production fallback.
+Neither worker initializes an installation or configures the production worker.
+Build both origin variants from the repository root:
+
+```sh
+pnpm --filter mycontexts-desktop run build:fixture-guest
+pnpm --filter mycontexts-desktop run build:fixture-http-guest
+node --test packages/mycontexts-desktop/diagnostics/fixture-worker-check.test.mjs
+```
+
+Only inside the disposable isolated guest, start the fixture server with the
+captured public fixture file, port `38753`, and a fresh copy of the built
+`dist/fixture-diagnostic` directory. Then open the two diagnostic apps
+separately:
+
+```sh
+node public-model-server.mjs /absolute/path/to/public-model-fixtures.json \
+  38753 /absolute/path/to/fixture-diagnostic
+```
+
+On 2026-12-25 in the macOS 26.6.2 guest, the embedded `tauri://localhost`
+WebView opened IndexedDB, but its SharedWorker reported origin `null` and
+failed to open IndexedDB or PouchDB with an invalid security-context error.
+Reading a synthetic Blob in that worker also failed with an I/O error. The
+normal PDR test failed before making repository requests. With the key-value
+read disabled, several fixture requests succeeded but bundle validation still
+failed; the precise cause of that failure was not established.
+
+The loopback-HTTP control reported `http://127.0.0.1:38753` in both WebView and
+SharedWorkers. The normal PDR decoded all 11 captured model bundles and 22
+manifest documents; the separate key-value-stub control also succeeded.
+Synthetic WebView and worker IndexedDB markers and worker PouchDB markers were
+found after the app process was closed and reopened. This is a feasibility
+result on one OS, not an installation, crash-durability or recovery test.
+
+The server fails if the selected port is occupied. It has no client
+authentication, and its CORS policy permits access to its public test data.
+The fetch router does not block other network mechanisms, so the separate guest
+network boundary remains essential and is not proven by this diagnostic.
+**Do not use this loopback server or origin as a production design**: endpoint
+ownership, interference by other local processes, origin/port stability,
+storage isolation, CSP and native permissions still require a secure design
+and validation. No real identity or installation data was used.
+
+For a disposable macOS guest created with Tart, the experimental launcher
+below connects the guest's Ethernet device to a Unix datagram socket whose
+other end discards frames; it does not forward them to the host network. It
+adds no host directory shares by default and disables audio, USB accessories
+and clipboard sharing. An optional `--share /absolute/path` exposes only the
+specified directory, read-only, as `diagnostics` in the guest. Use a dedicated
+directory containing only disposable test files. The launcher requires a
+dedicated Tart workspace and an existing guest:
+
+```sh
+python3 packages/mycontexts-desktop/diagnostics/isolated-tart-guest.py \
+  --tart /absolute/path/to/tart.app/Contents/MacOS/tart \
+  --tart-home /absolute/path/to/dedicated-tart-workspace \
+  mycontexts-offline
+python3 packages/mycontexts-desktop/diagnostics/isolated-tart-guest.test.py
+```
+
+On 2026-12-24, a fresh macOS 26.6.2 guest was started with this launcher.
+Inside the guest, IPv4 loopback ping succeeded, no default route was found,
+an IPv4 connection to `1.1.1.1:443` failed with network unreachable, an IPv6
+connection to `2606:4700:4700::1111:443` failed with no route, and DNS lookup
+of `perspectives.domains` failed. After restarting with a read-only share, the
+network control diagnostic reached both guest-local HTTP listeners from native
+code, the WebView and the SharedWorker. Local redirects succeeded and each
+local WebSocket attempt reached its listener, which intentionally rejected the
+handshake.
+
+The separate guest-only diagnostic makes anonymous HTTPS and WebSocket attempts
+to `1.1.1.1`, directly and, for HTTPS, through a local redirect. Build it with
+`pnpm --filter mycontexts-desktop run build:network-guest` and run it only in
+the disposable isolated guest. In that guest, both the WebView and SharedWorker
+reported failed direct and redirected HTTPS requests and rejected WebSockets,
+while the local control checks succeeded. The local server recorded each
+external redirect request once, confirming that the redirect was issued before
+the reported failure. A rejection can also be caused by TLS, CORS or server
+behavior and does not by itself prove a connection was blocked; these checks
+do not prove every external path is closed. Tart's initial OS installation uses
+its own default networking; no MyContexts installation was started during that
+step.
+
+Before attempting installation, prepare a disposable app profile and identity,
+a synthetic model repository and any required broker/database services. Enforce
+network access to test endpoints only, including redirects and WebSockets;
+demonstrate that real service endpoints are unreachable. Verify the actual
+storage location and ensure test cleanup cannot affect other applications.
+Then test installation, data creation, a full process restart and reopening,
+with explicit failures and no real keys or existing identity files. Restore and
+broker-offline behavior remain separate tests.
+
+An earlier development configuration used port 5177, which was already occupied;
+the spike briefly opened that existing server instead of its own. It was stopped
+without an installation or account action. The fixed development URL was then
+removed in favor of Tauri's built-in server. The revised development setup and
+the embedded application still need the remaining interactive tests with
+disposable data.

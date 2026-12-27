@@ -987,10 +987,10 @@ dispatchOnRequest r@{ request, subject, predicate, object, reactStateSetter, cor
     Api.SaveFile -> catchError
       ( case parsePerspectivesFile subject of
           Left errs -> sendResponse (Error corrId ("Could not parse PerspectivesFile: " <> subject <> ".")) setter
-          Right { roleFileName, propertyType, mimeType } -> do
+          Right { roleFileName, propertyType, mimeType, fileName } -> do
             newVal <- runMonadPerspectivesTransaction authoringRole
               ( do
-                  result <- saveFile (RoleInstance roleFileName) propertyType contextDescription mimeType Nothing
+                  result <- saveFile (RoleInstance roleFileName) propertyType contextDescription mimeType (Just fileName)
                   setProperty [ RoleInstance roleFileName ] propertyType Nothing [ Value result ]
                   pure result
               )
@@ -1006,7 +1006,10 @@ dispatchOnRequest r@{ request, subject, predicate, object, reactStateSetter, cor
             Nothing -> pure $ RoleProp (RoleInstance subject) (EnumeratedPropertyType predicate)
             Just x -> pure x
           { database, documentName } <- resourceIdentifier2DocLocator (unwrap rid)
-          ma <- getAttachment database documentName (typeUri2couchdbFilename predicate)
+          -- Cross-role legacy uploads may be stored on the requested role; retain their
+          -- existing lookup until those attachments can be migrated unambiguously.
+          let attachmentProperty = if rid == RoleInstance subject then unwrap replacementProperty else predicate
+          ma <- getAttachment database documentName (typeUri2couchdbFilename attachmentProperty)
           case ma of
             Nothing -> sendResponse (Error corrId ("No file found for property " <> predicate <> ".")) setter
             -- NOTE that we force the Foreign value through the api. This MUST be handled correctly in the proxy!

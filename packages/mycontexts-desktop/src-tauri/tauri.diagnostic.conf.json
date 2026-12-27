@@ -1,0 +1,22 @@
+{
+  "productName": "MyContexts Desktop Diagnostic",
+  "identifier": "domains.perspectives.mycontexts.desktop-diagnostic",
+  "build": {
+    "frontendDist": "../dist/diagnostics",
+    "beforeBuildCommand": "pnpm run build:diagnostic-assets"
+  },
+  "app": {
+    "windows": [
+      {
+        "create": false,
+        "title": "MyContexts Desktop Diagnostic",
+        "url": "probe/diagnostics.html",
+        "width": 800,
+        "height": 600
+      }
+    ]
+  },
+  "bundle": {
+    "active": true
+  }
+}
