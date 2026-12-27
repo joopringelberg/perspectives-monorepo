@@ -13,10 +13,20 @@ const root = process.cwd();
 const sharedTemp = path.resolve(root, '../../temp2');
 for (const peer of ['alice', 'bob']) {
   const dir = path.join(root, 'test/pdr-snapshot/newdeltas', peer);
+  const marker = path.join(dir, 'snapshot.complete');
+  if (!fs.existsSync(marker)) throw new Error(`Required clean snapshot missing: ${marker}`);
+  const markerContents = fs.readFileSync(marker, 'utf8');
+  const suffixes = ['_entities', '_post', '_models', '_invertedqueries', '_deltastore', '_resourceversions'];
+  if (markerContents.trim() !== 'done') {
+    const manifest = JSON.parse(markerContents);
+    if (manifest.version !== 2 || manifest.systemIdentifier !== `${peer}_macbook` || manifest.perspectivesUser !== peer) {
+      throw new Error(`Invalid snapshot identity: ${marker}`);
+    }
+    suffixes.push('_pendingtransactions', '_peerdelivery', '_causal', '_quarantinedtransactions');
+  }
   const names = [
     'snapshot.complete', 'keypair.json',
-    ...['_entities', '_post', '_models', '_invertedqueries', '_deltastore', '_resourceversions']
-      .map(suffix => `${peer}_macbook${suffix}.json`),
+    ...suffixes.map(suffix => `${peer}_macbook${suffix}.json`),
   ];
   for (const name of names) {
     if (!fs.existsSync(path.join(dir, name))) {

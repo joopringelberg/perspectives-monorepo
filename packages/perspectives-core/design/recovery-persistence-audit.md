@@ -214,11 +214,16 @@ Additional recovery domains:
   then include them rather than assuming they are disposable.
 
 The test snapshot harness is useful starting material, not a production backup:
-[`PDRInstance.js`](../test/layertests/PDRInstance.js#L71) dumps only six
-in-memory databases and exports test keys. Its restore strips revision metadata;
-the test keys are extractable. Neither property establishes a safe migration
-of real browser keys or revision-sensitive data. Do not commit snapshots or
-real installation data.
+[`PDRInstance.js`](../test/layertests/PDRInstance.js) now dumps ten in-memory
+databases and exports synthetic test keys. It invalidates an old completion
+marker before rewriting, checks its versioned test identity and refuses missing
+keys or reported document errors. Legacy six-database fixtures remain readable
+for existing tests; they are incomplete and must not be used to establish
+synchronization recovery. The harness does not quiesce writers, capture
+tombstones or conflict branches, preserve revision metadata or protect keys.
+Its restore is not atomic; it may leave test databases partially populated on
+failure. These tests establish neither production snapshot consistency nor safe
+peer continuity. Do not commit snapshots or real installation data.
 
 ## Contract for a first recovery implementation
 

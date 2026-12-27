@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { get as idbGet, set as idbSet } from 'idb-keyval';
-import { existsSync, mkdirSync, readdirSync } from 'fs';
-import { writeFile, readFile } from 'fs/promises';
+import { existsSync, mkdirSync, readFileSync, readdirSync } from 'fs';
+import { writeFile, readFile, rename, rm } from 'fs/promises';
 import PouchDB from 'pouchdb-core';
 import PouchDBMemoryAdapter from 'pouchdb-adapter-memory';
 
@@ -53,42 +53,42 @@ function stripRevision(doc) {
   return rest;
 }
 
-// Snapshot the six in-memory PouchDB databases belonging to a PDR instance
-// and the user's ECDSA keypair to `snapshotDir`.
-//
-// Files written:
-//   <snapshotDir>/<systemIdentifier>_entities.json
-//   <snapshotDir>/<systemIdentifier>_post.json
-//   <snapshotDir>/<systemIdentifier>_models.json
-//   <snapshotDir>/<systemIdentifier>_invertedqueries.json
-//   <snapshotDir>/<systemIdentifier>_deltastore.json
-//   <snapshotDir>/<systemIdentifier>_resourceversions.json
-//   <snapshotDir>/keypair.json
-//   <snapshotDir>/snapshot.complete   (written last as an atomic "done" marker)
-//
-// PureScript type: String -> String -> String -> Effect (Promise Unit)
-//   args: systemIdentifier, perspectivesUser, snapshotDir
+const legacySuffixes = ['_entities', '_post', '_models', '_invertedqueries', '_deltastore', '_resourceversions'];
+const recoverySuffixes = [...legacySuffixes, '_pendingtransactions', '_peerdelivery', '_causal', '_quarantinedtransactions'];
+
+function validSnapshotIdentity(systemIdentifier, perspectivesUser) {
+  return typeof systemIdentifier === 'string' && systemIdentifier.length > 0 &&
+    !/[\\/]/.test(systemIdentifier) &&
+    typeof perspectivesUser === 'string' && perspectivesUser.length > 0;
+}
+
+// Test-only snapshots omit tombstones, conflict branches and revision history.
 export function snapshotPDRImpl(systemIdentifier) {
   return function (perspectivesUser) {
     return function (snapshotDir) {
       return function () {
         return (async () => {
+          if (!validSnapshotIdentity(systemIdentifier, perspectivesUser)) throw new Error('Invalid test snapshot identity');
           mkdirSync(snapshotDir, { recursive: true });
+          await rm(`${snapshotDir}/snapshot.complete`, { force: true });
 
-          // Dump each database.
-          const suffixes = ['_entities', '_post', '_models', '_invertedqueries', '_deltastore', '_resourceversions'];
-          for (const suffix of suffixes) {
+          for (const suffix of recoverySuffixes) {
             const dbName = systemIdentifier + suffix;
             const db = new PouchDB(dbName, { adapter: 'memory' });
-            const result = await db.allDocs({ include_docs: true, attachments: true, binary: false });
-            const docs = result.rows
-              .map(row => row.doc)
-              .filter(doc => doc && !doc._deleted);
-            await writeFile(
-              `${snapshotDir}/${dbName}.json`,
-              JSON.stringify(docs, null, 2),
-              'utf8'
-            );
+            try {
+              const result = await db.allDocs({ include_docs: true, attachments: true, binary: false });
+              if (result.rows.some(row => !row.doc)) {
+                throw new Error(`Missing document body in test snapshot: ${dbName}`);
+              }
+              const docs = result.rows.map(row => row.doc).filter(doc => !doc._deleted);
+              await writeFile(
+                `${snapshotDir}/${dbName}.json`,
+                JSON.stringify(docs, null, 2),
+                'utf8'
+              );
+            } finally {
+              await db.close();
+            }
           }
 
           // Export the installation keypairs as JWK so they survive process restarts.
@@ -106,11 +106,15 @@ export function snapshotPDRImpl(systemIdentifier) {
               JSON.stringify({ privateJwk, publicJwk, transportPrivateJwk, transportPublicJwk }, null, 2),
               'utf8'
             );
-            // Write sentinel last so that a partial snapshot is never treated as complete.
-            // Only written when the keypair was also saved successfully.
-            await writeFile(`${snapshotDir}/snapshot.complete`, 'done', 'utf8');
+            const temporaryMarker = `${snapshotDir}/snapshot.complete.${crypto.randomUUID()}.tmp`;
+            try {
+              await writeFile(temporaryMarker, JSON.stringify({ version: 2, systemIdentifier, perspectivesUser }), { flag: 'wx' });
+              await rename(temporaryMarker, `${snapshotDir}/snapshot.complete`);
+            } finally {
+              await rm(temporaryMarker, { force: true });
+            }
           } else {
-            console.warn('[snapshotPDR] Keypair not found in idb-keyval store; snapshot not saved.');
+            throw new Error('Test snapshot keypair is missing');
           }
         })();
       };
@@ -118,8 +122,8 @@ export function snapshotPDRImpl(systemIdentifier) {
   };
 }
 
-// Restore the six in-memory PouchDB databases and the ECDSA keypair from a
-// snapshot previously created by snapshotPDRImpl.
+// Restore test databases and synthetic keys from a snapshot previously created
+// by snapshotPDRImpl. Legacy test snapshots have only six databases.
 //
 // The databases must NOT have been written to between process start and this
 // call. `bulkDocs` with stripped `_rev` values inserts every document as a
@@ -133,21 +137,19 @@ export function restoreSnapshotImpl(systemIdentifier) {
     return function (snapshotDir) {
       return function () {
         return (async () => {
-          // Restore databases.
-          const suffixes = ['_entities', '_post', '_models', '_invertedqueries', '_deltastore', '_resourceversions'];
-          for (const suffix of suffixes) {
-            const dbName = systemIdentifier + suffix;
-            const db = new PouchDB(dbName, { adapter: 'memory' });
-            const docsJson = await readFile(`${snapshotDir}/${dbName}.json`, 'utf8');
-            const docs = JSON.parse(docsJson);
-            if (docs.length > 0) {
-              // Strip revision fields: inserting without _rev creates fresh rev-1 entries.
-              const cleanDocs = docs.map(stripRevision);
-              await db.bulkDocs(cleanDocs);
-            }
+          if (!validSnapshotIdentity(systemIdentifier, perspectivesUser)) throw new Error('Invalid test snapshot identity');
+          if (!snapshotExistsImpl(snapshotDir)()) throw new Error('Incomplete test snapshot');
+          const marker = readSnapshotMarker(snapshotDir);
+          if (marker.version === 2 &&
+              (marker.systemIdentifier !== systemIdentifier || marker.perspectivesUser !== perspectivesUser)) {
+            throw new Error('Test snapshot identity mismatch');
           }
-
-          // Restore keypair.
+          const suffixes = marker.version === 2 ? recoverySuffixes : legacySuffixes;
+          const documents = await Promise.all(suffixes.map(async suffix => {
+            const docs = JSON.parse(await readFile(`${snapshotDir}/${systemIdentifier + suffix}.json`, 'utf8'));
+            if (!Array.isArray(docs)) throw new Error(`Invalid test snapshot database: ${suffix}`);
+            return docs.map(stripRevision);
+          }));
           const keypairJson = JSON.parse(
             await readFile(`${snapshotDir}/keypair.json`, 'utf8')
           );
@@ -172,6 +174,17 @@ export function restoreSnapshotImpl(systemIdentifier) {
             { name: 'RSA-OAEP', hash: 'SHA-256' },
             true, ['encrypt']
           );
+          for (let i = 0; i < suffixes.length; i++) {
+            const db = new PouchDB(systemIdentifier + suffixes[i], { adapter: 'memory' });
+            try {
+              if (documents[i].length > 0) {
+                const results = await db.bulkDocs(documents[i]);
+                if (results.some(result => result.error)) throw new Error(`Test snapshot restore failed: ${suffixes[i]}`);
+              }
+            } finally {
+              await db.close();
+            }
+          }
           await idbSet(perspectivesUser + '_privateKey', privateKey);
           await idbSet(perspectivesUser + '_publicKey', publicKey);
           await idbSet(perspectivesUser + '_transportPrivateKey', transportPrivateKey);
@@ -182,7 +195,7 @@ export function restoreSnapshotImpl(systemIdentifier) {
   };
 }
 
-// Destroy the six in-memory PouchDB databases belonging to `systemIdentifier`.
+// Destroy the test databases belonging to `systemIdentifier`.
 //
 // The memory adapter (memdown) keeps all databases in a process-wide store keyed
 // by name, so databases outlive the PDR instance that created them. Without this,
@@ -194,8 +207,7 @@ export function restoreSnapshotImpl(systemIdentifier) {
 export function destroyUserDatabasesImpl(systemIdentifier) {
   return function () {
     return (async () => {
-      const suffixes = ['_entities', '_post', '_models', '_invertedqueries', '_deltastore', '_resourceversions'];
-      for (const suffix of suffixes) {
+      for (const suffix of recoverySuffixes) {
         await new PouchDB(systemIdentifier + suffix, { adapter: 'memory' }).destroy();
       }
     })();
@@ -207,22 +219,29 @@ export function destroyUserDatabasesImpl(systemIdentifier) {
 // required by the current snapshot layout.
 //
 // PureScript type: String -> Effect Boolean
+function readSnapshotMarker(snapshotDir) {
+  const contents = readFileSync(`${snapshotDir}/snapshot.complete`, 'utf8');
+  if (contents.trim() === 'done') return { version: 1 };
+  try {
+    const marker = JSON.parse(contents);
+    if (marker?.version === 2 && validSnapshotIdentity(marker.systemIdentifier, marker.perspectivesUser)) {
+      return marker;
+    }
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+  return null;
+}
+
 export function snapshotExistsImpl(snapshotDir) {
   return function () {
     if (!existsSync(snapshotDir)) return false;
     const files = new Set(readdirSync(snapshotDir));
-    const hasRequiredDbSnapshot = suffix =>
-      Array.from(files).some(file => file.endsWith(`${suffix}.json`));
-    return (
-      files.has('snapshot.complete') &&
-      files.has('keypair.json') &&
-      hasRequiredDbSnapshot('_entities') &&
-      hasRequiredDbSnapshot('_post') &&
-      hasRequiredDbSnapshot('_models') &&
-      hasRequiredDbSnapshot('_invertedqueries') &&
-      hasRequiredDbSnapshot('_deltastore')
-      &&
-      hasRequiredDbSnapshot('_resourceversions')
-    );
+    if (!files.has('snapshot.complete') || !files.has('keypair.json')) return false;
+    const marker = readSnapshotMarker(snapshotDir);
+    if (!marker) return false;
+    return marker.version === 2
+      ? recoverySuffixes.every(suffix => files.has(`${marker.systemIdentifier}${suffix}.json`))
+      : legacySuffixes.every(suffix => Array.from(files).some(file => file.endsWith(`${suffix}.json`)));
   };
 }

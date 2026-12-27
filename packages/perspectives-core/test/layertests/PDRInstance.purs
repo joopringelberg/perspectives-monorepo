@@ -125,15 +125,14 @@ loadKeypair = loadKeypairImpl >>> toAffE
 -- SNAPSHOT / RESTORE
 -----------------------------------------------------------
 
--- | Dump the four in-memory PouchDB databases of a PDR instance and the
--- | ECDSA keypair to `snapshotDir`.  A sentinel file `snapshot.complete` is
--- | written last so that only fully-written snapshots are considered valid.
+-- | Dump ten in-memory PouchDB databases and synthetic keys for test fixtures.
+-- | A versioned sentinel is written last. This is not a production backup.
 -- |
 -- | Parameters: systemIdentifier, perspectivesUser, snapshotDir
 foreign import snapshotPDRImpl :: String -> String -> String -> Effect (Promise Unit)
 
--- | Restore the four in-memory PouchDB databases and the ECDSA keypair from a
--- | snapshot written by `snapshotPDRImpl`.  Call this before `createUserDatabases`
+-- | Restore the in-memory databases and synthetic keys from a test snapshot.
+-- | Legacy fixtures contain only six databases. Call this before `createUserDatabases`
 -- | so that the PDR state map is populated with pre-filled database instances.
 -- |
 -- | Parameters: systemIdentifier, perspectivesUser, snapshotDir
