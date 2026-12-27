@@ -69,11 +69,18 @@ Power-loss durability and cross-database consistency remain unproven.
    newly included stores can contain sensitive synchronization data and are
    copied to the already-configured remote server, subject to its database
    creation and access permissions. Individual database failures are logged
-   and do not stop the loop; a successful pass is not recorded as a verified,
+   and do not stop attempts for the other databases; the pass now reports an
+   error if any copy fails. A successful pass is not recorded as a verified,
    consistent installation checkpoint.
    The initial dirty-resource flush now propagates errors and aborts the pass
-   before database copying begins. The ordinary periodic flush still logs
-   failures and leaves resources queued for retry. This stricter prerequisite
+   before database copying begins. The copy rejects PouchDB's per-document
+   failures even when replication reports completion, and disables replication
+   checkpoints so a later pass retries documents rejected by an earlier pass.
+   This rescans source changes on each pass and may be expensive for large
+   databases. It does not repair previously existing target corruption or
+   prove that source and target are equivalent. Replication cancellation is
+   not proof that every in-flight storage operation has stopped. The ordinary
+   periodic flush still logs failures and leaves resources queued for retry. This stricter prerequisite
    does not stop concurrent writers or make the subsequent copy consistent.
    See [`Main.purs`](../src/core/Main.purs#L216) and
    [`backupUserDatabases`](../src/core/Main.purs#L511).
@@ -164,7 +171,8 @@ acquiring the existing diagnostic lease alone does not establish this boundary.
 The desktop installation-store prototype now records runtime-start and
 clean-shutdown states and refuses snapshot eligibility after interruption.
 It can also persistently mark a restored installation as requiring
-reconciliation. Neither mechanism is connected to the PDR, its processes,
+reconciliation, or create a new restored marker with that block set in its
+initial transaction. Neither mechanism is connected to the PDR, its processes,
 backup or restore; a copied clean marker is not automatically recognized as
 a restore. See the [desktop prototype](../../mycontexts-desktop/README.md#installation-state-prototype).
 No snapshot mechanism is implemented yet.

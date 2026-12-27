@@ -105,6 +105,24 @@ impl Drop for InstallationLease {
 
 impl InstallationStore {
     pub fn create(path: &Path, user_id: &str, device_name: &str) -> Result<Self, StoreError> {
+        Self::create_inner(path, user_id, device_name, false)
+    }
+
+    /// Create an isolated restore marker that can never start as a normal installation.
+    pub fn create_restored(
+        path: &Path,
+        user_id: &str,
+        device_name: &str,
+    ) -> Result<Self, StoreError> {
+        Self::create_inner(path, user_id, device_name, true)
+    }
+
+    fn create_inner(
+        path: &Path,
+        user_id: &str,
+        device_name: &str,
+        reconciliation_required: bool,
+    ) -> Result<Self, StoreError> {
         validate_identity(user_id, device_name)?;
         let path = resolve_path(path)?;
         let path = path.as_path();
@@ -133,9 +151,12 @@ impl InstallationStore {
                  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                  runtime TEXT NOT NULL CHECK (runtime IN ('unclean', 'running', 'clean')),
                  reconciliation_required INTEGER NOT NULL CHECK (reconciliation_required IN (0, 1))
-             );
-             INSERT INTO lifecycle VALUES (1, 'unclean', 0);"
+             );"
         ))?;
+        transaction.execute(
+            "INSERT INTO lifecycle VALUES (1, 'unclean', ?1)",
+            params![i64::from(reconciliation_required)],
+        )?;
         transaction.execute(
             "INSERT INTO installation VALUES (1, ?1, ?2, 'installing')",
             params![user_id, device_name],
@@ -560,6 +581,37 @@ mod tests {
             Err(StoreError::ReconciliationRequired)
         ));
         original.ensure_snapshot_ready().unwrap();
+    }
+
+    #[test]
+    fn restored_staging_is_blocked_from_creation_and_cannot_replace_a_store() {
+        let dir = private_tempdir();
+        let path = dir.path().join("restore.sqlite");
+        let restored = InstallationStore::create_restored(&path, "user", "device").unwrap();
+        assert!(matches!(
+            restored.ensure_snapshot_ready(),
+            Err(StoreError::ReconciliationRequired)
+        ));
+        drop(restored);
+
+        let mut restored = InstallationStore::open(&path).unwrap();
+        assert_eq!(
+            restored.read().unwrap().phase,
+            InstallationPhase::Installing
+        );
+        restored.mark_complete("user", "device").unwrap();
+        assert!(matches!(
+            restored.start_runtime(),
+            Err(StoreError::ReconciliationRequired)
+        ));
+        drop(restored);
+        assert!(InstallationStore::create_restored(&path, "other", "device").is_err());
+        let mut reopened = InstallationStore::open(&path).unwrap();
+        assert_eq!(reopened.read().unwrap().user_id, "user");
+        assert!(matches!(
+            reopened.start_runtime(),
+            Err(StoreError::ReconciliationRequired)
+        ));
     }
 
     #[test]

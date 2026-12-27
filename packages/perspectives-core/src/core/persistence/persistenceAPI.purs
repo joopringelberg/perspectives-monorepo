@@ -355,6 +355,17 @@ foreign import replicateDatabaseImpl
        DatabaseName
        Unit
 
+-- | Replicate without resumable checkpoints and reject partial document writes.
+replicateDatabaseChecked :: forall f. DatabaseName -> DatabaseName -> MonadPouchdb f Unit
+replicateDatabaseChecked sourceDbName targetDbName =
+  liftAff $ fromEffectFnAff $ runEffectFnAff2 replicateDatabaseCheckedImpl sourceDbName targetDbName
+
+foreign import replicateDatabaseCheckedImpl
+  :: EffectFn2
+       DatabaseName
+       DatabaseName
+       Unit
+
 -----------------------------------------------------------
 -- RECOVERFROMRECOVERYPOINT
 -----------------------------------------------------------

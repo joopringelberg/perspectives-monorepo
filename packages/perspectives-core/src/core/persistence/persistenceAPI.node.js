@@ -24,6 +24,7 @@ import PouchDBReplication from "pouchdb-replication";
 import { createRequire } from "module";
 import { dirname } from "path";
 import { ensureDatabaseInfoImpl, withDatabaseInfoCache } from "./databaseInfo.js";
+import { replicateWithoutCheckpoint } from "./checkedReplication.js";
 
 export { ensureDatabaseInfoImpl };
 
@@ -309,6 +310,22 @@ export function replicateDatabaseImpl (sourceDbName, targetDbName) {
 
     return function(cancelError, cancelerError, cancelerSuccess) {
       cancelerSuccess();
+    };
+  };
+}
+
+export function replicateDatabaseCheckedImpl(sourceDbName, targetDbName) {
+  return function(onError, onSuccess) {
+    const sourceDb = createDatabaseImpl(sourceDbName);
+    const targetDb = createDatabaseImpl(targetDbName);
+    const operation = replicateWithoutCheckpoint(sourceDb, targetDb);
+    operation.then(onSuccess, error => onError(convertPouchError(error)));
+    return function(_cancelError, cancelerError, cancelerSuccess) {
+      try {
+        operation.cancel().then(cancelerSuccess, cancelerError);
+      } catch (error) {
+        cancelerError(error);
+      }
     };
   };
 }

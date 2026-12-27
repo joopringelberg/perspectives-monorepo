@@ -17,6 +17,7 @@
 import PouchDB from "pouchdb-browser";
 // Resolved from output/Perspectives.Persistence.API/foreign.js after compilation.
 import { ensureDatabaseInfoImpl, withDatabaseInfoCache } from "../../src/core/persistence/databaseInfo.js";
+import { replicateWithoutCheckpoint } from "../../src/core/persistence/checkedReplication.js";
 
 export { ensureDatabaseInfoImpl };
 
@@ -263,6 +264,22 @@ export function replicateDatabaseImpl (sourceDbName, targetDbName) {
 
     return function(cancelError, cancelerError, cancelerSuccess) {
       cancelerSuccess();
+    };
+  };
+}
+
+export function replicateDatabaseCheckedImpl(sourceDbName, targetDbName) {
+  return function(onError, onSuccess) {
+    const sourceDb = new PouchDB(sourceDbName, { fetch: captureFetch });
+    const targetDb = new PouchDB(targetDbName, { fetch: captureFetch });
+    const operation = replicateWithoutCheckpoint(sourceDb, targetDb);
+    operation.then(onSuccess, error => onError(convertPouchError(error)));
+    return function(_cancelError, cancelerError, cancelerSuccess) {
+      try {
+        operation.cancel().then(cancelerSuccess, cancelerError);
+      } catch (error) {
+        cancelerError(error);
+      }
     };
   };
 }

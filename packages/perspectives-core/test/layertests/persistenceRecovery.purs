@@ -69,6 +69,13 @@ import Test.Unit.Main (runTest)
 
 foreign import recoveringDatabase :: Effect { database :: PouchdbDatabase, allowWrites :: Effect Unit }
 
+foreign import rejectingBackupServer
+  :: EffectFnAff
+       { url :: String
+       , paths :: Effect (Array String)
+       , close :: EffectFnAff Unit
+       }
+
 foreign import remoteDatabase
   :: EffectFnAff
        { url :: String
@@ -108,6 +115,18 @@ theSuite = suite "Persistence recovery" do
       for_ suffixes \suffix -> do
         deleteDatabase (prefix <> suffix)
         deleteDatabase (targetPrefix <> prefix <> suffix)
+
+  test "automatic copy attempts all databases and reports failed targets" $
+    bracket (fromEffectFnAff rejectingBackupServer) (\server -> fromEffectFnAff server.close) \server ->
+      runPerspectivesWithoutCouchdb "backup-target-failure" do
+        outcome <- try $ backupUserDatabases server.url
+        paths <- liftEffect server.paths
+        liftAff do
+          assert "A failed database copy must fail the overall pass" case outcome of
+            Left _ -> true
+            Right _ -> false
+          for_ [ "_models", "_entities", "_invertedqueries", "_post", "_resourceversions", "_deltastore", "_pendingtransactions", "_peerdelivery", "_causal", "_quarantinedtransactions" ] \suffix ->
+            assert ("Backup should attempt " <> suffix) $ any (contains $ Pattern suffix) paths
 
   for_ [ "persisted", "pending", "new", "absent" ] \mode ->
     test ("repeated publication cache invalidation makes no HTTP requests: " <> mode) $

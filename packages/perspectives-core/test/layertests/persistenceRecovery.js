@@ -87,6 +87,26 @@ export function remoteDatabase(onError, onSuccess)
   return (_error, _onError, onSuccess) => server.close(() => onSuccess());
 }
 
+export function rejectingBackupServer(onError, onSuccess)
+{
+  const paths = [];
+  const server = createServer((request, response) => {
+    paths.push(new URL(request.url, "http://localhost").pathname);
+    response.writeHead(403, { "content-type": "application/json" });
+    response.end(JSON.stringify({ error: "forbidden", reason: "injected backup failure" }));
+  });
+  server.once("error", onError);
+  server.listen(0, "127.0.0.1", () => onSuccess({
+    url: `http://127.0.0.1:${server.address().port}/`,
+    paths: () => [...paths],
+    close: (closeError, closeSuccess) => {
+      server.close(error => error ? closeError(error) : closeSuccess());
+      return (_error, _onError, onSuccess) => onSuccess();
+    },
+  }));
+  return (_error, _onError, onSuccess) => server.close(() => onSuccess());
+}
+
 export function recoveringDatabase()
 {
   let writable = false;

@@ -24,7 +24,7 @@ module Main where
 import Control.Monad.AvarMonadAsk (gets, modify)
 import Control.Monad.Cont (lift)
 import Control.Promise (toAff)
-import Data.Array (cons, foldM, head)
+import Data.Array (catMaybes, cons, foldM, head)
 import Data.Date (Date)
 import Data.DateTime (DateTime, date)
 import Data.DateTime.Instant (Instant, instant, unInstant)
@@ -36,6 +36,7 @@ import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
 import Data.Nullable (Nullable, toMaybe, toNullable)
 import Data.Tuple (Tuple(..))
+import Data.Traversable (for)
 import Effect (Effect)
 import Control.Monad.Rec.Class (forever)
 import Effect.Aff (Aff, Error, Fiber, Milliseconds(..), catchError, delay, error, forkAff, joinFiber, killFiber, launchAff_, runAff, throwError, try)
@@ -72,7 +73,7 @@ import Perspectives.ModelTranslation (getCurrentLanguageFromIDB)
 import Perspectives.ModelUpgrade (runModelUpgrades)
 import Perspectives.Names (getMySystem)
 import Perspectives.Parsing.Messages (PerspectivesError(..))
-import Perspectives.Persistence.API (DatabaseName, Keys(..), PouchdbUser, UserName, compactDatabase, createDatabase, databaseInfo, decodePouchdbUser', deleteDatabase, replicateDatabase)
+import Perspectives.Persistence.API (DatabaseName, Keys(..), PouchdbUser, UserName, compactDatabase, createDatabase, databaseInfo, decodePouchdbUser', deleteDatabase, replicateDatabaseChecked)
 import Perspectives.Persistence.API (recoverFromRecoveryPoint) as Persistence
 import Perspectives.Persistence.CausalStore (causalDatabaseName)
 import Perspectives.Persistence.CouchdbFunctions (setSecurityDocument)
@@ -525,14 +526,20 @@ backupUserDatabases url = do
   peerDelivery <- peerDeliveryDatabaseName
   causal <- causalDatabaseName
   quarantine <- quarantineDatabaseName
-  for_ [ models, entities, invertedQueries, post, resourceVersions, deltaStore, pendingTransactions, peerDelivery, causal, quarantine ] \source ->
+  results <- for [ models, entities, invertedQueries, post, resourceVersions, deltaStore, pendingTransactions, peerDelivery, causal, quarantine ] \source ->
     catchError
       ( do
           let target = url <> source
           createDatabase target
-          replicateDatabase source target
+          replicateDatabaseChecked source target
+          pure Nothing
       )
-      \e -> logPerspectivesError $ Custom $ "Could not back up database " <> source <> ": " <> show e
+      \e -> do
+        logPerspectivesError $ Custom $ "Could not back up database " <> source <> ": " <> show e
+        pure $ Just source
+  case catMaybes results of
+    [] -> pure unit
+    failed -> throwError $ error $ "Automatic backup incomplete; failed databases: " <> show failed
 
 forkJustInTimeModelLoader :: AVar JustInTimeModelLoad -> Aff Unit
 forkJustInTimeModelLoader modelToLoadAVar = run

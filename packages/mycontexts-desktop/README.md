@@ -97,7 +97,9 @@ eligibility before returning. An interrupted runtime remains in the running
 state and cannot be restarted or snapshotted through this prototype.
 Version-1 markers migrate as unclean. An isolated restored marker can be
 marked as requiring reconciliation, which persistently blocks runtime startup;
-there is no method to clear that condition.
+there is no method to clear that condition. A new restored marker can instead
+be created exclusively with reconciliation required from its first committed
+state, avoiding a window where an initialized staging marker is writable.
 
 These are only host-controlled prerequisites, not proof of a consistent
 snapshot or an implemented restore gate. The host must actually stop and join
