@@ -55,13 +55,13 @@ import Perspectives.Parsing.Arc.PhaseThree (phaseThree)
 import Perspectives.Parsing.Arc.PhaseTwo (traverseDomain)
 import Perspectives.Parsing.Arc.PhaseTwoDefs (runPhaseTwo')
 import Perspectives.Parsing.Arc.Position (ArcPosition(..))
-import Perspectives.Persistence.API (addDocument_, deleteDatabase, documentsInRange, getDocument, withDatabase)
-import Perspectives.Persistence.CausalStore (CausalInstallationDoc(..), CausalRoleDoc(..), causalDatabaseName, ensureCausalEpoch, getCausalRole, recordCausalDelta, reserveCausalStamp)
+import Perspectives.Persistence.API (addDocument_, deleteDatabase, documentsInRange, getDocument, getDocument_, withDatabase)
+import Perspectives.Persistence.CausalStore (CausalInstallationDoc(..), CausalRoleDoc(..), causalDatabaseName, ensureCausalEpoch, getCausalRole, recordCausalDelta, reserveCausalStamp, saveCausalRole)
 import Perspectives.Persistence.DeltaStore (getDeltasForResource, pruneDeltasThrough, storeDeltaFromSignedDelta)
 import Perspectives.Persistence.DeltaStoreTypes (DeltaStoreRecord(..))
 import Perspectives.Persistence.PendingTransactionStore (PendingTransactionRecord(..), blockedStatus, failedStatus, getAllPendingTransactions, maxFailedAttempts, pendingTransactionDatabaseName, recordFailedTransaction)
 import Perspectives.Persistence.QuarantineStore (QuarantinedTransaction(..), getQuarantinedTransactions, quarantineDatabaseName)
-import Perspectives.Persistence.ResourceVersionStore (getResourceVersion, resetResourceVersion, setResourceVersion)
+import Perspectives.Persistence.ResourceVersionStore (getResourceVersion, incrementResourceVersion, resetResourceVersion, setResourceVersion)
 import Perspectives.Persistence.Types (withoutResourceRepair)
 import Perspectives.Persistent (forceSaveContext, forceSaveRole, getPerspectContext, getPerspectRol, saveEntiteit, tryGetPerspectContext, tryGetPerspectRol)
 import Perspectives.Representation.Class.Cacheable (cacheEntity)
@@ -1084,6 +1084,37 @@ theSuite = suite "Causal role deletion and coordinated cutover" do
     equal (first.dot.counter + 1) second.dot.counter
     equal [ first.dot ] second.context
     assert "Independent installations of one author need different actors" $ other.dot.actor /= first.dot.actor
+
+  for_ [ false, true ] \rotateInstallation ->
+    test ("rewinding stored counters can reuse later versions: rotate installation=" <> show rotateInstallation) $
+      Binding.withFixture Binding.localPeer [] [] do
+        let
+          role = "visible"
+          key = "def:#visible#recovery-test"
+        void $ lift $ reserveCausalStamp role
+        CausalRoleDoc snapshot <- lift $ getCausalRole role
+        snapshotVersion <- lift $ incrementResourceVersion key
+        later <- lift $ reserveCausalStamp role
+        laterVersion <- lift $ incrementResourceVersion key
+
+        -- Model the relevant restored state, not a complete installation restore.
+        CausalRoleDoc current <- lift $ getCausalRole role
+        lift $ saveCausalRole $ CausalRoleDoc snapshot { _rev = current._rev }
+        lift $ resetResourceVersion key snapshotVersion
+        when rotateInstallation do
+          db <- lift causalDatabaseName
+          CausalInstallationDoc installation <- lift $ getDocument_ db "installation"
+          void $ lift $ addDocument_ db
+            (CausalInstallationDoc installation { installation = installation.installation <> "-restored" })
+            "installation"
+        restored <- lift $ reserveCausalStamp role
+        restoredVersion <- lift $ incrementResourceVersion key
+        liftAff do
+          equal laterVersion restoredVersion
+          if rotateInstallation then
+            assert "A new installation changes the causal actor" $ restored.dot.actor /= later.dot.actor
+          else
+            equal later.dot restored.dot
 
   test "validates actor ownership, counters and required stamps before mutation" $
     withSigningFixture true \key -> do

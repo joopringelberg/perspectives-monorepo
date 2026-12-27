@@ -71,6 +71,10 @@ Power-loss durability and cross-database consistency remain unproven.
    creation and access permissions. Individual database failures are logged
    and do not stop the loop; a successful pass is not recorded as a verified,
    consistent installation checkpoint.
+   The initial dirty-resource flush now propagates errors and aborts the pass
+   before database copying begins. The ordinary periodic flush still logs
+   failures and leaves resources queued for retry. This stricter prerequisite
+   does not stop concurrent writers or make the subsequent copy consistent.
    See [`Main.purs`](../src/core/Main.purs#L216) and
    [`backupUserDatabases`](../src/core/Main.purs#L511).
 3. The local/remote CouchDB move copies eight databases, including causal and
@@ -127,6 +131,46 @@ and [`quarantineStore.purs`](../src/core/persistence/quarantineStore.purs#L29).
 The automatic-copy coverage test replicates synthetic documents between isolated
 in-memory PouchDB databases. It does not validate remote CouchDB permissions,
 cross-store consistency, attachments, key recovery or restore-and-continue.
+
+## Snapshot boundary and restored writers
+
+The transaction ownership flag is not a snapshot barrier. Besides the
+transaction runner, the runtime has independent persistence and synchronization
+work:
+
+* The periodic dirty-resource flush runs independently in
+  [`Main.purs`](../src/core/Main.purs#L494). Transaction settlement can also
+  enqueue work to run after its owning transaction.
+* Incoming-message processing settles and retries pending records outside the
+  ordinary transaction; broker receipts also delete outbox documents directly.
+  See [`incomingPost.purs`](../src/core/amqpTransport/incomingPost.purs#L96)
+  and [`incomingPost.purs`](../src/core/sync/incomingPost.purs#L57).
+* Peer-delivery records are updated separately after an outbox packet is
+  persisted ([`peerDeliveryStore.purs`](../src/core/persistence/peerDeliveryStore.purs#L139)).
+  Model loading, upgrades, direct database operations and frontend key-value
+  writes must also be stopped or accounted for.
+
+The first desktop snapshot design should use a **verified offline boundary**
+rather than assuming that a live transaction lock covers these writers: prevent
+new requests and network admission, finish or safely retain in-flight work,
+strictly flush dirty resources, stop and join every database and key-value
+writer, and close their handles. Hold an installation-wide exclusive lease
+through capture, including all cooperating processes and frontend writers.
+Only after verifying these conditions may an implementation copy a complete
+inventory and publish a checkpoint. Crash recovery and durable shutdown
+evidence, non-cooperating writers, storage flush guarantees, and secure key
+capture remain to be designed and tested. An unexpected process exit or
+acquiring the existing diagnostic lease alone does not establish this boundary.
+No such snapshot mechanism is implemented yet.
+
+The synthetic counter test in [`causalSync.purs`](../test/causalSync.purs)
+models rollback of a role clock and resource version after later writes. Without
+rotation, the next causal dot and resource version repeat; with a new
+installation identity, the causal actor changes but the resource version still
+repeats. This characterizes the local hazard, not a complete restore or peer
+convergence test. Restored installations must remain unable to write until a
+reconciliation protocol covers both counters, pending/outbox state and peers
+that observed later writes. A strict resource flush alone is not that protocol.
 
 Additional recovery domains:
 

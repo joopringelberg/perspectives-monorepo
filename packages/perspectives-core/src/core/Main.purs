@@ -83,7 +83,7 @@ import Perspectives.Persistence.QuarantineStore (quarantineDatabaseName)
 import Perspectives.Persistence.ResourceVersionStore (resourceVersionDatabaseName)
 import Perspectives.Persistence.State (getSystemIdentifier, withCouchdbUrl)
 import Perspectives.Persistence.Types (Credential(..))
-import Perspectives.Persistent (entitiesDatabaseName, invertedQueryDatabaseName, postDatabaseName, saveMarkedResources)
+import Perspectives.Persistent (entitiesDatabaseName, invertedQueryDatabaseName, postDatabaseName, saveMarkedResources, saveMarkedResourcesStrict)
 import Perspectives.Persistent.FromViews (getSafeViewOnDatabase)
 import Perspectives.PerspectivesState (addBinding, defaultRuntimeOptions, disableAllLogging, disableTopicLogging, modelsDatabaseName, newPerspectivesState, pushFrame, pushMessage, removeMessage, resetCaches, restoreFrame, setModelUris, setTopicLogLevel, withTransactionPriority)
 import Perspectives.Proxy (handleClientRequest, receivePDRStatusMessageChannel, pdrStatusMessageChannel, registerPutUserIntegrityChoice) as Proxy
@@ -514,7 +514,7 @@ forkRemoteBackups url state = do
 
 backupUserDatabases :: String -> MonadPerspectives Unit
 backupUserDatabases url = do
-  saveMarkedResources
+  saveMarkedResourcesStrict
   entities <- entitiesDatabaseName
   models <- modelsDatabaseName
   invertedQueries <- invertedQueryDatabaseName

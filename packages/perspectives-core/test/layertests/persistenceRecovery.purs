@@ -24,7 +24,7 @@ import Effect.Aff (Aff, Milliseconds(..), bracket, delay, error, forkAff, killFi
 import Effect.Aff.Class (liftAff)
 import Effect.Aff.Compat (EffectFnAff, fromEffectFnAff)
 import Effect.Class (liftEffect)
-import Foreign.Object (insert, lookup, singleton)
+import Foreign.Object (insert, keys, lookup, singleton)
 import Main (backupUserDatabases, forkReferentialIntegrityFixer)
 import Perspectives.Assignment.Update (addRoleInstanceToContext)
 import Perspectives.ContextAndRole (defaultContextRecord, defaultRolRecord)
@@ -39,7 +39,7 @@ import Perspectives.Persistence.API (addDocument, addDocumentImpl, databaseInfo,
 import Perspectives.Persistence.DeltaStore (getDeltasForResource, storeDeltaFromSignedDelta)
 import Perspectives.Persistence.RunEffectAff (runEffectFnAff3)
 import Perspectives.Persistence.Types (PouchdbDatabase, runMonadPouchdb, withoutResourceRepair)
-import Perspectives.Persistent (entitiesDatabaseName, forceSaveRole, getPerspectContext, getPerspectRol, removeEntiteit, saveEntiteit_, saveMarkedPublicResources, saveMarkedResources)
+import Perspectives.Persistent (entitiesDatabaseName, forceSaveRole, getPerspectContext, getPerspectRol, removeEntiteit, saveEntiteit_, saveMarkedPublicResources, saveMarkedResources, saveMarkedResourcesStrict)
 import Perspectives.PerspectivesState (getMissingResource)
 import Perspectives.Query.QueryTypes (Calculation(..), Domain(..), RoleInContext(..))
 import Perspectives.ReferentialIntegrity (fixReferences)
@@ -509,6 +509,38 @@ theSuite = suite "Persistence recovery" do
       liftAff $ assert "A successful retry should clear the queue" (not $ elem (Rle roleId) pendingAfterRetry)
       saved <- getPerspectRol roleId
       liftAff $ equal (Just "1-saved") (rev saved)
+
+  test "aborts a backup before copying when a marked resource cannot be saved" $
+    runPerspectivesWithoutCouchdb "backup-flush-failure" do
+      stub <- liftEffect recoveringDatabase
+      database <- entitiesDatabaseName
+      modify \s -> s { databases = insert database stub.database s.databases }
+      void $ saveEntiteit_ roleId role
+      before <- gets (keys <<< _.databases)
+      result <- try $ backupUserDatabases "backup_"
+      pending <- gets _.entitiesToBeStored
+      after <- gets (keys <<< _.databases)
+      liftAff do
+        assert "A failed flush must fail the backup" case result of
+          Left _ -> true
+          Right _ -> false
+        assert "The failed resource must remain queued" $ elem (Rle roleId) pending
+        equal before after
+      liftEffect stub.allowWrites
+      saveMarkedResourcesStrict
+      remaining <- gets _.entitiesToBeStored
+      liftAff $ assert "A successful strict retry clears the resource" $ not $ elem (Rle roleId) remaining
+
+  test "a strict flush reports a marked resource missing from the cache" $
+    runPerspectivesWithoutCouchdb "strict-flush-missing" do
+      modify \s -> s { entitiesToBeStored = [ Rle roleId ] }
+      result <- try saveMarkedResourcesStrict
+      remaining <- gets _.entitiesToBeStored
+      liftAff do
+        assert "A missing cached resource must fail the flush" case result of
+          Left _ -> true
+          Right _ -> false
+        assert "The missing resource must remain queued" $ elem (Rle roleId) remaining
 
   test "evicts previously persisted public contexts when their remote document is missing" do
     runPerspectivesWithoutCouchdb "publication-cache-recovery" do

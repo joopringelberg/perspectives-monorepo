@@ -50,6 +50,7 @@ module Perspectives.Persistent
   , saveEntiteit
   , saveEntiteit_
   , saveMarkedResources
+  , saveMarkedResourcesStrict
   , saveMarkedPublicResources
   , forceSaveRole
   , forceSaveDomeinFile
@@ -66,7 +67,7 @@ import Prelude
 import Control.Monad.AvarMonadAsk (gets, modify)
 import Control.Monad.Error.Class (try)
 import Control.Monad.Except (catchError, throwError)
-import Data.Array (cons, delete, elemIndex, filter)
+import Data.Array (cons, delete, elemIndex, filter, null)
 import Data.Either (Either(..))
 import Data.Foldable (for_)
 import Data.Maybe (Maybe(..), isJust, maybe)
@@ -312,6 +313,16 @@ forceSaveEntiteit r entId = do
 saveMarkedResources :: MonadPerspectives Unit
 saveMarkedResources = gets _.entitiesToBeStored >>= saveResources
 
+-- | Flush marked resources without hiding failures; this does not quiesce concurrent writers.
+saveMarkedResourcesStrict :: MonadPerspectives Unit
+saveMarkedResourcesStrict = do
+  pending <- gets _.entitiesToBeStored
+  for_ pending saveResource
+  remaining <- gets _.entitiesToBeStored
+  unless (null remaining)
+    $ throwError
+    $ error "Cannot complete the persistence flush: resources remain marked for saving"
+
 -- | Saves only the marked resources in the public scheme. Peers learn about public resources through
 -- | transactions; these resources should be retrievable by the time such a transaction arrives.
 -- | Failed saves remain queued for a later persistence pass.
@@ -326,15 +337,16 @@ saveMarkedPublicResources = gets _.entitiesToBeStored >>= saveResources <<< filt
 saveResources :: Array ResourceToBeStored -> MonadPerspectives Unit
 saveResources toBeSaved =
   for_ toBeSaved \(rs :: ResourceToBeStored) ->
-    try
-      ( case rs of
-          Ctxt c -> void $ saveCachedEntiteit rs (c :: ContextInstance)
-          Rle r -> void $ saveCachedEntiteit rs (r :: RoleInstance)
-          Dfile d -> void $ saveCachedEntiteit rs (d :: ModelUri Stable)
-      ) >>= case _ of
+    try (saveResource rs) >>= case _ of
       Left e -> do
         warnPersistence ("Could not save resource " <> show rs <> " because: " <> show e)
       _ -> pure unit
+
+saveResource :: ResourceToBeStored -> MonadPerspectives Unit
+saveResource rs = case rs of
+  Ctxt c -> void $ saveCachedEntiteit rs (c :: ContextInstance)
+  Rle r -> void $ saveCachedEntiteit rs (r :: RoleInstance)
+  Dfile d -> void $ saveCachedEntiteit rs (d :: ModelUri Stable)
 
 -- | Assumes the entity a has been cached. 
 -- | In case saving the resource fails, the (entity) cache is restored.
