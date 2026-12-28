@@ -6,11 +6,12 @@ order, this one applies.
 
 ## Milestones
 
-**Current milestone: M2**
+**Current milestone: M3**
 
 - [x] ~~**M1 — The real PDR runs on durable storage, without a window**~~ — reached 2026-12-28;
   `test:m1` passed (29 tests, including 20 forced kills); commit ebb135064
-- [ ] **M2 — MyContexts can be installed and used in the desktop app**
+- [x] ~~**M2 — MyContexts can be installed and used in the desktop app**~~ — reached 2026-12-28;
+  `test:m2` passed (9 tests that operate the real app); commit af39f102a
 - [ ] **M3 — Quitting, crashing, sleeping and upgrading are safe**
 - [ ] **M4 — Desktop and browser users work together**
 - [ ] **M5 — Automatic backup, and a planned move to another computer**
@@ -126,13 +127,13 @@ and the Keychain prototype.
 - Transfer files in bounded pieces.
 
 **Done when** `test:m2` passes and these are checked in the app itself:
-- [ ] installing a new account and installing with an existing key file both work;
-- [ ] data and settings are present after quitting and reopening;
-- [ ] two windows show each other's changes, and closing one ends its subscriptions
+- [x] installing a new account and installing with an existing key file both work;
+- [x] data and settings are present after quitting and reopening;
+- [x] two windows show each other's changes, and closing one ends its subscriptions
       without disturbing the other;
-- [ ] a file of 32 MiB can be added, reopened and saved unchanged;
-- [ ] no private key appears in the SQLite file, window storage or logs;
-- [ ] the browser version still builds and its tests still pass.
+- [x] a file of 32 MiB can be added, reopened and saved unchanged;
+- [x] no private key appears in the SQLite file, window storage or logs;
+- [x] the browser version still builds and its tests still pass.
 
 ## M3 — Quitting, crashing, sleeping and upgrading are safe
 
@@ -313,3 +314,6 @@ These matter, but the desktop milestones do not depend on them.
 | 2026-12-28 | Planned move separated from recovery after loss | A cleanly retired copy leaves nothing to reconcile |
 | 2026-12-28 | SQLite through `node:sqlite` and PouchDB's own LevelDB adapter is kept | It passes the same storage tests as in-memory PouchDB and survives forced kills |
 | 2026-12-28 | The silent exit during model loading needs no change to the PDR | A time limit in the old test had stopped the model loader; reproduced on purpose |
+| 2026-12-28 | Each window gets a `MessagePort` made by a small bridge, so `perspectives-proxy` needs no desktop channel of its own | Its existing channel for message ports carries requests, subscriptions and files unchanged |
+| 2026-12-28 | Fixed in the PDR: installing an existing account on a second device | After reading the identity document, the PDR did not record how the installation's own roles were made, and stopped. The defect is not specific to the desktop |
+| 2026-12-28 | The installation screen requires both files for a further installation | It silently made new keys for an existing identity when the key file was missing |

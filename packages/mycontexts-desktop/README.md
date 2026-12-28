@@ -1,15 +1,47 @@
-# MyContexts desktop spike
+# MyContexts desktop
 
 The order of work and current progress are in the [milestone plan](PLAN.md).
-The section below describes the production PDR host. The rest of this document
-describes the experiments done so far, all in `diagnostics/`.
+The next two sections describe the application. The rest of this document
+describes the experiments done before it, all in `diagnostics/`.
+
+## The development app
+
+On macOS, a debug build is a working MyContexts: install an account, work, quit and
+continue later. It is for synthetic accounts only. Release builds and other platforms
+still show that the desktop version is not available.
+
+You need the prerequisites below, a Rust toolchain, and Node 23.6.1 or a later version
+with `node:sqlite`. The path of the Node that builds the app is stored in the app.
+
+```sh
+pnpm --filter mycontexts-desktop run build:development  # builds everything
+pnpm --filter mycontexts-desktop run test:m2            # builds everything and operates the real app
+```
+
+The program is `src-tauri/target/debug/mycontexts-desktop-spike` (or in `CARGO_TARGET_DIR`).
+
+- **Data** is in `~/Library/Application Support/domains.perspectives.mycontexts.desktop-development/`.
+  The file `installed` in it marks that an installation exists, so a missing installation
+  file is reported and never replaced.
+- **Private keys** are in the macOS Keychain only. After a rebuild, macOS asks permission
+  to read them, because the app is not signed; the window stays empty until you answer.
+- **Windows** are ordinary MyContexts pages. `window/bridge.mjs` gives each of them a
+  connection to the PDR and access to the settings. `src-tauri/src/desktop.rs` passes the
+  messages on in pieces of at most 1 MiB. A window that closes loses its subscriptions.
+- **The browser version** uses the same screens. `src/desktopHost.ts` in `mycontexts`
+  tells them which of the two they run in.
+- **Not available yet:** the ARC editor, removing an installation, and every item of the
+  later milestones.
+
+`test:m2` starts the app with its own data directory and keychain, and opens windows on
+your screen for about two minutes. It needs a logged-in macOS session. Do not build
+MyContexts for the browser at the same time: both builds write to `mycontexts/dist`.
 
 ## The PDR host
 
-`host/` contains the process that will run the PDR for the desktop application.
-It is not yet started by the application. The process speaks framed messages over
-standard input and output (`main.mjs`, `frames.mjs`), so logging goes to standard
-error. Clients use the ordinary `perspectives-proxy`.
+`host/` contains the process that runs the PDR; the application starts and stops it.
+It speaks framed messages over standard input and output (`main.mjs`, `frames.mjs`), so
+logging goes to standard error. Clients use the ordinary `perspectives-proxy`.
 
 - **One file per installation.** `installation-file.mjs` keeps every PDR database
   and the key-value data in one SQLite file. It uses `node:sqlite`, which is still
@@ -21,7 +53,7 @@ error. Clients use the ordinary `perspectives-proxy`.
   checks the whole file and refuses it when it is missing, damaged, unfinished,
   already in use or readable by other users. Nothing is replaced by an empty database.
 - **Keys** are passed in when an installation is opened, kept in memory, and refused
-  by the file. Storing them in the Keychain is part of M2.
+  by the file. The application keeps them in the Keychain.
 - **Changes** to roles and contexts are written every 10 seconds and when the host is
   stopped, as in the browser. A forced kill can lose the changes since the last write.
 
@@ -36,13 +68,13 @@ The tests cover forced process kills, not power failure.
 
 ## The experiments
 
-This is an experimental Tauri shell around the existing MyContexts web build.
+These were made with an experimental Tauri shell around the existing MyContexts web build.
 It is **not a supported application** and must not be used with real
 installations or sensitive data. It does not implement backup, browser-to-desktop
 migration, native storage, updates, signing, or production security policy.
 
-The shared MyContexts UI blocks standalone startup and installation with an
-explicit message until the native storage and isolation gates are complete.
+In these diagnostic builds the shared MyContexts UI blocks startup and installation
+with an explicit message.
 Browser behavior is unchanged.
 
 The desktop shell has its own experimental application identifier and does not
