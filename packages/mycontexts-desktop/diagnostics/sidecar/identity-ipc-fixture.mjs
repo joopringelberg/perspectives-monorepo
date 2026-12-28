@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import process from "node:process";
-import { loadIdentity, provisionIdentity } from "./identity-bundle.mjs";
+import { loadIdentity, provisionIdentity } from "../../host/identity-bundle.mjs";
 import { IdentityPipe } from "./identity-ipc.mjs";
 import { createIdentityKeyValueProvider } from "./identity-keyval.mjs";
 import { configureNodeKeyValueStore, get, set, del, clear } from "../../../perspectives-core/src/core/idb-keyval.node.js";

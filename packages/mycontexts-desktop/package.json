@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "build:host": "pnpm --dir ../perspectives-core exec rollup -c ../mycontexts-desktop/host/rollup.config.mjs",
+    "test:storage": "node --no-warnings --test test/storage.test.mjs",
+    "test:m1": "pnpm --dir ../perspectives-core exec spago build && pnpm --dir ../perspectives-proxy run build && pnpm run build:host && node --no-warnings test/record-models.mjs && node --no-warnings --test --test-reporter=spec test/storage.test.mjs test/frames.test.mjs test/m1.test.mjs",
     "dev:desktop": "tauri dev",
     "build:desktop": "tauri build --no-bundle",
     "build:diagnostic": "tauri build --debug --bundles app --config src-tauri/tauri.diagnostic.conf.json",
@@ -22,8 +25,10 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.9.6",
+    "abstract-leveldown": "6.3.0",
     "eventsource": "^2.0.2",
     "leveldown": "6.1.1",
+    "perspectives-proxy": "workspace:^",
     "pouchdb-adapter-http": "9.0.0",
     "pouchdb-adapter-leveldb-core": "9.0.0",
     "pouchdb-core": "9.0.0",

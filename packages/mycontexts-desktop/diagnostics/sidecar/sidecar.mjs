@@ -5,7 +5,7 @@ import { isAbsolute, join } from "node:path";
 import process from "node:process";
 import { createInterface } from "node:readline";
 import * as keyval from "./keyval.mjs";
-import { ChannelOwnership } from "./channel-ownership.mjs";
+import { ChannelOwnership } from "../../host/channel-ownership.mjs";
 import { diagnosticDatabaseFactory } from "./storage.mjs";
 
 const stdio = process.argv.includes("--stdio");

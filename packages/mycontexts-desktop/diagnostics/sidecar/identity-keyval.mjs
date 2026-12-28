@@ -1,4 +1,4 @@
-import { loadIdentity } from "./identity-bundle.mjs";
+import { loadIdentity } from "../../host/identity-bundle.mjs";
 
 const KEY_SUFFIXES = new Map([
   ["_publicKey", "signingPublicKey"],

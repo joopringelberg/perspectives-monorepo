@@ -1,5 +1,41 @@
 # MyContexts desktop spike
 
+The order of work and current progress are in the [milestone plan](PLAN.md).
+The section below describes the production PDR host. The rest of this document
+describes the experiments done so far, all in `diagnostics/`.
+
+## The PDR host
+
+`host/` contains the process that will run the PDR for the desktop application.
+It is not yet started by the application. The process speaks framed messages over
+standard input and output (`main.mjs`, `frames.mjs`), so logging goes to standard
+error. Clients use the ordinary `perspectives-proxy`.
+
+- **One file per installation.** `installation-file.mjs` keeps every PDR database
+  and the key-value data in one SQLite file. It uses `node:sqlite`, which is still
+  marked experimental in the Node version used here (23.6.1).
+- **PouchDB on top of it.** `pouch-storage.mjs` supplies PouchDB's own LevelDB
+  adapter with that file as its store. The adapter reports read errors as missing
+  documents; after a storage error the host therefore refuses all further access.
+- **Creating and opening are separate.** Creating refuses an existing file. Opening
+  checks the whole file and refuses it when it is missing, damaged, unfinished,
+  already in use or readable by other users. Nothing is replaced by an empty database.
+- **Keys** are passed in when an installation is opened, kept in memory, and refused
+  by the file. Storing them in the Keychain is part of M2.
+- **Changes** to roles and contexts are written every 10 seconds and when the host is
+  stopped, as in the browser. A forced kill can lose the changes since the last write.
+
+```sh
+pnpm --filter mycontexts-desktop run test:m1       # builds everything and runs all M1 tests
+pnpm --filter mycontexts-desktop run test:storage  # only the storage tests
+```
+
+The first run reads the public models from `perspectives.domains` and records them in
+`test/.fixtures/`; later runs are offline. Delete that directory to use newer models.
+The tests cover forced process kills, not power failure.
+
+## The experiments
+
 This is an experimental Tauri shell around the existing MyContexts web build.
 It is **not a supported application** and must not be used with real
 installations or sensitive data. It does not implement backup, browser-to-desktop

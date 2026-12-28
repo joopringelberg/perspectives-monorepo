@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ChannelOwnership } from "./sidecar/channel-ownership.mjs";
+import { ChannelOwnership } from "../host/channel-ownership.mjs";
 
 test("clients can address only their own channel and correlation IDs", () => {
   const ownership = new ChannelOwnership();

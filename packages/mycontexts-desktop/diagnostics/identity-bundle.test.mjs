@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, webcrypto } from "node:crypto";
 import test from "node:test";
 import { TextEncoder } from "node:util";
-import { loadIdentity, provisionIdentity } from "./sidecar/identity-bundle.mjs";
+import { loadIdentity, provisionIdentity } from "../host/identity-bundle.mjs";
 
 function keys() {
   const signing = generateKeyPairSync("ec", { namedCurve: "secp384r1" });

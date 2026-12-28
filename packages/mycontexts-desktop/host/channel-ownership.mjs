@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Joop Ringelberg (joopringelberg@gmail.com), Cor Baars
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 const CHANNEL_WIDTH = 1_000_000;
 const CHANNEL_REQUESTS = new Set([
   "pdrStarted", "isUserLoggedIn", "runPDR", "createAccount", "resetAccount",
@@ -27,12 +30,19 @@ export class ChannelOwnership {
   }
 
   disconnect(client) {
-    if (!this.clients.delete(client)) throw new Error("Unknown client");
+    const channelId = this.requireClient(client);
+    this.clients.delete(client);
+    return channelId;
+  }
+
+  requireClient(client) {
+    const channelId = this.clients.get(client);
+    if (channelId === undefined) throw new Error("Unknown client");
+    return channelId;
   }
 
   validate(client, message) {
-    const channelId = this.clients.get(client);
-    if (channelId === undefined) throw new Error("Unknown client");
+    const channelId = this.requireClient(client);
     if (!message || typeof message !== "object" || Array.isArray(message)) {
       throw new Error("Invalid request");
     }

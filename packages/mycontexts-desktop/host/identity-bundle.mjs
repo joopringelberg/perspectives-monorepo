@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Joop Ringelberg (joopringelberg@gmail.com), Cor Baars
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import { webcrypto } from "node:crypto";
 import { TextDecoder, TextEncoder } from "node:util";
 
@@ -63,6 +66,11 @@ async function importAndVerify(bundle) {
     throw new Error("Invalid or mismatched identity key material");
   }
   return { signingPublicKey, signingPrivateKey, transportPublicKey, transportPrivateKey };
+}
+
+// Checks that both key pairs match and returns CryptoKeys whose private parts cannot be exported.
+export async function importIdentity(userId, keys) {
+  return importAndVerify(normalize(accountFor(userId), keys));
 }
 
 export async function provisionIdentity(store, userId, keys) {

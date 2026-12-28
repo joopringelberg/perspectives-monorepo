@@ -1,0 +1,253 @@
+// SPDX-FileCopyrightText: 2026 Joop Ringelberg (joopringelberg@gmail.com), Cor Baars
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// One SQLite file holds a complete installation: every PDR database and the key-value data.
+// A copy of that file therefore captures all of them at a single moment.
+
+import { Buffer } from "node:buffer";
+import { closeSync, constants, fchmodSync, lstatSync, openSync, unlinkSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import process from "node:process";
+import { DatabaseSync } from "node:sqlite";
+
+const APPLICATION_ID = 0x4d594358; // "MYCX"
+const SCHEMA_VERSION = 1;
+const SCHEMA = `
+  CREATE TABLE installation (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL CHECK (state IN ('installing', 'complete')));
+  INSERT INTO installation VALUES (1, 'installing');
+  CREATE TABLE databases (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, required INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE entries (id INTEGER PRIMARY KEY, db INTEGER NOT NULL REFERENCES databases (id), key BLOB NOT NULL, value BLOB NOT NULL, UNIQUE (db, key));
+  CREATE TABLE keyval (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`;
+const ITERATOR_PAGE = 100;
+const VIEW_MARK = "-mrview-";
+
+function checkFile(path) {
+  let info;
+  try {
+    info = lstatSync(path);
+  } catch (error) {
+    if (error.code === "ENOENT") throw new Error(`The installation file is missing: ${path}`, { cause: error });
+    throw error;
+  }
+  if (!info.isFile() || (process.getuid && info.uid !== process.getuid())) {
+    throw new Error(`Not an installation file owned by this user: ${path}`);
+  }
+  if (process.platform !== "win32" && (info.mode & 0o077) !== 0) {
+    throw new Error(`The installation file is accessible to other users: ${path}`);
+  }
+}
+
+export class InstallationFile {
+  #db;
+  #statements = new Map();
+  #ids = new Map();
+  #failure;
+
+  // Creating refuses an existing file; opening refuses a missing or damaged one.
+  static create(path) {
+    if (!isAbsolute(path)) throw new Error("Expected an absolute installation path");
+    const descriptor = openSync(path, constants.O_CREAT | constants.O_EXCL | constants.O_RDWR, 0o600);
+    try {
+      fchmodSync(descriptor, 0o600);
+    } finally {
+      closeSync(descriptor);
+    }
+    try {
+      return new InstallationFile(path, true);
+    } catch (error) {
+      unlinkSync(path);
+      throw error;
+    }
+  }
+
+  static open(path) {
+    if (!isAbsolute(path)) throw new Error("Expected an absolute installation path");
+    checkFile(path);
+    return new InstallationFile(path, false);
+  }
+
+  constructor(path, creating) {
+    this.path = path;
+    this.#db = new DatabaseSync(path);
+    try {
+      // Only effective when set before the first read.
+      this.#db.exec("PRAGMA locking_mode = EXCLUSIVE");
+      if (creating) this.#initialise();
+      else this.#validate();
+    } catch (error) {
+      this.#db.close();
+      this.#db = undefined;
+      if (creating) throw error;
+      throw new Error(`The installation file is damaged or not recognised: ${error.message}`, { cause: error });
+    }
+  }
+
+  #configure() {
+    this.#db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON; PRAGMA foreign_keys = ON;");
+  }
+
+  #initialise() {
+    this.#configure();
+    this.#db.exec(`BEGIN IMMEDIATE; ${SCHEMA} PRAGMA application_id = ${APPLICATION_ID}; PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
+  }
+
+  #validate() {
+    // Identify the file before changing anything in it.
+    if (this.#db.prepare("PRAGMA application_id").get().application_id !== APPLICATION_ID) {
+      throw new Error("it is not a MyContexts installation");
+    }
+    const version = this.#db.prepare("PRAGMA user_version").get().user_version;
+    if (version !== SCHEMA_VERSION) throw new Error(`unsupported version ${version}`);
+    this.#configure();
+    const [check] = this.#db.prepare("PRAGMA integrity_check(1)").all();
+    if (check.integrity_check !== "ok") throw new Error(check.integrity_check);
+    if (this.state === "complete") {
+      const required = this.#db.prepare(
+        "SELECT name, EXISTS (SELECT 1 FROM entries WHERE db = databases.id) AS filled FROM databases WHERE required = 1",
+      ).all();
+      if (required.length === 0) throw new Error("its list of databases is missing");
+      const missing = required.filter(row => !row.filled).map(row => row.name);
+      if (missing.length > 0) throw new Error(`missing data in ${missing.join(", ")}`);
+    }
+  }
+
+  get state() {
+    const row = this.#db.prepare("SELECT state FROM installation WHERE id = 1").get();
+    if (!row) throw new Error("the installation state is missing");
+    return row.state;
+  }
+
+  // From now on, opening this file requires every database that exists at this moment.
+  markComplete() {
+    this.transaction(() => {
+      if (this.state !== "installing") throw new Error("The installation is already complete");
+      this.#db.prepare("UPDATE databases SET required = 1 WHERE instr(name, ?) = 0").run(VIEW_MARK);
+      this.#db.exec("UPDATE installation SET state = 'complete' WHERE id = 1");
+    });
+  }
+
+  // PouchDB's LevelDB layer reports every read error as a missing document. After a failure
+  // nothing may be read or written any more, or missing data would be mistaken for empty data.
+  get failure() {
+    return this.#failure;
+  }
+
+  #guard(action) {
+    if (this.#failure) throw this.#failure;
+    if (!this.#db) throw new Error("The installation file is closed");
+    try {
+      return action();
+    } catch (error) {
+      this.#failure = new Error(`Installation storage failed: ${error.message}`, { cause: error });
+      throw this.#failure;
+    }
+  }
+
+  #statement(sql) {
+    let statement = this.#statements.get(sql);
+    if (!statement) this.#statements.set(sql, statement = this.#db.prepare(sql));
+    return statement;
+  }
+
+  transaction(action) {
+    return this.#guard(() => {
+      this.#db.exec("BEGIN IMMEDIATE");
+      try {
+        const result = action();
+        this.#db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        if (this.#db.isTransaction !== false) {
+          try { this.#db.exec("ROLLBACK"); } catch { /* The original error is reported. */ }
+        }
+        throw error;
+      }
+    });
+  }
+
+  databaseNames() {
+    return this.#guard(() => this.#statement("SELECT name FROM databases ORDER BY name").all().map(row => row.name));
+  }
+
+  openDatabase(name) {
+    return this.#guard(() => {
+      this.#statement("INSERT INTO databases (name) VALUES (?) ON CONFLICT (name) DO NOTHING").run(name);
+      this.#ids.set(name, this.#statement("SELECT id FROM databases WHERE name = ?").get(name).id);
+    });
+  }
+
+  destroyDatabase(name) {
+    this.transaction(() => {
+      this.#statement("DELETE FROM entries WHERE db = (SELECT id FROM databases WHERE name = ?)").run(name);
+      // A required database that is emptied on purpose is recreated immediately; until then the file does not open.
+      this.#statement("DELETE FROM databases WHERE name = ? AND required = 0").run(name);
+      this.#ids.delete(name);
+    });
+  }
+
+  #id(name) {
+    const id = this.#ids.get(name);
+    if (id === undefined) throw new Error(`Database ${name} is not open`);
+    return id;
+  }
+
+  get(name, key) {
+    return this.#guard(() => {
+      const row = this.#statement("SELECT value FROM entries WHERE db = ? AND key = ?").get(this.#id(name), key);
+      return row && Buffer.from(row.value.buffer, row.value.byteOffset, row.value.byteLength);
+    });
+  }
+
+  write(name, operations) {
+    this.transaction(() => {
+      const id = this.#id(name);
+      for (const { type, key, value } of operations) {
+        if (type === "del") this.#statement("DELETE FROM entries WHERE db = ? AND key = ?").run(id, key);
+        else this.#statement("INSERT INTO entries (db, key, value) VALUES (?, ?, ?) ON CONFLICT (db, key) DO UPDATE SET value = excluded.value").run(id, key, value);
+      }
+    });
+  }
+
+  // Bounds are inclusive or exclusive buffers, or undefined.
+  page(name, { lower, lowerOpen, upper, upperOpen, reverse, limit = ITERATOR_PAGE }) {
+    return this.#guard(() => {
+      const conditions = ["db = ?"];
+      const parameters = [this.#id(name)];
+      if (lower) { conditions.push(`key ${lowerOpen ? ">" : ">="} ?`); parameters.push(lower); }
+      if (upper) { conditions.push(`key ${upperOpen ? "<" : "<="} ?`); parameters.push(upper); }
+      return this.#statement(
+        `SELECT key, value FROM entries WHERE ${conditions.join(" AND ")} ORDER BY key ${reverse ? "DESC" : "ASC"} LIMIT ?`,
+      ).all(...parameters, limit).map(({ key, value }) => ({
+        key: Buffer.from(key.buffer, key.byteOffset, key.byteLength),
+        value: Buffer.from(value.buffer, value.byteOffset, value.byteLength),
+      }));
+    });
+  }
+
+  getValue(key) {
+    return this.#guard(() => {
+      const row = this.#statement("SELECT value FROM keyval WHERE key = ?").get(key);
+      return row ? JSON.parse(row.value) : undefined;
+    });
+  }
+
+  setValue(key, text) {
+    this.#guard(() => this.#statement("INSERT INTO keyval VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(key, text));
+  }
+
+  deleteValue(key) {
+    this.#guard(() => this.#statement("DELETE FROM keyval WHERE key = ?").run(key));
+  }
+
+  clearValues() {
+    this.#guard(() => this.#statement("DELETE FROM keyval").run());
+  }
+
+  close() {
+    if (!this.#db) return;
+    this.#statements.clear();
+    this.#db.close();
+    this.#db = undefined;
+  }
+}
