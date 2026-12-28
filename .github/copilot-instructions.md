@@ -15,6 +15,7 @@ perspectives-monorepo/
 ├── packages/
 │   ├── perspectives-core/          # PureScript PDR – the core runtime
 │   ├── mycontexts/                 # React/Vite browser app (the end-user product)
+│   ├── mycontexts-desktop/         # Tauri desktop app (experimental; see its PLAN.md)
 │   ├── arc-editor/                 # Standalone Monaco ARC source editor
 │   ├── perspectives-react/         # Reusable React UI component library
 │   ├── perspectives-proxy/         # TypeScript bridge between GUI and PDR
@@ -164,6 +165,12 @@ Registry used: **purs registry 60.6.0**
 
 ---
 
+## Desktop Application (Tauri)
+
+All work on the desktop version of MyContexts/PDR, in whichever package, follows the [milestone plan](../packages/mycontexts-desktop/PLAN.md). Read it first, work on the current milestone as a whole, and **cross off each milestone in the plan as soon as it has been reached and verified**.
+
+---
+
 ## Per-Package Instructions
 
 Detailed instructions for each package are in `.github/instructions/`:
@@ -172,6 +179,7 @@ Detailed instructions for each package are in `.github/instructions/`:
 |---|---|
 | perspectives-core | [perspectives-core.instructions.md](instructions/perspectives-core.instructions.md) |
 | mycontexts | [mycontexts.instructions.md](instructions/mycontexts.instructions.md) |
+| mycontexts-desktop | [mycontexts-desktop.instructions.md](instructions/mycontexts-desktop.instructions.md) |
 | arc-editor | [arc-editor.instructions.md](instructions/arc-editor.instructions.md) |
 | perspectives-react | [perspectives-react.instructions.md](instructions/perspectives-react.instructions.md) |
 | perspectives-proxy | [perspectives-proxy.instructions.md](instructions/perspectives-proxy.instructions.md) |

@@ -1,0 +1,315 @@
+# MyContexts desktop: milestone plan
+
+This plan decides what is worked on next for the Tauri desktop version of
+MyContexts/PDR, and in what order. Where another document gives a different
+order, this one applies.
+
+## Milestones
+
+**Current milestone: M2**
+
+- [x] ~~**M1 — The real PDR runs on durable storage, without a window**~~ — reached 2026-12-28;
+  `test:m1` passed (29 tests, including 20 forced kills); commit ebb135064
+- [ ] **M2 — MyContexts can be installed and used in the desktop app**
+- [ ] **M3 — Quitting, crashing, sleeping and upgrading are safe**
+- [ ] **M4 — Desktop and browser users work together**
+- [ ] **M5 — Automatic backup, and a planned move to another computer**
+- [ ] **M6 — Signed macOS release for pilot users**
+- [ ] **M7 — Recovery after losing a computer**
+- [ ] **M8 — Moving an existing browser installation to the desktop**
+- [ ] **M9 — Windows and Linux**
+
+## Instructions for Copilot
+
+1. **Work on the current milestone as a whole.** Split it into todos and keep
+   going until every "Done when" item holds. A finished subtask is not a reason
+   to stop or to ask what is next.
+2. **Stop early only** for an item listed under "Needed from Joop", for a
+   decision that changes what users experience and has no default here, or for a
+   blocker that survived several different attempts. State the blocker and the
+   exact next step.
+3. **Build only what the current milestone's "Done when" list needs.** Put other
+   ideas under [Later](#later-separate-plans) in one line. Do not add diagnostic
+   apps, helpers without a caller, or research documents.
+4. **Use the defaults in this plan** instead of reopening them. If the evidence
+   contradicts a default, change it in the [decision log](#decision-log) and say why.
+5. **Give each milestone one acceptance command**, `test:m1`, `test:m2` and so on,
+   in this package's `package.json`. Commands of reached milestones must keep passing.
+6. **Cross off a milestone as soon as it is reached, in the same set of changes.**
+   - Do this only after running the acceptance command and checking every
+     "Done when" item. Never cross off a milestone that is partly done.
+   - Tick the box, strike through the title and add the evidence:
+     `- [x] ~~**M1 — …**~~ — reached 2027-01-15; test:m1 passed; commit abc1234`
+     (write `uncommitted` if there is no commit yet).
+   - Tick its "Done when" items and move **Current milestone** to the next one.
+   - If a later change breaks a reached milestone, untick it and repair it first.
+7. **Report against the milestone**: which "Done when" items hold, which do not,
+   and what comes next. Do not present groundwork as a milestone.
+8. **Do not commit unless asked.**
+9. **Use synthetic accounts and data only until M6 is reached.** Never touch a real
+   installation, browser profile or existing test snapshot.
+10. **Keep the browser version working.** Shared behaviour belongs in the shared
+    packages; this package contains only what is specific to the desktop.
+11. **Keep the Mac awake during long runs** with `caffeinate -i <command>`, lid open.
+    Sleep has already caused timeouts that looked like hangs.
+
+## Why this order
+
+Earlier work went deep into restoring an old copy safely before there was a
+desktop application to restore. That left many tested parts that nothing uses.
+This plan first makes one working application and then makes it safe, step by step.
+
+A **planned move** is also much easier than **recovery after loss**. If the old
+copy is shut down cleanly and writes nothing afterwards, the new copy simply
+continues. Only a backup that is *older* than the lost installation needs help
+from peers. The planned move therefore comes in M5 and recovery after loss in M7.
+
+## Architecture defaults
+
+| Subject | Default |
+|---|---|
+| Where the PDR runs | In a Node process started by Tauri. A SharedWorker on Tauri's own origin cannot open IndexedDB on the tested macOS version. |
+| User interface | The existing MyContexts build, connected through `perspectives-proxy`. |
+| Storage | PouchDB on SQLite, with all PDR databases and the key-value data in **one file per installation**. One SQLite copy then captures all databases at the same moment. Proven in M1. |
+| Keys | macOS Keychain. Private keys are never written to the SQLite file or a log. |
+| Network | The PDR process connects to repositories, broker and CouchDB as the browser version does. The window loads only bundled content. |
+| Messaging | The existing RabbitMQ broker. |
+| First platform | macOS. |
+
+---
+
+## M1 — The real PDR runs on durable storage, without a window
+
+**Result:** a production host process installs an account, stores data on disk and
+still has it after a restart.
+
+**Starts from:** `diagnostics/sidecar/`, the database and key-value hooks in the
+Node build of `perspectives-core`, and the public model fixture server.
+
+**Work:**
+- Create the production host in `host/`, separate from `diagnostics/`. It accepts
+  `createAccount`, `runPDR` and normal PDR requests.
+- Build the SQLite storage and run one set of storage tests against both it and the
+  existing in-memory PouchDB.
+- Make installation reliable outside the browser. One earlier run ended silently
+  with exit code 0 during model loading; find out why.
+
+**Done when** `test:m1` shows, offline and against local model fixtures, that:
+- [x] a new account is installed and the PDR starts through the normal proxy requests;
+- [x] a context, a role, a property and a file survive a normal stop and start;
+- [x] after 20 forced kills during writes, the PDR always starts, reads what was
+      saved and can write again. Only changes from the PDR's 10-second save
+      interval may be missing;
+- [x] a missing or damaged database gives a clear error and is never silently
+      replaced by an empty one;
+- [x] the storage tests cover revisions, conflicts, deletions, attachments, views
+      and replication.
+
+**Not included:** window, Keychain (the test supplies keys), broker.
+
+## M2 — MyContexts can be installed and used in the desktop app
+
+**Result:** on a Mac you open the app, install a new account through the normal
+screens, work in it, quit, reopen, and continue.
+
+**Starts from:** the Tauri shell, the pipe bridge and binary transfer diagnostics,
+and the Keychain prototype.
+
+**Work:**
+- Add a desktop channel to `perspectives-proxy` that carries all requests, responses,
+  subscriptions and status messages.
+- Put MyContexts' direct `idb-keyval` use behind one shared interface, with a
+  browser and a desktop implementation.
+- Store identity keys in the Keychain, both for a new account and for an existing
+  account installed with its key file.
+- Replace the "desktop is not ready" screen, for development builds only.
+- Transfer files in bounded pieces.
+
+**Done when** `test:m2` passes and these are checked in the app itself:
+- [ ] installing a new account and installing with an existing key file both work;
+- [ ] data and settings are present after quitting and reopening;
+- [ ] two windows show each other's changes, and closing one ends its subscriptions
+      without disturbing the other;
+- [ ] a file of 32 MiB can be added, reopened and saved unchanged;
+- [ ] no private key appears in the SQLite file, window storage or logs;
+- [ ] the browser version still builds and its tests still pass.
+
+## M3 — Quitting, crashing, sleeping and upgrading are safe
+
+**Result:** the user never has to think about how or when the app stops.
+
+**Starts from:** timed-transaction tracking, database closing, the lifecycle test
+harness and `installation_store.rs`.
+
+**Work:**
+- Give the PDR one shutdown operation: refuse new work, finish accepted work, save
+  everything, stop all background services, close storage, then report success or failure.
+- Allow one running copy per installation; opening the app again shows the existing window.
+- Restart the PDR process after a crash and reconnect the windows.
+- Make a failed save visible: the PDR's `Save` request now reports success even when a
+  role or context could not be saved.
+
+**Done when** `test:m3` shows that:
+- [ ] quitting directly after a change loses nothing, and nothing is written after
+      shutdown reports success;
+- [ ] a failed save or close is shown to the user and not recorded as a clean stop;
+- [ ] a killed PDR process restarts and open windows recover without reinstalling;
+- [ ] a second start cannot open the same installation twice;
+- [ ] the app works after sleep and wake;
+- [ ] an installation made by the previous version opens after an upgrade.
+
+## M4 — Desktop and browser users work together
+
+**Result:** a desktop user and a browser user exchange invitations and changes as
+two browser users do now.
+
+**Work:** run the existing broker connection in the desktop host, reconnect after
+network loss and sleep, and give each installation its own queue.
+
+**Done when** `test:m4` shows, with a real test broker, that:
+- [ ] a desktop and a browser installation connect through an invitation and see
+      each other's changes in both directions;
+- [ ] changes made while either side is offline arrive after it reconnects, once;
+- [ ] two installations of the same user each receive messages from a peer;
+- [ ] a message that arrives during a crash is not lost.
+
+**Not included:** sending file contents to peers. The browser version does not do
+that for private files either.
+
+**Needed from Joop:** permission to use a test broker, local or remote, with
+synthetic accounts.
+
+## M5 — Automatic backup, and a planned move to another computer
+
+**Result:** losing the computer no longer means losing the data, and a user can
+move to a new computer.
+
+**Work:**
+- Back up automatically to a folder the user chooses: all databases, files, settings
+  and keys, from one moment, encrypted with a passphrase.
+- Verify every backup by opening it. Show when the last verified backup was made
+  and warn when it is too old.
+- Planned move: make a final backup, permanently retire the old copy, and continue
+  on the new computer.
+- Open an ordinary, older backup **read-only**, so that all data can be consulted.
+
+**Done when** `test:m5` shows that:
+- [ ] a backup made while the app is in use restores to exactly one moment, including
+      files, waiting messages and keys;
+- [ ] an interrupted, damaged or incomplete backup is never presented as usable;
+- [ ] a moved installation can write directly and exchange changes with a peer, and
+      the old copy refuses to start;
+- [ ] an older backup opens read-only: every change is refused and nothing is sent;
+- [ ] a wrong passphrase or missing key gives a clear message.
+
+**Needed from Joop:** agreement that a forgotten passphrase makes a backup unusable.
+This is the default, because MyContexts has no central party that could reset it.
+
+## M6 — Signed macOS release for pilot users
+
+**Result:** pilot users can download, install and update the app. From here on,
+real data is allowed.
+
+**Work:** bundle Node and the PDR, with a Node version in which `node:sqlite` is no longer
+experimental, or another SQLite library; sign and notarise; limit the window's permissions
+and content sources; provide updates that make a backup first; add a readable log
+without private data; write a short user guide.
+
+**Done when:**
+- [ ] a downloaded app installs and runs on a Mac without developer tools;
+- [ ] updating from the previous release keeps all data, and a failed update can be
+      undone;
+- [ ] `test:m1` to `test:m5` pass against the packaged app;
+- [ ] a security review has no open serious findings;
+- [ ] storage, backup and connection problems are visible to the user.
+
+**Needed from Joop:** an Apple Developer account and certificate, a place to publish
+releases, and the choice of pilot users.
+
+## M7 — Recovery after losing a computer
+
+**Result:** a user whose computer is lost restores the latest backup, declares it
+the current copy, gets back what peers know, and can write again.
+
+**Starts from:** the [recovery audit](../perspectives-core/design/recovery-persistence-audit.md),
+peer delivery pages, history requests and the restored-copy block.
+
+**Decided earlier:** the end user decides which copy continues. That decision is an
+ordinary Perspectives context shared with peers, not a central service.
+
+**Work:**
+- Model the takeover context.
+- Let peers return what they received from the lost installation after the backup,
+  including the user's own changes. Current history requests skip those.
+- Make sure the restored copy never reuses version numbers or causal counters.
+- Let peers that know about the takeover refuse later changes from the old copy,
+  keeping them visible for the user to decide on.
+- Remove the read-only block only after these steps succeed.
+
+**Done when** `test:m7` shows, with at least two peers, that:
+- [ ] changes made after the backup and received by a peer come back;
+- [ ] all copies end up equal and no version number or counter is used twice;
+- [ ] waiting messages are neither lost nor applied twice;
+- [ ] a reappearing old copy cannot overwrite newer data, and its changes are kept;
+- [ ] two competing takeover decisions lead to a visible choice, not silent loss;
+- [ ] the user sees which changes cannot be recovered, namely those never shared
+      since the backup;
+- [ ] interrupting recovery at any step leaves the copy read-only and resumable.
+
+**Needed from Joop:** approval of the takeover model, and one rule: may a user
+continue when a peer stays unreachable? Default: the copy stays read-only.
+
+## M8 — Moving an existing browser installation to the desktop
+
+**Result:** current users leave vulnerable browser storage without starting over.
+
+**Work:** export the browser installation in the M5 backup format, retire it, and
+continue on the desktop as a planned move. The browser cannot export its stored
+private keys, so the user supplies the key file saved at installation; use the key
+pair still kept in browser storage where it exists.
+
+**Done when** `test:m8` shows that:
+- [ ] a synthetic browser installation with files and waiting messages moves completely
+      and stays connected to its peers;
+- [ ] the browser copy refuses to start after a successful move and is untouched after
+      a failed one;
+- [ ] a user without a key file is told so before anything changes.
+
+**Needed from Joop:** what to offer users who no longer have their key file.
+
+## M9 — Windows and Linux
+
+**Result:** the same application on Windows, then Linux.
+
+**Work:** protected key storage, file permissions, process handling and packaging per
+platform. The shared code should not need changes.
+
+**Done when:**
+- [ ] `test:m1` to `test:m8` pass on each platform;
+- [ ] each platform has a signed or otherwise verifiable release that updates itself.
+
+**Needed from Joop:** the supported versions, test machines and a Windows certificate.
+
+---
+
+## Later: separate plans
+
+These matter, but the desktop milestones do not depend on them.
+
+- **Postbox with enough capacity for long offline periods** (PGMQ/PostgreSQL instead
+  of RabbitMQ). The desktop does not remove the risk of full queues. This can start
+  after M4; see the [messaging handoff](../perspectives-core/design/mycontexts_messaging_supabase_handoff.md).
+- **Very large transactions**, such as complete client dossiers, and sending file
+  contents to peers. Best designed together with the postbox.
+- **Mobile.** M2's proxy channel and key-value interface are meant to be reused. The
+  Node process is not: mobile needs its own way to run the PDR.
+
+## Decision log
+
+| Date | Decision | Reason |
+|---|---|---|
+| 2026-12-28 | Working application first; recovery after loss moved to M7 | Recovery work had no application to attach to |
+| 2026-12-28 | One SQLite file per installation, to be proven in M1 | LevelDB prototype uses deprecated parts; one file gives a single-moment backup |
+| 2026-12-28 | Planned move separated from recovery after loss | A cleanly retired copy leaves nothing to reconcile |
+| 2026-12-28 | SQLite through `node:sqlite` and PouchDB's own LevelDB adapter is kept | It passes the same storage tests as in-memory PouchDB and survives forced kills |
+| 2026-12-28 | The silent exit during model loading needs no change to the PDR | A time limit in the old test had stopped the model loader; reproduced on purpose |

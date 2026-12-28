@@ -2,6 +2,8 @@
 
 **Status:** recommended design and staged implementation plan. The platform choices below are Capacitor for mobile and Tauri for desktop, subject to the stated proof-of-concept gates. **Prepared:** 2026-10-28.
 
+**Desktop order of work:** see the [desktop milestone plan](../../mycontexts-desktop/PLAN.md). It replaces the desktop phases and the order of the remaining-work list below.
+
 ## Desktop feasibility update — 2026-12-25
 
 The desktop-first Tauri spike retains the SharedWorker and does not use the

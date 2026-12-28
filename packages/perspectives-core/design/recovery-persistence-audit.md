@@ -165,11 +165,20 @@ PDR scaffold constructors retain the dispatcher and JIT-loader handles for
 their own shutdown routines. This is not a production shutdown contract:
 production startup still discards its dispatcher and other long-running fiber handles;
 API request children, network and persistence work remain outside this
-partial mechanism. A fresh full-PDR scaffold shutdown test did not reach its
-shutdown phase; startup stalled while requesting a JIT load of a system model.
-That failed experiment is not evidence that the scaffold or production runtime
-can be shut down safely, and this partial mechanism is not a runtime shutdown
-or snapshot boundary.
+partial mechanism. A removed full-PDR scaffold shutdown test never passed, which
+was a fault of the test. Its time limit stopped the PDR's background services
+while the installation itself carried on. The next request for a model then waited
+for a loader that no longer ran, and Node ended with exit code 0 because nothing
+else was pending. Delaying the model repository beyond the time limit reproduced
+this exactly; repeated installations in the desktop host did not stall. A time
+limit around PDR startup must therefore end the whole process.
+The deterministic runtime lifecycle harness now starts the local timed,
+persistence, integrity and JIT-loader services against a bare state and stops
+them without `setupUser`, model requests or broker startup. It checks that
+tracked timed children are empty after shutdown. This provides a bounded
+service-lifecycle test without the full-installation JIT dependency; it does
+not exercise production startup, API/network services, or safe draining of
+active writes.
 
 The first desktop snapshot design should use a **verified offline boundary**
 rather than assuming that a live transaction lock covers these writers: prevent
@@ -212,6 +221,10 @@ reconciliation protocol covers both counters, pending/outbox state and peers
 that observed later writes. A strict resource flush alone is not that protocol.
 
 ### Current milestone blockers and next steps
+
+The [desktop milestone plan](../../mycontexts-desktop/PLAN.md) determines the order
+of work. The list below records the requirements for recovery after loss (M7);
+shutdown and backup are covered by M3 and M5.
 
 The native marker now supplies clean-shutdown, restored-profile and local
 retirement guards, and the synthetic fixture exercises all ten inventoried
