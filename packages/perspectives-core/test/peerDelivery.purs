@@ -11,7 +11,7 @@ import Prelude
 import Control.Monad.AvarMonadAsk as AA
 import Control.Monad.Error.Class (try)
 import Control.Monad.Trans.Class (lift)
-import Data.Array (elem, filter, length)
+import Data.Array (elem, filter, length, range, take)
 import Data.Array.NonEmpty as NA
 import Data.Either (isLeft)
 import Data.Foldable (for_)
@@ -28,12 +28,12 @@ import Perspectives.CoreTypes (MonadPerspectivesTransaction)
 import Perspectives.Data.EncodableMap as EM
 import Perspectives.Deltas (addPublicKeysToTransaction, addStoredDeltas, orderWithinResourceKeys, savePeerTransactionInOutgoingPost, sortTransactionDeltas)
 import Perspectives.InstanceRepresentation (PerspectRol(..))
-import Perspectives.Persistence.API (tryGetDocument_)
+import Perspectives.Persistence.API (addDocument_, tryGetDocument_)
 import Perspectives.Persistence.DeltaStore (getDeltasForResource, pruneDeltasThrough, safeKey, storeDeltaFromSignedDelta)
-import Perspectives.Persistence.PeerDeliveryStore (PeerDeliveryDoc(..), extendContiguousVersion, forgetPeerDeliveryKnowledge, lowerPeerDeliveryKnowledge, peerDeliveryDatabaseName, peerDeliveryDocId, peerDeliveryKnowledge, retainedKnowledge, signedDeltaDeliveryId, unknownToPeer)
+import Perspectives.Persistence.PeerDeliveryStore (PeerDeliveryDoc(..), extendContiguousVersion, forgetPeerDeliveryKnowledge, lowerPeerDeliveryKnowledge, peerDeliveryDatabaseName, peerDeliveryDocId, peerDeliveryKnowledge, queuedPeerInventory, retainedKnowledge, signedDeltaDeliveryId, unknownToPeer)
 import Perspectives.Persistence.DeltaStoreTypes (DeltaStoreRecord(..))
 import Perspectives.Persistence.PendingTransactionStore (PendingTransactionRecord(..), blockedStatus)
-import Perspectives.Sync.HistoryRequest (answerHistoryRequest, historyRanges, historyRequestBackoff, historyRequestDue, historyRequestGrace, selectHistory)
+import Perspectives.Sync.HistoryRequest (answerHistoryRequest, historyRanges, historyRangesForRequest, historyRequestBackoff, historyRequestDue, historyRequestGrace, selectHistory, selectHistoryBatch)
 import Perspectives.Persistent (getPerspectRol, postDatabaseName)
 import Perspectives.Query.QueryTypes (Domain(..), QueryFunctionDescription(..), RoleInContext(..))
 import Perspectives.Representation.ADT (ADT(..))
@@ -74,7 +74,7 @@ theSuite = suite "Durable incremental peer delivery" do
       liftAff $ equal first second
 
   test "failed outbox persistence leaves the original delta unknown" $
-    Binding.withFixture Binding.newRemotePeer [] [] do 
+    Binding.withFixture Binding.newRemotePeer [] [] do
       encrypted <- packet
       result <- lift $ try $ savePeerTransactionInOutgoingPost destination "_invalid" encrypted [ Binding.visiblePropertyDelta ]
       unknown <- lift $ signedDeltaDeliveryId Binding.visiblePropertyDelta >>= unknownToPeer destination propertyKey
@@ -158,6 +158,43 @@ theSuite = suite "Durable incremental peer delivery" do
       liftAff do
         equal [ [ Binding.remoteAlternativeId ] ] $ map (\(DeltaInTransaction d) -> d.users) deltas
         assert "Knowledge for one resource cannot suppress another resource" otherResourceUnknown
+
+  test "queued inventory is isolated by destination and retains its entitlement bound" $
+    Binding.withFixture Binding.newRemotePeer [] [] do
+      let
+        other = unschemePerspectivesUser $ PerspectivesUser "def:#remote-new2"
+        later = propertyChange 20 "SetProperty" "later" (PerspectivesUser "local")
+        otherDelta = keyedChange "other-resource#binding" 3 "SetFirstBinding"
+      encrypted <- packet
+      lift do
+        storeDeltaFromSignedDelta later
+        storeDeltaFromSignedDelta otherDelta
+        savePeerTransactionInOutgoingPost destination "inventory-one" encrypted [ Binding.visiblePropertyDelta, later ]
+        savePeerTransactionInOutgoingPost other "inventory-two" encrypted [ otherDelta ]
+      first <- lift $ queuedPeerInventory destination
+      second <- lift $ queuedPeerInventory other
+      lift $ lowerPeerDeliveryKnowledge destination propertyKey 1
+      lowered <- lift $ queuedPeerInventory destination
+      lift $ forgetPeerDeliveryKnowledge destination
+      forgotten <- lift $ queuedPeerInventory destination
+      liftAff do
+        equal [ { resourceKey: safeKey propertyKey, maxVersion: 20 } ] first
+        equal [ { resourceKey: safeKey "other-resource#binding", maxVersion: 3 } ] second
+        equal first lowered
+        equal [] forgotten
+
+  test "queued inventory rejects malformed delivery knowledge" $
+    Binding.withFixture Binding.newRemotePeer [] [] do
+      let docId = peerDeliveryDocId destination "broken"
+      lift do
+        db <- peerDeliveryDatabaseName
+        void $ addDocument_ db
+          ( PeerDeliveryDoc
+              { _id: docId, _rev: Nothing, knownIds: [], maxVersion: Nothing, contiguousVersion: Nothing }
+          )
+          docId
+      result <- lift $ try $ queuedPeerInventory destination
+      liftAff $ assert "An invalid version must not be presented as a complete inventory" $ isLeft result
 
   test "new visibility receives full retained history, even after earlier visibility" $
     Binding.withFixture Binding.newRemotePeer [] [] do
@@ -412,8 +449,23 @@ theSuite = suite "Durable incremental peer delivery" do
       liftAff do
         assert "The history answer supplies the missing delta or a covering checkpoint" $
           elem missing selected || elem checkpoint selected
-        assert "The answer does not include versions above the delivery bound" $
-          not $ elem (propertyChange 6 "SetProperty" "above-bound" (PerspectivesUser "remote-new")) selected
+        assert "The answer does not include versions above the delivery bound"
+          $ not
+          $ elem (propertyChange 6 "SetProperty" "above-bound" (PerspectivesUser "remote-new")) selected
+
+  test "bounded history requests do not back off records whose ranges were omitted" do
+    let
+      makeRange n = { resourceKey: "key-" <> show n, fromVersion: 1, toVersion: 1 }
+      first = { docId: "first", ranges: map makeRange (range 1 100) }
+      shared = { docId: "shared", ranges: [ makeRange 1 ] }
+      partial = { docId: "partial", ranges: [ makeRange 1, makeRange 101 ] }
+      omitted = { docId: "omitted", ranges: [ makeRange 101 ] }
+      batch = selectHistoryBatch [ first, shared, partial, omitted ]
+      next = selectHistoryBatch [ partial, omitted ]
+    equal 100 $ length batch.ranges
+    equal [ "first", "shared" ] batch.requestedDocuments
+    equal [ makeRange 1, makeRange 101 ] next.ranges
+    equal [ "partial", "omitted" ] next.requestedDocuments
 
   test "history requests: missing ranges, back-off and selection" $
     Binding.withFixture Binding.newRemotePeer [] [] do
@@ -443,6 +495,9 @@ theSuite = suite "Durable incremental peer delivery" do
           , historyRequests: 0
           }
         requested n at = modifyRecord (_ { historyRequestedAt = Just at, historyRequests = n }) record
+        large = modifyRecord (_ { missingDeltas = map (\n -> { author: PerspectivesUser "remote-new", resourceKey: "key-" <> show n, expectedVersion: 1 }) (range 1 101) }) record
+        firstPage = take 100 $ historyRangesForRequest large
+        secondPage = take 100 $ historyRangesForRequest $ modifyRecord (_ { historyRequests = 1 }) large
         hour = 3600000.0
         modifyRecord f (PendingTransactionRecord r) = PendingTransactionRecord (f r)
       liftAff do
@@ -453,6 +508,13 @@ theSuite = suite "Durable incremental peer delivery" do
         assert "Ask again after an hour" $ historyRequestDue hour (requested 1 0.0)
         assert "The back-off doubles" $ not $ historyRequestDue (3.0 * hour) (requested 3 0.0)
         equal (24.0 * hour) $ historyRequestBackoff 10
+        equal (24.0 * hour) $ historyRequestBackoff 33
+        equal 100 $ length firstPage
+        assert "The first request does not yet include the final gap"
+          $ not
+          $ elem { resourceKey: safeKey "key-101", fromVersion: 1, toVersion: 1 } firstPage
+        assert "The next request reaches the final gap even without an answer" $
+          elem { resourceKey: safeKey "key-101", fromVersion: 1, toVersion: 1 } secondPage
         assert "A failed record has nothing to ask" $ not $ historyRequestDue hour
           (modifyRecord (_ { missingDeltas = [] }) record)
       lift $ for_ [ v2, v3, v5, baseline ] storeDeltaFromSignedDelta

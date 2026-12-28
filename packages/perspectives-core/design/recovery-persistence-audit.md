@@ -177,6 +177,12 @@ backup or restore; a copied clean marker is not automatically recognized as
 a restore. See the [desktop prototype](../../mycontexts-desktop/README.md#installation-state-prototype).
 No snapshot mechanism is implemented yet.
 
+The prototype can permanently retire a clean local writer and keeps it blocked
+across reopen. This is not a distributed fence: an older copy of the marker
+can still start, as a synthetic test demonstrates. Retirement does not close
+the writer threads or recover later state and must not release a restored
+writer. It is not connected to the desktop application.
+
 The synthetic counter test in [`causalSync.purs`](../test/causalSync.purs)
 models rollback of a role clock and resource version after later writes. Without
 rotation, the next causal dot and resource version repeat; with a new
@@ -186,16 +192,115 @@ convergence test. Restored installations must remain unable to write until a
 reconciliation protocol covers both counters, pending/outbox state and peers
 that observed later writes. A strict resource flush alone is not that protocol.
 
-One conservative protocol to investigate would first fence the original writer
-using an authority outside the restored checkpoint, then reconcile the restored
-state with a durable, authoritative record of later writes and delivery state.
-The record would need to cover every relevant resource and causal actor, not
-just peers currently online or history that may have been pruned. Merely
-raising counters to observed maxima does not reconstruct missing effects or
-settle outstanding messages. Before releasing the write block, validation must
-show that no old writer can resume, required history and effects are applied,
-outbox and pending transactions are resolved, and future counter allocations
-cannot roll back. Such an authority and protocol do not currently exist.
+### Current milestone blockers and next steps
+
+The native marker now supplies clean-shutdown, restored-profile and local
+retirement guards, and the synthetic fixture exercises all ten inventoried
+stores. None controls the running desktop PDR. Completing this milestone still
+requires, in order:
+
+1. Design the user-directed takeover decision as a Perspectives context shared
+   with the relevant peers. A copied checkpoint cannot fence another copy;
+   specify how devices discover and validate a decision, handle concurrent
+   takeovers, and preserve changes from an offline superseded writer. Do not
+   assume ordinary eventual context synchronization supplies instantaneous
+   exclusive authority or proves all peers have received the decision.
+2. Connect the desktop host and sidecar to an installation-wide lease and
+   implement a complete shutdown: stop request and network admission, finish or
+   retain in-flight work, stop and join every writer including child fibers,
+   strictly flush dirty data and keys, then close and verify all handles. Do
+   not record clean shutdown if any step fails or is unverified.
+3. Implement an isolated, complete snapshot and restore with protected key
+   recovery and an unpublished staging state. Verify failures and process
+   interruptions cannot publish a partial checkpoint or start a restored
+   installation.
+4. Implement the chosen fencing protocol and an authoritative retained-history
+   and delivery-state reconciliation protocol. Prove with peers that restoring
+   an old checkpoint cannot reuse resource versions or causal dots, lose later
+   writes, replay unsafe outbox state, or permit two active writers. Only then
+   consider releasing the persistent reconciliation block.
+
+The user, rather than a centralized service, is intended to choose the
+replacement writer. Its decision and necessary evidence must survive outside
+the restored checkpoint. Reconciliation must discover and recover later writes
+and delivery state for every relevant resource and causal actor, not just peers
+currently online or history that may have been pruned. Merely raising counters
+to observed maxima does not reconstruct missing effects or settle outstanding
+messages. Before releasing the write block, the protocol must explicitly
+address an old offline writer, required effects, outbox and pending
+transactions, and future counter allocations. It must either prevent
+conflicting writes or preserve and resolve them; ordinary context propagation
+alone does not provide an instantaneous fence. This protocol does not exist yet.
+
+### Multiple installations and peer history
+
+The AMQP sender publishes once to a Perspectives user's topic; the consumer
+subscribes with that user's topic and the current installation's queue name
+([`deltas.purs`](../src/core/sync/deltas.purs#L184),
+[`incomingPost.purs`](../src/core/amqpTransport/incomingPost.purs#L249)).
+Distinct queues bound to the same topic are the intended fan-out mechanism.
+Peer delivery knowledge is keyed by user and resource, not by installation;
+queued-to-user is not proof that each installation received or applied a
+message. Queue creation for every subsequent installation and end-to-end
+multi-installation recovery remain to be verified against a real broker.
+The in-process stub tests only live subscribers: it is not a durable broker
+and does not test offline retention, queue overflow or real acknowledgements.
+
+Messages sent by peers can reach multiple queues, but local-only changes are
+not thereby shared. Moreover, history requests are triggered by detected gaps,
+address the author, and do not request the user's own transactions. They
+cannot discover all missing data after restoring an old checkpoint, and a
+peer cannot return history it never received or no longer retains. A bounded
+batch now backs off only pending records whose current window was requested; a single
+record with more than 100 gaps rotates through them on repeated requests, even
+without a response. Proactive inventory, fallback to suitable peers, local-only
+data, and outbox reconciliation remain open.
+
+As a first discovery building block, `queuedPeerInventory` reads a peer's
+recorded per-resource delivery bounds and fails on malformed records. It
+isolates destinations using the same keys as existing delivery knowledge.
+This is a local, unbounded read, not a network protocol: it has no caller,
+pagination, authentication or stable cross-store snapshot. Its versions mean
+"queued at least once", not received, retained, complete or applied. A forgotten
+delivery record or an offline peer can leave the result incomplete, and equal
+versions do not rule out conflicting content. No recovery or activation
+decision may be based on this inventory alone.
+
+### User-directed recovery context (design, not implemented)
+
+The proposed register is an ordinary Perspectives context, with the owner as
+the decision maker and explicitly selected peers able to retain and exchange
+the parts of it needed for recovery. It should represent an installation
+identity separately from its physical device, and record user-authorized
+takeover decisions and their predecessors. The design must specify which
+roles may consult, retain and update each item; sharing recovery metadata must
+not disclose unrelated private data or broaden access to recovered history.
+
+A restored copy must discover the context from outside its old snapshot,
+retrieve newer decisions and recovery evidence, and remain write-blocked while
+its takeover is reconciled. The context itself must not be the only copy of
+the information needed to find and restore it. History discovery should
+compare state with authorized, available peers, with explicit incomplete
+results if a needed peer or history is unavailable. An offline old writer
+may act before learning of the takeover, and two user decisions may be
+concurrent: propagation alone resolves neither case. When the old writer's
+unshared changes are available, retain them and provide an explicit
+reconciliation path instead of silently discarding them. The protocol and
+model have not yet been specified or tested end to end.
+
+Before implementing an activation protocol, its offline contract must be
+decided: an unreachable old copy cannot be stopped from making local edits
+by any context or decision stored elsewhere. A distributed protocol can make
+participating peers reject a superseded writer once they have verified the
+takeover, but those peers must learn and enforce the decision; unavailable,
+unaware or incompatible peers cannot provide that guarantee. An alternative
+is to allow offline divergent writes and explicitly reconcile them later,
+which is a different behavior from exclusive-writer fencing. In either case,
+the protocol must specify the required witnesses, their discovery and durable
+acknowledgments, and what happens if they or needed history are unavailable.
+Until that contract is specified and implemented, the conservative default is
+to keep the restored installation write-blocked if required evidence is
+unavailable; this is not permission to discard changes or bypass the gate.
 
 Additional recovery domains:
 

@@ -35,10 +35,12 @@ module Perspectives.Sync.HistoryRequest
   , HistoryRequest
   , HistoryRequestMessage(..)
   , historyRanges
+  , historyRangesForRequest
   , historyRequestDue
   , historyRequestGrace
   , historyRequestBackoff
   , selectHistory
+  , selectHistoryBatch
   , requestMissingHistory
   , requestHistoryNow
   , sendHistoryRequest
@@ -49,10 +51,10 @@ module Perspectives.Sync.HistoryRequest
 import Prelude
 
 import Control.Monad.Error.Class (try)
-import Data.Array (catMaybes, concat, filter, foldl, length, nub, nubByEq, null, sortBy, take)
+import Data.Array (catMaybes, concat, drop, elem, filter, foldl, length, nub, nubByEq, null, sortBy, take)
 import Data.DateTime.Instant (toDateTime, unInstant)
 import Data.Either (Either(..), hush)
-import Data.Foldable (any, maximumBy, minimum)
+import Data.Foldable (all, any, maximumBy, minimum)
 import Data.Int (pow, toNumber)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), isNothing)
@@ -121,7 +123,7 @@ historyRequestGrace = 10.0 * minute
 -- | The minimum time between two requests for the same blocked transaction, after the
 -- | given number of earlier requests: one hour, doubling, at most a day.
 historyRequestBackoff :: Int -> Number
-historyRequestBackoff requests = min day (hour * toNumber (pow 2 (max 0 (requests - 1))))
+historyRequestBackoff requests = min day (hour * toNumber (pow 2 (min 6 (max 1 requests) - 1)))
 
 minute :: Number
 minute = 60000.0
@@ -197,6 +199,30 @@ selectHistory fromVersion cap records =
 maxRangesPerRequest :: Int
 maxRangesPerRequest = 100
 
+-- | Rotate through a large record's ranges even if earlier requests receive no answer.
+historyRangesForRequest :: PendingTransactionRecord -> Array HistoryRange
+historyRangesForRequest record@(PendingTransactionRecord r) =
+  let
+    ranges = historyRanges record
+    count = length ranges
+    pages = if count == 0 then 1 else 1 + div (count - 1) maxRangesPerRequest
+    offset = mod (max 0 r.historyRequests) pages * maxRangesPerRequest
+  in
+    drop offset ranges <> take offset ranges
+
+-- | Back off a record only when its whole current window was requested.
+selectHistoryBatch
+  :: Array { docId :: String, ranges :: Array HistoryRange }
+  -> { ranges :: Array HistoryRange, requestedDocuments :: Array String }
+selectHistoryBatch entries =
+  let
+    windows = map (\entry -> entry { ranges = take maxRangesPerRequest entry.ranges }) entries
+    ranges = take maxRangesPerRequest $ nub $ concat $ map _.ranges windows
+  in
+    { ranges
+    , requestedDocuments: map _.docId $ filter (\entry -> not (null entry.ranges) && all (flip elem ranges) entry.ranges) windows
+    }
+
 -----------------------------------------------------------
 -- REQUESTER
 -----------------------------------------------------------
@@ -217,16 +243,16 @@ requestMissingHistory = do
           in
             -- Our own other installations do not answer: we never ship deltas to ourselves.
             if author == me then acc
-            else Map.insertWith (<>) author [ { docId: r._id, ranges: historyRanges record } ] acc
+            else Map.insertWith (<>) author [ { docId: r._id, ranges: historyRangesForRequest record } ] acc
       )
       Map.empty
       due
   for_ (Map.toUnfoldable byAuthor :: Array (Tuple UnschemedResourceIdentifier (Array { docId :: String, ranges :: Array HistoryRange }))) \(Tuple author entries) -> do
-    let ranges = take maxRangesPerRequest $ nub $ concat $ map _.ranges entries
-    result <- try $ sendHistoryRequest author ranges
+    let batch = selectHistoryBatch entries
+    result <- try $ sendHistoryRequest author batch.ranges
     case result of
       Left e -> warnSync $ "Could not request history from " <> show author <> ": " <> show e
-      Right sent -> when sent $ for_ entries \{ docId } -> recordHistoryRequest docId time
+      Right sent -> when sent $ for_ batch.requestedDocuments \docId -> recordHistoryRequest docId time
 
 -- | Ask the author of this pending record for the versions it misses right away, regardless
 -- | of grace period and backoff (a user's request to retry, §10.7). Returns true iff a request
@@ -238,7 +264,7 @@ requestHistoryNow record@(PendingTransactionRecord r) = do
   if null r.missingDeltas || author == me then pure false
   else do
     time <- currentMillis
-    result <- try $ sendHistoryRequest author (take maxRangesPerRequest $ historyRanges record)
+    result <- try $ sendHistoryRequest author (take maxRangesPerRequest $ historyRangesForRequest record)
     case result of
       Left e -> do
         warnSync $ "Could not request history from " <> show author <> ": " <> show e

@@ -1435,6 +1435,12 @@ sent at the end of every drain (§10.4), so also by the periodic drain. Records
 of our own transactions (another installation of ourselves) are skipped: we
 never ship deltas to ourselves.
 
+Each request is limited to 100 distinct ranges. A pending record enters request
+back-off only if its entire current window is included; partially included or
+omitted records remain eligible for a subsequent drain. For a record with more than
+100 gaps, successive requests rotate through its ranges, even if an earlier
+request received no answer. The normal request back-off still applies.
+
 **Request.** All due records of one author are combined into one message:
 
 ```purescript

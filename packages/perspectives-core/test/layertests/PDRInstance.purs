@@ -179,6 +179,16 @@ testPouchdbUser userName =
   , couchdbUrl: Nothing
   }
 
+testBrokerService :: PouchdbUser -> BrokerService
+testBrokerService pouchdbUser =
+  { topic: pouchdbUser.perspectivesUser
+  , queueId: pouchdbUser.systemIdentifier <> "_queue"
+  , login: "test"
+  , passcode: "test"
+  , vhost: "test"
+  , url: "ws://localhost:15674/ws"
+  }
+
 -- | Start a new PDR instance for `pouchdbUser`.
 -- |
 -- | Steps performed:
@@ -236,17 +246,7 @@ startPDRInstance pouchdbUser runtimeOptions mLogColor bus = do
   case bus of
     Just b -> do
       runPerspectivesWithState (setStompClientFactory (makeStompClientFactory b)) state
-      runPerspectivesWithState
-        ( setBrokerService $ Just
-            { topic: pouchdbUser.perspectivesUser
-            , queueId: pouchdbUser.perspectivesUser <> "_queue"
-            , login: "test"
-            , passcode: "test"
-            , vhost: "test"
-            , url: "ws://localhost:15674/ws"
-            }
-        )
-        state
+      runPerspectivesWithState (setBrokerService $ Just $ testBrokerService pouchdbUser) state
     Nothing -> pure unit
 
   -- Start background service fibers.
@@ -383,17 +383,7 @@ startPDRInstanceFromSnapshotWithHook pouchdbUser runtimeOptions mLogColor bus sn
   case bus of
     Just b -> do
       runPerspectivesWithState (setStompClientFactory (makeStompClientFactory b)) state
-      runPerspectivesWithState
-        ( setBrokerService $ Just
-            { topic: pouchdbUser.perspectivesUser
-            , queueId: pouchdbUser.perspectivesUser <> "_queue"
-            , login: "test"
-            , passcode: "test"
-            , vhost: "test"
-            , url: "ws://localhost:15674/ws"
-            }
-        )
-        state
+      runPerspectivesWithState (setBrokerService $ Just $ testBrokerService pouchdbUser) state
     Nothing -> pure unit
 
   -- Start background service fibers.

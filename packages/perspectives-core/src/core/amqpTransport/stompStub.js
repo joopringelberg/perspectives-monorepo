@@ -74,7 +74,13 @@ export function createInProcessBus() {
       if (!subscribers.has(topic)) {
         subscribers.set(topic, []);
       }
-      subscribers.get(topic).push({ queueId, emitter, pendingIncomingMessageCount: 0 });
+      const subscriber = { queueId, emitter, pendingIncomingMessageCount: 0 };
+      subscribers.get(topic).push(subscriber);
+      return () => {
+        const remaining = (subscribers.get(topic) || []).filter(sub => sub !== subscriber);
+        if (remaining.length) subscribers.set(topic, remaining);
+        else subscribers.delete(topic);
+      };
     },
 
     unsubscribe(queueId) {
@@ -133,6 +139,7 @@ function noop() {}
 export function makeStompClientFactory(bus) {
   return function createStubClient(_url) {
     return function() {
+      const subscriptions = new Map();
       const client = {
         // Set by connectAndSubscribeImpl
         connectHeaders: {},
@@ -143,8 +150,10 @@ export function makeStompClientFactory(bus) {
         subscribe(destination, callback, headers) {
           const topic = stripPrefix(destination);
           const queueId = (headers && headers["x-queue-name"]) || topic;
-          bus.subscribe(topic, queueId, callback);
-          return { id: queueId, unsubscribe: () => bus.unsubscribe(queueId) };
+          if (subscriptions.has(queueId)) throw new Error("Duplicate subscription id");
+          const cancel = bus.subscribe(topic, queueId, callback);
+          subscriptions.set(queueId, cancel);
+          return { id: queueId, unsubscribe: () => client.unsubscribe(queueId) };
         },
 
         // Called by sendImpl
@@ -161,12 +170,24 @@ export function makeStompClientFactory(bus) {
         },
 
         unsubscribe(queueId) {
-          bus.unsubscribe(queueId);
+          const cancel = subscriptions.get(queueId);
+          if (cancel) {
+            cancel();
+            subscriptions.delete(queueId);
+          }
+        },
+
+        deactivate() {
+          for (const cancel of subscriptions.values()) cancel();
+          subscriptions.clear();
+          client.connected = false;
+          return Promise.resolve();
         },
 
         // Called by connectAndSubscribeImpl to start the connection.
         // The stub connects immediately (synchronous), calling onConnect at once.
         activate() {
+          client.connected = true;
           if (typeof client.onConnect === "function") {
             client.onConnect();
           }

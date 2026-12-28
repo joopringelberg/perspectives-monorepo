@@ -100,6 +100,11 @@ marked as requiring reconciliation, which persistently blocks runtime startup;
 there is no method to clear that condition. A new restored marker can instead
 be created exclusively with reconciliation required from its first committed
 state, avoiding a window where an initialized staging marker is writable.
+The prototype can also permanently retire a clean local writer. Its marker
+then rejects runtime startup across reopen; a failed retirement is reported.
+Version-2 markers migrate with retirement unset, preserving their other
+lifecycle state. This is only a local guard: an older copied marker, a rollback,
+or a writer on another device is not fenced. It cannot authorize a restore.
 
 These are only host-controlled prerequisites, not proof of a consistent
 snapshot or an implemented restore gate. The host must actually stop and join

@@ -7,7 +7,7 @@ use std::{
 };
 
 const APPLICATION_ID: i64 = 0x4d435458;
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallationPhase {
@@ -33,6 +33,7 @@ pub enum StoreError {
     InvalidLifecycle,
     SnapshotNotReady,
     ReconciliationRequired,
+    WriterRetired,
 }
 
 impl std::fmt::Display for StoreError {
@@ -53,6 +54,7 @@ impl std::fmt::Display for StoreError {
             Self::ReconciliationRequired => {
                 f.write_str("Restored installation requires reconciliation before writing")
             }
+            Self::WriterRetired => f.write_str("Installation writer has been locally retired"),
         }
     }
 }
@@ -89,6 +91,7 @@ enum RuntimeState {
 struct Lifecycle {
     runtime: RuntimeState,
     reconciliation_required: bool,
+    writer_retired: bool,
 }
 
 impl Drop for InstallationLease {
@@ -150,11 +153,12 @@ impl InstallationStore {
              CREATE TABLE lifecycle (
                  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                  runtime TEXT NOT NULL CHECK (runtime IN ('unclean', 'running', 'clean')),
-                 reconciliation_required INTEGER NOT NULL CHECK (reconciliation_required IN (0, 1))
+                 reconciliation_required INTEGER NOT NULL CHECK (reconciliation_required IN (0, 1)),
+                 writer_retired INTEGER NOT NULL CHECK (writer_retired IN (0, 1))
              );"
         ))?;
         transaction.execute(
-            "INSERT INTO lifecycle VALUES (1, 'unclean', ?1)",
+            "INSERT INTO lifecycle VALUES (1, 'unclean', ?1, 0)",
             params![i64::from(reconciliation_required)],
         )?;
         transaction.execute(
@@ -199,6 +203,15 @@ impl InstallationStore {
                  );
                  INSERT INTO lifecycle VALUES (1, 'unclean', 0);
                  PRAGMA user_version = 2;",
+            )?;
+            transaction.commit()?;
+        }
+        if version <= 2 {
+            let transaction = store.connection.transaction()?;
+            transaction.execute_batch(
+                "ALTER TABLE lifecycle ADD COLUMN writer_retired INTEGER NOT NULL DEFAULT 0
+                    CHECK (writer_retired IN (0, 1));
+                 PRAGMA user_version = 3;",
             )?;
             transaction.commit()?;
         }
@@ -275,15 +288,16 @@ impl InstallationStore {
     }
 
     fn lifecycle(&self) -> Result<Lifecycle, StoreError> {
-        let row: Option<(String, i64)> = self
+        let row: Option<(String, i64, i64)> = self
             .connection
             .query_row(
-                "SELECT runtime, reconciliation_required FROM lifecycle WHERE singleton = 1",
+                "SELECT runtime, reconciliation_required, writer_retired FROM lifecycle WHERE singleton = 1",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        let (runtime, reconciliation_required) = row.ok_or(StoreError::InvalidStore)?;
+        let (runtime, reconciliation_required, writer_retired) =
+            row.ok_or(StoreError::InvalidStore)?;
         Ok(Lifecycle {
             runtime: match runtime.as_str() {
                 "unclean" => RuntimeState::Unclean,
@@ -292,6 +306,11 @@ impl InstallationStore {
                 _ => return Err(StoreError::InvalidStore),
             },
             reconciliation_required: match reconciliation_required {
+                0 => false,
+                1 => true,
+                _ => return Err(StoreError::InvalidStore),
+            },
+            writer_retired: match writer_retired {
                 0 => false,
                 1 => true,
                 _ => return Err(StoreError::InvalidStore),
@@ -308,11 +327,14 @@ impl InstallationStore {
         if lifecycle.reconciliation_required {
             return Err(StoreError::ReconciliationRequired);
         }
+        if lifecycle.writer_retired {
+            return Err(StoreError::WriterRetired);
+        }
         if lifecycle.runtime == RuntimeState::Running {
             return Err(StoreError::InvalidLifecycle);
         }
         let changed = self.connection.execute(
-            "UPDATE lifecycle SET runtime = 'running' WHERE singleton = 1 AND reconciliation_required = 0",
+            "UPDATE lifecycle SET runtime = 'running' WHERE singleton = 1 AND reconciliation_required = 0 AND writer_retired = 0",
             [],
         )?;
         if changed != 1 {
@@ -345,6 +367,20 @@ impl InstallationStore {
         }
         let changed = self.connection.execute(
             "UPDATE lifecycle SET runtime = 'unclean', reconciliation_required = 1 WHERE singleton = 1",
+            [],
+        )?;
+        if changed != 1 {
+            return Err(StoreError::InvalidStore);
+        }
+        Ok(())
+    }
+
+    /// Retire this local writer after shutdown; this is not a distributed fence.
+    pub fn retire_clean_writer(&mut self) -> Result<(), StoreError> {
+        self.ensure_snapshot_ready()?;
+        let changed = self.connection.execute(
+            "UPDATE lifecycle SET writer_retired = 1
+             WHERE singleton = 1 AND runtime = 'clean' AND reconciliation_required = 0",
             [],
         )?;
         if changed != 1 {
@@ -615,6 +651,81 @@ mod tests {
     }
 
     #[test]
+    fn retired_writer_stays_blocked_across_reopen() {
+        let dir = private_tempdir();
+        let path = dir.path().join("installation.sqlite");
+        let mut store = InstallationStore::create(&path, "user", "device").unwrap();
+        store.mark_complete("user", "device").unwrap();
+        assert!(matches!(
+            store.retire_clean_writer(),
+            Err(StoreError::SnapshotNotReady)
+        ));
+        store.start_runtime().unwrap();
+        assert!(matches!(
+            store.retire_clean_writer(),
+            Err(StoreError::SnapshotNotReady)
+        ));
+        store.record_clean_shutdown().unwrap();
+        store.retire_clean_writer().unwrap();
+        store.ensure_snapshot_ready().unwrap();
+        assert!(matches!(
+            store.start_runtime(),
+            Err(StoreError::WriterRetired)
+        ));
+        drop(store);
+
+        let mut reopened = InstallationStore::open(&path).unwrap();
+        reopened.ensure_snapshot_ready().unwrap();
+        assert!(matches!(
+            reopened.start_runtime(),
+            Err(StoreError::WriterRetired)
+        ));
+    }
+
+    #[test]
+    fn retirement_failure_does_not_claim_to_fence_a_writer() {
+        let dir = private_tempdir();
+        let path = dir.path().join("installation.sqlite");
+        let mut store = InstallationStore::create(&path, "user", "device").unwrap();
+        store.mark_complete("user", "device").unwrap();
+        store.start_runtime().unwrap();
+        store.record_clean_shutdown().unwrap();
+        store
+            .connection
+            .execute_batch(
+                "CREATE TEMP TRIGGER reject_retirement BEFORE UPDATE OF writer_retired ON lifecycle
+                 BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+            )
+            .unwrap();
+        assert!(matches!(
+            store.retire_clean_writer(),
+            Err(StoreError::Database(_))
+        ));
+        store
+            .connection
+            .execute_batch("DROP TRIGGER reject_retirement;")
+            .unwrap();
+        store.start_runtime().unwrap();
+    }
+
+    #[test]
+    fn local_retirement_cannot_fence_an_older_marker_copy() {
+        let source = private_tempdir();
+        let old_copy = private_tempdir();
+        let source_path = source.path().join("installation.sqlite");
+        let copy_path = old_copy.path().join("installation.sqlite");
+        let mut original = InstallationStore::create(&source_path, "user", "device").unwrap();
+        original.mark_complete("user", "device").unwrap();
+        original.start_runtime().unwrap();
+        original.record_clean_shutdown().unwrap();
+        fs::copy(&source_path, &copy_path).unwrap();
+        original.retire_clean_writer().unwrap();
+
+        let mut copied_marker = InstallationStore::open(&copy_path).unwrap();
+        copied_marker.start_runtime().unwrap();
+    }
+
+    #[test]
     fn legacy_store_migration_never_infers_a_clean_shutdown() {
         let dir = private_tempdir();
         let path = dir.path().join("installation.sqlite");
@@ -631,6 +742,29 @@ mod tests {
             Err(StoreError::SnapshotNotReady)
         ));
         assert_eq!(store.lifecycle().unwrap().runtime, RuntimeState::Unclean);
+        drop(store);
+        assert!(InstallationStore::open(&path).is_ok());
+    }
+
+    #[test]
+    fn version_two_migration_preserves_reconciliation_block() {
+        let dir = private_tempdir();
+        let path = dir.path().join("installation.sqlite");
+        let mut store = InstallationStore::create_restored(&path, "user", "device").unwrap();
+        store.mark_complete("user", "device").unwrap();
+        store
+            .connection
+            .execute_batch(
+                "ALTER TABLE lifecycle DROP COLUMN writer_retired; PRAGMA user_version = 2;",
+            )
+            .unwrap();
+        drop(store);
+        let mut store = InstallationStore::open(&path).unwrap();
+        assert!(!store.lifecycle().unwrap().writer_retired);
+        assert!(matches!(
+            store.start_runtime(),
+            Err(StoreError::ReconciliationRequired)
+        ));
         drop(store);
         assert!(InstallationStore::open(&path).is_ok());
     }
@@ -763,6 +897,9 @@ mod tests {
         if std::env::var_os("MYCONTEXTS_TEST_START_RUNTIME").is_some() {
             store.start_runtime().unwrap();
         }
+        if std::env::var_os("MYCONTEXTS_TEST_RETIRE_WRITER").is_some() {
+            store.retire_clean_writer().unwrap();
+        }
         println!("installation lease acquired");
         std::io::stdout().flush().unwrap();
         std::thread::sleep(Duration::from_secs(30));
@@ -819,6 +956,54 @@ mod tests {
         assert!(matches!(
             reopened.start_runtime(),
             Err(StoreError::InvalidLifecycle)
+        ));
+    }
+
+    #[test]
+    fn retired_writer_remains_blocked_after_process_exit() {
+        use std::{
+            io::{BufRead, BufReader},
+            process::{Command, Stdio},
+        };
+        let dir = private_tempdir();
+        let path = dir.path().join("installation.sqlite");
+        let mut store = InstallationStore::create(&path, "user", "device").unwrap();
+        store.mark_complete("user", "device").unwrap();
+        store.start_runtime().unwrap();
+        store.record_clean_shutdown().unwrap();
+        drop(store);
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "installation_store::tests::lease_process_helper",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("MYCONTEXTS_TEST_LEASE_PATH", &path)
+            .env("MYCONTEXTS_TEST_RETIRE_WRITER", "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        loop {
+            line.clear();
+            assert_ne!(
+                stdout.read_line(&mut line).unwrap(),
+                0,
+                "lease child exited"
+            );
+            if line.contains("installation lease acquired") {
+                break;
+            }
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let mut reopened = InstallationStore::open(&path).unwrap();
+        assert!(matches!(
+            reopened.start_runtime(),
+            Err(StoreError::WriterRetired)
         ));
     }
 

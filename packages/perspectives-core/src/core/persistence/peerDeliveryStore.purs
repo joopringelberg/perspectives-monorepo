@@ -30,6 +30,7 @@ module Perspectives.Persistence.PeerDeliveryStore
   , storedDeltaDeliveryId
   , knownPeerDeltaIds
   , peerDeliveryKnowledge
+  , queuedPeerInventory
   , unknownToPeer
   , recordQueuedPeerDeltas
   , retainedKnowledge
@@ -41,7 +42,9 @@ module Perspectives.Persistence.PeerDeliveryStore
 
 import Prelude
 
+import Control.Monad.Error.Class (throwError)
 import Data.Array (filter, nub, sort, zipWith)
+import Data.Either (Either(..))
 import Data.Foldable (any, foldl)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
@@ -50,6 +53,7 @@ import Data.Set as Set
 import Data.Traversable (for, for_)
 import Data.Tuple (Tuple(..))
 import Effect.Aff.Class (liftAff)
+import Effect.Exception (error)
 import Perspectives.CoreTypes (MonadPerspectives)
 import Perspectives.Persistence.API (addDocument_, deleteDocument, documentsInRange, tryGetDocument_)
 import Perspectives.Persistence.DeltaStore (extractDeltaInfo, getDeltasForResource, safeKey)
@@ -59,7 +63,7 @@ import Perspectives.Persistence.Types (MonadPouchdb)
 import Perspectives.Sync.CanonicalJson (computeDeltaId)
 import Perspectives.Sync.SignedDelta (SignedDelta(..))
 import Perspectives.UnschemedIdentifiers (UnschemedResourceIdentifier)
-import Simple.JSON (class ReadForeign, class WriteForeign, writeJSON)
+import Simple.JSON (class ReadForeign, class WriteForeign, read, readJSON, writeJSON)
 
 newtype PeerDeliveryDoc = PeerDeliveryDoc
   { _id :: String
@@ -103,6 +107,25 @@ peerDeliveryKnowledge destination resourceKey = do
   pure case doc of
     Nothing -> { knownIds: Set.empty, maxVersion: Nothing, contiguousVersion: Nothing }
     Just (PeerDeliveryDoc { knownIds, maxVersion, contiguousVersion }) -> { knownIds: Set.fromFoldable knownIds, maxVersion, contiguousVersion }
+
+-- | Inventory only what this installation recorded as queued for this peer.
+-- | It is neither a receipt nor proof that all peer-visible history is retained.
+queuedPeerInventory :: UnschemedResourceIdentifier -> MonadPerspectives (Array { resourceKey :: String, maxVersion :: Int })
+queuedPeerInventory destination = do
+  db <- peerDeliveryDatabaseName
+  let
+    destinationKey = safeKey (unwrap destination)
+    prefix = "[" <> writeJSON destinationKey <> ","
+  { rows } <- documentsInRange db prefix (prefix <> "\xFFFF")
+  for rows \row -> case row.doc of
+    Nothing -> throwError $ error "Peer delivery inventory contains a missing document body"
+    Just raw -> case read raw, readJSON row.id of
+      Right (PeerDeliveryDoc doc), Right [ storedDestination, resourceKey ]
+        | doc._id == row.id && storedDestination == destinationKey && resourceKey /= "" ->
+            case doc.maxVersion of
+              Just maxVersion | maxVersion >= 0 -> pure { resourceKey, maxVersion }
+              _ -> throwError $ error "Peer delivery inventory contains an invalid version"
+      _, _ -> throwError $ error "Peer delivery inventory contains an invalid document"
 
 unknownToPeer :: UnschemedResourceIdentifier -> String -> String -> MonadPerspectives Boolean
 unknownToPeer destination resourceKey deltaId =
