@@ -31,7 +31,7 @@ import Data.DateTime.Instant (Instant, instant, unInstant)
 import Data.Either (Either(..))
 import Data.Foldable (for_)
 import Data.Function.Uncurried (Fn3, runFn3)
-import Data.Map (delete, insert)
+import Data.Map (delete, insert, member, values)
 import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
 import Data.Nullable (Nullable, toMaybe, toNullable)
@@ -39,7 +39,7 @@ import Data.Tuple (Tuple(..))
 import Data.Traversable (for)
 import Effect (Effect)
 import Control.Monad.Rec.Class (forever)
-import Effect.Aff (Aff, Error, Fiber, Milliseconds(..), catchError, delay, error, forkAff, joinFiber, killFiber, launchAff_, runAff, throwError, try)
+import Effect.Aff (Aff, Error, Fiber, Milliseconds(..), catchError, delay, error, finally, forkAff, invincible, joinFiber, killFiber, launchAff_, runAff, throwError, try)
 import Effect.Aff.AVar (AVar, empty, new, put, take, read)
 import Effect.Aff.Class (liftAff)
 import Effect.Class (liftEffect)
@@ -57,6 +57,7 @@ import Perspectives.Api (resumeApi, setupApi) as API
 import Perspectives.Assignment.Update (setProperty)
 import Perspectives.Authenticate (getPrivateKey, getTransportPrivateKey)
 import Perspectives.CoreTypes (IntegrityFix(..), IntegrityFixResult(..), JustInTimeModelLoad(..), LogLevel(..), LogTopic(..), MonadPerspectivesTransaction, PerspectivesState, RepeatingTransaction(..), RuntimeOptions, MonadPerspectives, (##=), (##>>))
+import Perspectives.Cuid2 (cuid2)
 import Perspectives.Couchdb (SecurityDocument(..))
 import Perspectives.DataUpgrade (runDataUpgrades)
 import Perspectives.DataUpgrade.RecompileLocalModels as RECOMPILE
@@ -107,7 +108,7 @@ import Perspectives.Sync.Transaction (UninterpretedTransactionForPeer(..))
 import Perspectives.TransactionQueue (TransactionPriority(..))
 import Perspectives.SystemClocks (forkedSystemClocks)
 import Perspectives.Sync.PendingTransactions (DrainMode(..), drainPendingTransactions)
-import Prelude (Unit, bind, discard, pure, show, unit, void, ($), (+), (-), (<), (<$>), (<<<), (<>), (>), (>=>), (>>=))
+import Prelude (Unit, bind, discard, map, pure, show, unit, void, when, ($), (+), (-), (<), (<$>), (<<<), (<>), (>), (>=>), (>>=))
 import Simple.JSON (read, write) as JSON
 import Unsafe.Coerce (unsafeCoerce)
 
@@ -361,17 +362,16 @@ forkTimedTransactions repeatingTransactionAVar state = do
   repeatingTransaction <- take repeatingTransactionAVar
   case repeatingTransaction of
     (PostponedTransaction t@{ transaction, instanceId, stateId, authoringRole, startMoment }) -> do
-      f <- forkAff
+      void $ forkTrackedTimedTransaction state (Just $ Tuple instanceId stateId)
         ( do
             delay (fromDuration startMoment)
             unregisterTransactionFiber instanceId stateId state
             _ <- runPerspectivesWithState (runTimedTransaction authoringRole transaction) state
             pure unit
         )
-      registerTransactionFiber f instanceId stateId state
       forkTimedTransactions repeatingTransactionAVar state
     (TransactionWithTiming t@{ instanceId, stateId, startMoment, endMoment }) -> do
-      f <- forkAff
+      void $ forkTrackedTimedTransaction state (Just $ Tuple instanceId stateId)
         ( do
             case startMoment of
               Immediately -> pure unit
@@ -381,10 +381,9 @@ forkTimedTransactions repeatingTransactionAVar state = do
             mendMoment <- computeEndMoment endMoment
             repeatUnlimited t mendMoment
         )
-      registerTransactionFiber f instanceId stateId state
       forkTimedTransactions repeatingTransactionAVar state
     RepeatNtimes t@{ instanceId, stateId, nrOfTimes, startMoment, endMoment } -> do
-      f <- forkAff
+      void $ forkTrackedTimedTransaction state (Just $ Tuple instanceId stateId)
         ( do
             case startMoment of
               Immediately -> pure unit
@@ -394,23 +393,16 @@ forkTimedTransactions repeatingTransactionAVar state = do
             mendMoment <- computeEndMoment endMoment
             repeatN t nrOfTimes mendMoment
         )
-      registerTransactionFiber f instanceId stateId state
       forkTimedTransactions repeatingTransactionAVar state
     (SettledTransaction { transaction, instanceId, stateId, authoringRole, capturedBindings }) -> do
-      registered <- empty
-      f <- forkAff
+      void $ forkTrackedTimedTransaction state (map (Tuple instanceId) stateId)
         ( do
-            take registered
             case stateId of
               Nothing -> pure unit
               Just sid -> unregisterTransactionFiber instanceId sid state
             _ <- runPerspectivesWithState (runSettledTransaction authoringRole capturedBindings transaction) state
             pure unit
         )
-      case stateId of
-        Nothing -> pure unit
-        Just sid -> registerTransactionFiber f instanceId sid state
-      put unit registered
       forkTimedTransactions repeatingTransactionAVar state
   where
   runTimedTransaction authoringRole transaction =
@@ -481,11 +473,47 @@ forkTimedTransactions repeatingTransactionAVar state = do
     (Milliseconds interval) <- pure $ fromDuration d
     pure $ instant $ Milliseconds (start + interval)
 
--- Register the fiber so it can be stopped if the instance exits the state.
-registerTransactionFiber :: Fiber Unit -> String -> StateIdentifier -> AVar PerspectivesState -> Aff Unit
-registerTransactionFiber f instanceId stateId stateAVar = do
-  s@{ transactionFibers } <- take stateAVar
-  put s { transactionFibers = insert (Tuple instanceId stateId) f transactionFibers } stateAVar
+-- Register before starting the child so shutdown cannot miss it.
+forkTrackedTimedTransaction :: AVar PerspectivesState -> Maybe (Tuple String StateIdentifier) -> Aff Unit -> Aff (Fiber Unit)
+forkTrackedTimedTransaction stateAVar stateKey action = invincible do
+  identity <- liftEffect $ cuid2 "timed-transaction"
+  registered <- empty
+  fiber <- forkAff $ finally
+    ( do
+        accepted <- read registered
+        when accepted do
+          s@{ timedTransactionChildren } <- take stateAVar
+          put s { timedTransactionChildren = delete identity timedTransactionChildren } stateAVar
+    )
+    ( do
+        accepted <- read registered
+        when accepted action
+    )
+  s@{ transactionFibers, timedTransactionChildren } <- take stateAVar
+  if member identity timedTransactionChildren then do
+    put s stateAVar
+    put false registered
+    killFiber (error "Duplicate timed transaction identifier") fiber
+    throwError $ error "Duplicate timed transaction identifier"
+  else do
+    let
+      stateFibers = case stateKey of
+        Nothing -> transactionFibers
+        Just key -> insert key fiber transactionFibers
+    put
+      s
+        { transactionFibers = stateFibers
+        , timedTransactionChildren = insert identity fiber timedTransactionChildren
+        }
+      stateAVar
+    put true registered
+    pure fiber
+
+-- Stop the dispatcher before calling this; other runtime writers must be stopped separately.
+stopTrackedTimedTransactions :: AVar PerspectivesState -> Aff Unit
+stopTrackedTimedTransactions stateAVar = do
+  fibers <- _.timedTransactionChildren <$> read stateAVar
+  for_ (values fibers) (killFiber $ error "Stopping timed transaction")
 
 unregisterTransactionFiber :: String -> StateIdentifier -> AVar PerspectivesState -> Aff Unit
 unregisterTransactionFiber instanceId stateId stateAVar = do

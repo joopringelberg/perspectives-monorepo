@@ -61,14 +61,14 @@ import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
 import Data.Traversable (traverse_)
 import Effect (Effect)
-import Effect.Aff (Aff, Error, Milliseconds(..), attempt, bracket, delay, error, finally, forkAff, killFiber)
+import Effect.Aff (Aff, Error, Milliseconds(..), attempt, bracket, delay, error, finally, forkAff, joinFiber, killFiber)
 import Effect.Aff.AVar (AVar, empty, new, put, tryRead)
 import Effect.Class (liftEffect)
 import Effect.Class.Console (log)
 import Effect.Exception (message)
 import Effect.Ref as Ref
 import Foreign.Object (empty) as OBJ
-import Main (forkDatabasePersistence, forkJustInTimeModelLoader, forkReferentialIntegrityFixer, forkTimedTransactions, retrieveAllCredentials)
+import Main (forkDatabasePersistence, forkJustInTimeModelLoader, forkReferentialIntegrityFixer, forkTimedTransactions, retrieveAllCredentials, stopTrackedTimedTransactions)
 import Main.RecompileBasicModels (addIndexedNames)
 import Perspectives.AMQP.IncomingPost (incomingPost, retrieveBrokerService)
 import Perspectives.AMQP.Stomp (deactivate)
@@ -252,11 +252,11 @@ startPDRInstance pouchdbUser runtimeOptions mLogColor bus = do
   -- Start background service fibers.
   -- The JIT model loader is stopped gracefully via `put Stop modelToLoad`;
   -- the remaining fibers are killed directly on shutdown.
-  void $ forkAff $ forkJustInTimeModelLoader modelToLoad
+  modelFiber <- forkAff $ forkJustInTimeModelLoader modelToLoad
   integrityFiber <- forkAff $ forkReferentialIntegrityFixer missingResource
   persistenceFiber <- forkAff $ forkDatabasePersistence state
   -- Fork aff to capture transactions to run.
-  void $ forkAff $ forkTimedTransactions transactionWithTiming state
+  timedFiber <- forkAff $ forkTimedTransactions transactionWithTiming state
 
   -- Load the keypair from file into IDB before calling createAccount_.
   -- The key names follow authenticate.purs: takeGuid(perspectivesUser) <> "_privateKey" / "_publicKey".
@@ -316,10 +316,13 @@ startPDRInstance pouchdbUser runtimeOptions mLogColor bus = do
         state
       -- Signal the JIT loader to stop gracefully.
       put Stop modelToLoad
+      joinFiber modelFiber
       -- Kill the remaining daemon fibers.
       killFiber done integrityFiber
       killFiber done persistenceFiber
       traverse_ (killFiber done) postFiber
+      killFiber done timedFiber
+      stopTrackedTimedTransactions state
       log $ pouchdbUser.systemIdentifier <> " PDRInstance shutdown complete"
 
   pure { stateAVar: state, shutdown, name: pouchdbUser.systemIdentifier }
@@ -387,11 +390,11 @@ startPDRInstanceFromSnapshotWithHook pouchdbUser runtimeOptions mLogColor bus sn
     Nothing -> pure unit
 
   -- Start background service fibers.
-  void $ forkAff $ forkJustInTimeModelLoader modelToLoad
+  modelFiber <- forkAff $ forkJustInTimeModelLoader modelToLoad
   integrityFiber <- forkAff $ forkReferentialIntegrityFixer missingResource
   persistenceFiber <- forkAff $ forkDatabasePersistence state
   -- Fork aff to capture transactions to run.
-  void $ forkAff $ forkTimedTransactions transactionWithTiming state
+  timedFiber <- forkAff $ forkTimedTransactions transactionWithTiming state
 
   -- Register external functions and wire the private key into the runtime state.
   -- Then open the already-populated in-memory databases by calling createUserDatabases
@@ -431,9 +434,12 @@ startPDRInstanceFromSnapshotWithHook pouchdbUser runtimeOptions mLogColor bus sn
         (stompClient >>= traverse_ (liftEffect <<< deactivate))
         state
       put Stop modelToLoad
+      joinFiber modelFiber
       killFiber done integrityFiber
       killFiber done persistenceFiber
       traverse_ (killFiber done) postFiber
+      killFiber done timedFiber
+      stopTrackedTimedTransactions state
 
   pure { stateAVar: state, shutdown, name: pouchdbUser.systemIdentifier }
 

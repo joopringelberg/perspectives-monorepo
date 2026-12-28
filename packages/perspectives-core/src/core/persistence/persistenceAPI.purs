@@ -40,6 +40,7 @@ import Control.Promise (Promise, toAffE)
 import Control.Promise as Promise
 import Data.Array.NonEmpty (index)
 import Data.Either (Either(..))
+import Data.Foldable (for_)
 import Data.HTTP.Method (Method(..))
 import Data.Maybe (Maybe(..), fromJust)
 import Data.MediaType (MediaType)
@@ -48,6 +49,7 @@ import Data.String.Regex (Regex, match, test)
 import Data.String.Regex.Flags (noFlags)
 import Data.String.Regex.Unsafe (unsafeRegex)
 import Data.Traversable (traverse)
+import Data.Tuple (Tuple(..))
 import Effect (Effect)
 import Effect.Aff (Aff, catchError, error, throwError)
 import Effect.Aff.Class (liftAff)
@@ -56,7 +58,7 @@ import Effect.Class (liftEffect)
 import Effect.Class.Console (log)
 import Effect.Uncurried (EffectFn1, EffectFn2, EffectFn3, EffectFn4, EffectFn6, runEffectFn1, runEffectFn2, runEffectFn3, runEffectFn4)
 import Foreign (F, Foreign, unsafeToForeign)
-import Foreign.Object (Object, delete, empty, insert, lookup)
+import Foreign.Object (Object, delete, empty, insert, lookup, toUnfoldable)
 import Partial.Unsafe (unsafePartial)
 import Persistence.Attachment (class Attachment)
 import Perspectives.Couchdb (DeleteCouchdbDocument(..), PutCouchdbDocument(..), ViewDocResult(..), ViewDocResultRow(..), ViewResult(..), ViewResultRow(..), onAccepted, onAccepted_)
@@ -227,6 +229,17 @@ withDatabaseConnector dbName fun = do
       Just db -> pure db
 
 foreign import ensureDatabaseInfoImpl :: PouchdbDatabase -> EffectFnAff Foreign
+
+-- | Call only after all users of the cached connectors have stopped.
+-- | Closed connectors are removed; failures remain cached so shutdown can retry.
+closeCachedDatabaseConnectors :: forall f. MonadPouchdb f Unit
+closeCachedDatabaseConnectors = do
+  databases <- gets _.databases
+  for_ (toUnfoldable databases :: Array (Tuple String PouchdbDatabase)) \(Tuple name db) -> do
+    liftAff $ fromEffectFnAff $ closeDatabaseImpl db
+    modify \s -> s { databases = delete name s.databases }
+
+foreign import closeDatabaseImpl :: PouchdbDatabase -> EffectFnAff Unit
 
 -- | Check a remote database once per connector, rechecking after an HTTP 404.
 -- | For local/IndexedDB, this is a no-op.
@@ -409,6 +422,19 @@ documentsInRange dbName startkey endkey = withDatabase dbName
         Left e -> throwError $ error ("documentsInRange: error in decoding result: " <> show e)
         Right r -> pure r
     (handlePouchError "documentsInRange" dbName)
+
+-- | Like documentsInRange, but bound the number of rows read from PouchDB.
+documentsInRangeLimited :: forall f. DatabaseName -> String -> String -> Int -> MonadPouchdb f PouchdbAllDocs
+documentsInRangeLimited dbName startkey endkey limit
+  | limit <= 0 = throwError $ error "documentsInRangeLimited: limit must be positive"
+  | otherwise = withDatabase dbName
+      \db -> catchError
+        do
+          f <- liftAff $ fromEffectFnAff $ runEffectFnAff2 documentsInDatabaseImpl db (unsafeToForeign { include_docs: true, startkey, endkey, limit })
+          case read f of
+            Left e -> throwError $ error ("documentsInRangeLimited: error in decoding result: " <> show e)
+            Right r -> pure r
+        (handlePouchError "documentsInRangeLimited" dbName)
 
 -- | The options parameter is Foreign because PouchDB's allDocs accepts many different option combinations.
 foreign import documentsInDatabaseImpl :: EffectFn2 PouchdbDatabase Foreign Foreign

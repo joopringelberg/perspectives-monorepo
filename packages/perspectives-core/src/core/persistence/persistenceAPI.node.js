@@ -25,6 +25,7 @@ import { createRequire } from "module";
 import { dirname } from "path";
 import { ensureDatabaseInfoImpl, withDatabaseInfoCache } from "./databaseInfo.js";
 import { replicateWithoutCheckpoint } from "./checkedReplication.js";
+export { closeDatabaseImpl } from "./closeDatabase.js";
 
 export { ensureDatabaseInfoImpl };
 

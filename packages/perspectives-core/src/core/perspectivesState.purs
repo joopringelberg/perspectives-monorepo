@@ -98,6 +98,7 @@ newPerspectivesState uinfo transFlag transactionWithTiming modelToLoad runtimeOp
   , transactionWithTiming
   , modelToLoad
   , transactionFibers: Map.empty
+  , timedTransactionChildren: Map.empty
   , typeToStorage: Map.empty
   , publicRolesJustLoaded: []
   , runtimeOptions

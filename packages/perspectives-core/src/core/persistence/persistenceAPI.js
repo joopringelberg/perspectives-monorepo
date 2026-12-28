@@ -18,6 +18,7 @@ import PouchDB from "pouchdb-browser";
 // Resolved from output/Perspectives.Persistence.API/foreign.js after compilation.
 import { ensureDatabaseInfoImpl, withDatabaseInfoCache } from "../../src/core/persistence/databaseInfo.js";
 import { replicateWithoutCheckpoint } from "../../src/core/persistence/checkedReplication.js";
+export { closeDatabaseImpl } from "../../src/core/persistence/closeDatabase.js";
 
 export { ensureDatabaseInfoImpl };
 

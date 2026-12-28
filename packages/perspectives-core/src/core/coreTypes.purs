@@ -293,6 +293,8 @@ type PerspectivesExtraState =
 
   , transactionFibers :: Map (Tuple String StateIdentifier) (Fiber Unit)
 
+  , timedTransactionChildren :: Map String (Fiber Unit)
+
   , typeToStorage :: Map ResourceType StorageScheme
 
   -- We want to check on locally stored roles filled with these roles.

@@ -21,16 +21,17 @@ import Data.Newtype (over, unwrap)
 import Data.Set as Set
 import Effect (Effect)
 import Effect.Aff.Class (liftAff)
+import Effect.Class (liftEffect)
 import Foreign.Object as Object
 import Perspectives.Sync.VersionedDelta (currentUniverseEpoch)
 import Perspectives.Assignment.SerialiseAsDeltas (serialiseRoleInstancesAndProperties, serialiseRoleInstancesAndPropertiesForInitialVisibility)
-import Perspectives.CoreTypes (MonadPerspectivesTransaction)
+import Perspectives.CoreTypes (MonadPerspectives, MonadPerspectivesTransaction)
 import Perspectives.Data.EncodableMap as EM
 import Perspectives.Deltas (addPublicKeysToTransaction, addStoredDeltas, orderWithinResourceKeys, savePeerTransactionInOutgoingPost, sortTransactionDeltas)
 import Perspectives.InstanceRepresentation (PerspectRol(..))
-import Perspectives.Persistence.API (addDocument_, tryGetDocument_)
+import Perspectives.Persistence.API (PouchdbDatabase, addDocument_, closeCachedDatabaseConnectors, deleteDocument, tryGetDocument_, withDatabase)
 import Perspectives.Persistence.DeltaStore (getDeltasForResource, pruneDeltasThrough, safeKey, storeDeltaFromSignedDelta)
-import Perspectives.Persistence.PeerDeliveryStore (PeerDeliveryDoc(..), extendContiguousVersion, forgetPeerDeliveryKnowledge, lowerPeerDeliveryKnowledge, peerDeliveryDatabaseName, peerDeliveryDocId, peerDeliveryKnowledge, queuedPeerInventory, retainedKnowledge, signedDeltaDeliveryId, unknownToPeer)
+import Perspectives.Persistence.PeerDeliveryStore (PeerDeliveryDoc(..), extendContiguousVersion, forgetPeerDeliveryKnowledge, lowerPeerDeliveryKnowledge, maxPeerInventoryPageSize, peerDeliveryDatabaseName, peerDeliveryDocId, peerDeliveryKnowledge, queuedPeerInventoryPage, retainedKnowledge, signedDeltaDeliveryId, unknownToPeer)
 import Perspectives.Persistence.DeltaStoreTypes (DeltaStoreRecord(..))
 import Perspectives.Persistence.PendingTransactionStore (PendingTransactionRecord(..), blockedStatus)
 import Perspectives.Sync.HistoryRequest (answerHistoryRequest, historyRanges, historyRangesForRequest, historyRequestBackoff, historyRequestDue, historyRequestGrace, selectHistory, selectHistoryBatch)
@@ -53,6 +54,8 @@ import Test.BindingReplacement as Binding
 import Test.Unit (TestSuite, suite, test)
 import Test.Unit.Assert (assert, equal)
 import Test.Unit.Main (runTest)
+
+foreign import failDatabaseCloseOnce :: PouchdbDatabase -> Effect Unit
 
 main :: Effect Unit
 main = runTest theSuite
@@ -171,17 +174,64 @@ theSuite = suite "Durable incremental peer delivery" do
         storeDeltaFromSignedDelta otherDelta
         savePeerTransactionInOutgoingPost destination "inventory-one" encrypted [ Binding.visiblePropertyDelta, later ]
         savePeerTransactionInOutgoingPost other "inventory-two" encrypted [ otherDelta ]
-      first <- lift $ queuedPeerInventory destination
-      second <- lift $ queuedPeerInventory other
+      first <- lift $ queuedPeerInventoryPage destination Nothing 10
+      second <- lift $ queuedPeerInventoryPage other Nothing 10
       lift $ lowerPeerDeliveryKnowledge destination propertyKey 1
-      lowered <- lift $ queuedPeerInventory destination
+      lowered <- lift $ queuedPeerInventoryPage destination Nothing 10
       lift $ forgetPeerDeliveryKnowledge destination
-      forgotten <- lift $ queuedPeerInventory destination
+      forgotten <- lift $ queuedPeerInventoryPage destination Nothing 10
       liftAff do
-        equal [ { resourceKey: safeKey propertyKey, maxVersion: 20 } ] first
-        equal [ { resourceKey: safeKey "other-resource#binding", maxVersion: 3 } ] second
+        equal { entries: [ { resourceKey: safeKey propertyKey, maxVersion: 20 } ], next: Nothing } first
+        equal { entries: [ { resourceKey: safeKey "other-resource#binding", maxVersion: 3 } ], next: Nothing } second
         equal first lowered
-        equal [] forgotten
+        equal { entries: [], next: Nothing } forgotten
+
+  test "queued inventory pages stay bounded when a cursor document disappears" $
+    Binding.withFixture Binding.newRemotePeer [] [] do
+      let
+        insert db resourceKey = do
+          let docId = peerDeliveryDocId destination resourceKey
+          void $ addDocument_ db
+            ( PeerDeliveryDoc
+                { _id: docId, _rev: Nothing, knownIds: [], maxVersion: Just 1, contiguousVersion: Nothing }
+            )
+            docId
+      db <- lift peerDeliveryDatabaseName
+      lift $ for_ [ "a", "b", "c" ] $ insert db
+      first <- lift $ queuedPeerInventoryPage destination Nothing 1
+      second <- lift $ queuedPeerInventoryPage destination first.next 1
+      lift $ void $ deleteDocument db (peerDeliveryDocId destination "b") Nothing
+      third <- lift $ queuedPeerInventoryPage destination second.next 1
+      liftAff do
+        equal [ { resourceKey: "a", maxVersion: 1 } ] first.entries
+        equal [ { resourceKey: "b", maxVersion: 1 } ] second.entries
+        equal { entries: [ { resourceKey: "c", maxVersion: 1 } ], next: Nothing } third
+
+  test "queued inventory reads all 101 records across its 100-record limit" $
+    Binding.withFixture Binding.newRemotePeer [] [] do
+      db <- lift peerDeliveryDatabaseName
+      lift $ for_ (range 1 101) \n -> do
+        let docId = peerDeliveryDocId destination ("resource-" <> show n)
+        void $ addDocument_ db (PeerDeliveryDoc
+          { _id: docId, _rev: Nothing, knownIds: [], maxVersion: Just n, contiguousVersion: Nothing }) docId
+      first <- lift $ queuedPeerInventoryPage destination Nothing maxPeerInventoryPageSize
+      second <- lift $ queuedPeerInventoryPage destination first.next maxPeerInventoryPageSize
+      liftAff do
+        equal 100 $ length first.entries
+        equal 1 $ length second.entries
+        equal Nothing second.next
+        equal 101 $ Set.size $ Set.fromFoldable $ map _.resourceKey (first.entries <> second.entries)
+
+  test "queued inventory rejects invalid limits and foreign cursors" $
+    Binding.withFixture Binding.newRemotePeer [] [] do
+      let other = unschemePerspectivesUser $ PerspectivesUser "def:#remote-new2"
+      zero <- lift $ try $ queuedPeerInventoryPage destination Nothing 0
+      oversized <- lift $ try $ queuedPeerInventoryPage destination Nothing (maxPeerInventoryPageSize + 1)
+      foreignCursor <- lift $ try $ queuedPeerInventoryPage destination (Just $ peerDeliveryDocId other "a") 1
+      liftAff do
+        assert "Zero is not a valid page size" $ isLeft zero
+        assert "A page cannot exceed the work bound" $ isLeft oversized
+        assert "A cursor cannot address a different peer" $ isLeft foreignCursor
 
   test "queued inventory rejects malformed delivery knowledge" $
     Binding.withFixture Binding.newRemotePeer [] [] do
@@ -193,8 +243,31 @@ theSuite = suite "Durable incremental peer delivery" do
               { _id: docId, _rev: Nothing, knownIds: [], maxVersion: Nothing, contiguousVersion: Nothing }
           )
           docId
-      result <- lift $ try $ queuedPeerInventory destination
+      result <- lift $ try $ queuedPeerInventoryPage destination Nothing 10
       liftAff $ assert "An invalid version must not be presented as a complete inventory" $ isLeft result
+
+  test "cached connectors can close and reopen without losing stored records" $
+    Binding.withFixture Binding.newRemotePeer [] [] do
+      encrypted <- packet
+      lift $ savePeerTransactionInOutgoingPost destination "before-close" encrypted [ Binding.visiblePropertyDelta ]
+      before <- lift deliveryDoc_
+      lift closeCachedDatabaseConnectors
+      after <- lift deliveryDoc_
+      liftAff $ equal (writeJSON before) (writeJSON after)
+
+  test "a failed close remains cached and can be retried" $
+    Binding.withFixture Binding.newRemotePeer [] [] do
+      dbName <- lift peerDeliveryDatabaseName
+      db <- lift $ withDatabase dbName pure
+      liftEffect $ failDatabaseCloseOnce db
+      result <- lift $ try closeCachedDatabaseConnectors
+      cached <- lift $ AA.gets _.databases
+      liftAff do
+        assert "The shutdown must report a close failure" $ isLeft result
+        assert "The failed connector must remain available for retry" $ Object.member dbName cached
+      lift closeCachedDatabaseConnectors
+      remaining <- lift $ AA.gets _.databases
+      liftAff $ assert "A successful retry must clear the cache" $ Object.isEmpty remaining
 
   test "new visibility receives full retained history, even after earlier visibility" $
     Binding.withFixture Binding.newRemotePeer [] [] do
@@ -601,7 +674,10 @@ clearDeltas :: MonadPerspectivesTransaction Unit
 clearDeltas = AA.modify $ over Transaction \t -> t { deltas = [], deltaMembership = Set.empty }
 
 deliveryDoc :: MonadPerspectivesTransaction (Maybe PeerDeliveryDoc)
-deliveryDoc = lift do
+deliveryDoc = lift deliveryDoc_
+
+deliveryDoc_ :: MonadPerspectives (Maybe PeerDeliveryDoc)
+deliveryDoc_ = do
   db <- peerDeliveryDatabaseName
   tryGetDocument_ db (peerDeliveryDocId destination propertyKey)
 

@@ -30,7 +30,8 @@ module Perspectives.Persistence.PeerDeliveryStore
   , storedDeltaDeliveryId
   , knownPeerDeltaIds
   , peerDeliveryKnowledge
-  , queuedPeerInventory
+  , queuedPeerInventoryPage
+  , maxPeerInventoryPageSize
   , unknownToPeer
   , recordQueuedPeerDeltas
   , retainedKnowledge
@@ -43,7 +44,7 @@ module Perspectives.Persistence.PeerDeliveryStore
 import Prelude
 
 import Control.Monad.Error.Class (throwError)
-import Data.Array (filter, nub, sort, zipWith)
+import Data.Array (filter, last, length, nub, sort, take, zipWith)
 import Data.Either (Either(..))
 import Data.Foldable (any, foldl)
 import Data.Map as Map
@@ -55,7 +56,7 @@ import Data.Tuple (Tuple(..))
 import Effect.Aff.Class (liftAff)
 import Effect.Exception (error)
 import Perspectives.CoreTypes (MonadPerspectives)
-import Perspectives.Persistence.API (addDocument_, deleteDocument, documentsInRange, tryGetDocument_)
+import Perspectives.Persistence.API (addDocument_, deleteDocument, documentsInRange, documentsInRangeLimited, tryGetDocument_)
 import Perspectives.Persistence.DeltaStore (extractDeltaInfo, getDeltasForResource, safeKey)
 import Perspectives.Persistence.DeltaStoreTypes (DeltaStoreRecord(..))
 import Perspectives.Persistence.State (getSystemIdentifier)
@@ -108,24 +109,48 @@ peerDeliveryKnowledge destination resourceKey = do
     Nothing -> { knownIds: Set.empty, maxVersion: Nothing, contiguousVersion: Nothing }
     Just (PeerDeliveryDoc { knownIds, maxVersion, contiguousVersion }) -> { knownIds: Set.fromFoldable knownIds, maxVersion, contiguousVersion }
 
--- | Inventory only what this installation recorded as queued for this peer.
--- | It is neither a receipt nor proof that all peer-visible history is retained.
-queuedPeerInventory :: UnschemedResourceIdentifier -> MonadPerspectives (Array { resourceKey :: String, maxVersion :: Int })
-queuedPeerInventory destination = do
+maxPeerInventoryPageSize :: Int
+maxPeerInventoryPageSize = 100
+
+-- | Pages are hints about what was queued, not receipts or a consistent snapshot.
+-- | Callers must authenticate the peer and independently establish completeness.
+queuedPeerInventoryPage
+  :: UnschemedResourceIdentifier
+  -> Maybe String
+  -> Int
+  -> MonadPerspectives
+       { entries :: Array { resourceKey :: String, maxVersion :: Int }, next :: Maybe String }
+queuedPeerInventoryPage destination after pageSize = do
+  when (pageSize <= 0 || pageSize > maxPeerInventoryPageSize)
+    $ throwError
+    $ error "Invalid peer delivery inventory page size"
   db <- peerDeliveryDatabaseName
   let
     destinationKey = safeKey (unwrap destination)
     prefix = "[" <> writeJSON destinationKey <> ","
-  { rows } <- documentsInRange db prefix (prefix <> "\xFFFF")
-  for rows \row -> case row.doc of
+    validCursor cursor = case readJSON cursor of
+      Right [ storedDestination, resourceKey ] ->
+        storedDestination == destinationKey && resourceKey /= "" && cursor == writeJSON [ storedDestination, resourceKey ]
+      _ -> false
+  case after of
+    Just cursor | not (validCursor cursor) -> throwError $ error "Invalid peer delivery inventory cursor"
+    _ -> pure unit
+  { rows } <- documentsInRangeLimited db (fromMaybe prefix after) (prefix <> "\xFFFF") (pageSize + 2)
+  let
+    remaining = filter (\row -> Just row.id /= after) rows
+    page = take pageSize remaining
+    next = if length remaining > pageSize then map _.id (last page) else Nothing
+  entries <- for page \row -> case row.doc of
     Nothing -> throwError $ error "Peer delivery inventory contains a missing document body"
     Just raw -> case read raw, readJSON row.id of
       Right (PeerDeliveryDoc doc), Right [ storedDestination, resourceKey ]
-        | doc._id == row.id && storedDestination == destinationKey && resourceKey /= "" ->
+        | doc._id == row.id && storedDestination == destinationKey && resourceKey /= ""
+            && row.id == writeJSON [ storedDestination, resourceKey ] ->
             case doc.maxVersion of
               Just maxVersion | maxVersion >= 0 -> pure { resourceKey, maxVersion }
               _ -> throwError $ error "Peer delivery inventory contains an invalid version"
       _, _ -> throwError $ error "Peer delivery inventory contains an invalid document"
+  pure { entries, next }
 
 unknownToPeer :: UnschemedResourceIdentifier -> String -> String -> MonadPerspectives Boolean
 unknownToPeer destination resourceKey deltaId =

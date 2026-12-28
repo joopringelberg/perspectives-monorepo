@@ -157,6 +157,20 @@ work:
   Model loading, upgrades, direct database operations and frontend key-value
   writes must also be stopped or accounted for.
 
+The timed-transaction dispatcher now tracks its child fibers, including
+unkeyed settled continuations, and can stop them after the dispatcher itself
+has stopped. Focused tests cover child completion/failure, cancellation during
+child registration and stopping the dispatcher before its children. Both test
+PDR scaffold constructors retain the dispatcher and JIT-loader handles for
+their own shutdown routines. This is not a production shutdown contract:
+production startup still discards its dispatcher and other long-running fiber handles;
+API request children, network and persistence work remain outside this
+partial mechanism. A fresh full-PDR scaffold shutdown test did not reach its
+shutdown phase; startup stalled while requesting a JIT load of a system model.
+That failed experiment is not evidence that the scaffold or production runtime
+can be shut down safely, and this partial mechanism is not a runtime shutdown
+or snapshot boundary.
+
 The first desktop snapshot design should use a **verified offline boundary**
 rather than assuming that a live transaction lock covers these writers: prevent
 new requests and network admission, finish or safely retain in-flight work,
@@ -168,6 +182,11 @@ inventory and publish a checkpoint. Crash recovery and durable shutdown
 evidence, non-cooperating writers, storage flush guarantees, and secure key
 capture remain to be designed and tested. An unexpected process exit or
 acquiring the existing diagnostic lease alone does not establish this boundary.
+The persistence API now has a retryable operation for closing cached database
+connectors after their users have stopped. It removes successfully closed
+connectors and reports failures, leaving failed connectors available for retry.
+It is not wired to runtime shutdown, does not stop or exclude writers, and
+does not establish storage durability or close handles opened outside the cache.
 The desktop installation-store prototype now records runtime-start and
 clean-shutdown states and refuses snapshot eligibility after interruption.
 It can also persistently mark a restored installation as requiring
@@ -256,15 +275,18 @@ record with more than 100 gaps rotates through them on repeated requests, even
 without a response. Proactive inventory, fallback to suitable peers, local-only
 data, and outbox reconciliation remain open.
 
-As a first discovery building block, `queuedPeerInventory` reads a peer's
-recorded per-resource delivery bounds and fails on malformed records. It
-isolates destinations using the same keys as existing delivery knowledge.
-This is a local, unbounded read, not a network protocol: it has no caller,
-pagination, authentication or stable cross-store snapshot. Its versions mean
-"queued at least once", not received, retained, complete or applied. A forgotten
-delivery record or an offline peer can leave the result incomplete, and equal
-versions do not rule out conflicting content. No recovery or activation
-decision may be based on this inventory alone.
+As a first discovery building block, `queuedPeerInventoryPage` reads a peer's
+recorded per-resource delivery bounds in pages of at most 100 records and
+fails on malformed records and cursors. It isolates destinations using the
+same keys as existing delivery knowledge and does not skip the next record if
+the cursor record disappears. The bound is on the number of documents, not
+their byte size. This is a local read, not a network protocol: it has no
+caller, authentication or stable cross-store snapshot. Records can change
+between pages, so reaching the end does not prove a complete inventory. Its
+versions mean "queued at least once", not received, retained, complete or
+applied. A forgotten delivery record or an offline peer can leave the result
+incomplete, and equal versions do not rule out conflicting content. No recovery
+or activation decision may be based on this inventory alone.
 
 ### User-directed recovery context (design, not implemented)
 
