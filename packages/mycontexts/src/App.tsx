@@ -4,14 +4,15 @@ import type {ReactElement} from 'react';
 import 'bootswatch/dist/spacelab/bootstrap.min.css';
 // import './assets/bootstrap.min.css';
 import 'bootstrap-icons/font/bootstrap-icons.css';
-import { set as setValue, get as getValue } from 'idb-keyval';
+import { set as setValue, get as getValue } from './keyValueStore';
 import ConfigureInstallation, { InstallationData, InstallationResult } from './configureInstallation';
 import {initI18next} from "./i18next.js";
 import { SaveKeyPair } from './saveKeypair.js';
 import {i18next} from 'perspectives-react';
 import { SharedWorkerChannelPromise as PDRHandler, PouchdbUser, RuntimeOptions } from 'perspectives-proxy';
 import { constructPouchdbUser, getInstallationData } from './installationData.js';
-import { startPDR, waitForStandalonePDR } from './startPDR.js';
+import { startPDR } from './startPDR.js';
+import { isDesktop, isDesktopWithoutInstallation } from './desktopHost';
 import { Button, Container, Row } from 'react-bootstrap';
 import WWWComponent from './www.js';
 import { getInstalledVersion, runUpgrade, setMyContextsVersion, toWWW } from './dataUpgrade.js';
@@ -43,10 +44,11 @@ export default class App extends Component<Record<string, never>, AppState>
       , wwwComponentReady: false
       , updateAvailable: false
       , pdrStartupError: false
-      , pdrReady: window.__MYCONTEXTS_HOST__ !== "standalone"
+      , pdrReady: !isDesktop()
       };
 
-    if (window.__MYCONTEXTS_HOST__ === "standalone") return;
+    if (isDesktopWithoutInstallation()) return;
+    window.addEventListener('mycontexts-host-stopped', () => component.setState({ pdrStartupError: true }));
     
     // ONLY listen for update notifications, don't check for updates
     if ('serviceWorker' in navigator) {
@@ -62,11 +64,8 @@ export default class App extends Component<Record<string, never>, AppState>
     }
     
     this.runDataUpgrades().then(async () => {
-      startPDR();
-      if (window.__MYCONTEXTS_HOST__ === "standalone") {
-        await waitForStandalonePDR();
-        this.setState({ pdrReady: true });
-      }
+      await startPDR();
+      if (isDesktop()) this.setState({ pdrReady: true });
     }).catch(error => {
       console.error("Could not start the Perspectives runtime:", error);
       this.setState({ pdrStartupError: true });
@@ -74,7 +73,7 @@ export default class App extends Component<Record<string, never>, AppState>
   }
 
   componentDidMount(): void {
-    if (window.__MYCONTEXTS_HOST__ === "standalone") return;
+    if (isDesktopWithoutInstallation()) return;
     const params = new URLSearchParams(document.location.search.substring(1));
     if (params.get("reinstall") != undefined)
     {
@@ -116,8 +115,9 @@ export default class App extends Component<Record<string, never>, AppState>
       });
     }
   }
-  componentDidUpdate(_prevProps: Readonly<Record<string, never>>, _prevState: Readonly<AppState>, _snapshot?: unknown): void {    
-    if (this.state.phase === 'installing') {
+  componentDidUpdate(_prevProps: Readonly<Record<string, never>>, prevState: Readonly<AppState>): void {
+    // Other state may change while installing; that must not start a second installation.
+    if (this.state.phase === 'installing' && prevState.phase !== 'installing') {
       this.createAccount();
     }
   }
@@ -162,7 +162,7 @@ export default class App extends Component<Record<string, never>, AppState>
       {
         data.type === 'KeyPairData' ?
         <Row>
-          <p>{ i18next.t( "savekeypairdialog_Message", {ns: "mycontexts"} ) }</p>
+          <p>{ i18next.t( isDesktop() ? "savekeypairdialog_MessageDesktop" : "savekeypairdialog_Message", {ns: "mycontexts"} ) }</p>
           <SaveKeyPair keypair={data.keyPair} perspectivesuserid={data.perspectivesUserId} />
         </Row>
         : null
@@ -236,7 +236,7 @@ export default class App extends Component<Record<string, never>, AppState>
   render()
   {
     const component = this;
-    if (window.__MYCONTEXTS_HOST__ === "standalone") {
+    if (isDesktopWithoutInstallation()) {
       return <Container role="alert">
         <h2>{i18next.t("desktopUnavailable_title", { ns: "mycontexts" })}</h2>
         <p>{i18next.t("desktopUnavailable_message", { ns: "mycontexts" })}</p>

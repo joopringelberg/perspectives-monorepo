@@ -60,7 +60,7 @@ test("a context, a role, a property and a file survive a stop and start", async 
   assert.ok((await session.invitationRoles()).includes(kept.role));
   assert.equal(await session.filledBy(kept.role), kept.invitation);
   assert.equal(await session.getMessage(kept.invitation), "Kept after a normal stop");
-  assert.ok(kept.bytes.equals(Buffer.from(await session.getFile(kept.invitation))));
+  assert.ok(kept.bytes.equals(Buffer.from(await (await session.getFile(kept.invitation)).arrayBuffer())));
   assertOffline(session);
   await session.stop();
 });
@@ -129,7 +129,7 @@ test(`after ${KILLS} forced kills during writes the PDR starts, has what was sav
       assert.ok(roles.includes(role), `kill ${kill}: role ${role} is missing`);
       assert.equal(await session.filledBy(role), invitation);
       assert.equal(await session.getMessage(invitation), message);
-      assert.ok(bytes.equals(Buffer.from(await session.getFile(invitation))), `kill ${kill}: file of ${message} differs`);
+      assert.ok(bytes.equals(Buffer.from(await (await session.getFile(invitation)).arrayBuffer())), `kill ${kill}: file of ${message} differs`);
     }
     t.diagnostic(`kill ${kill}: value ${value} of ${counter.number}, ${confirmed.size} contexts checked`);
   }
@@ -139,7 +139,7 @@ test(`after ${KILLS} forced kills during writes the PDR starts, has what was sav
   session = await start();
   assert.equal(await session.getMessage(counter.invitation), "written after the last kill");
   assert.equal(await session.getMessage(kept.invitation), "Kept after a normal stop");
-  assert.ok(kept.bytes.equals(Buffer.from(await session.getFile(kept.invitation))));
+  assert.ok(kept.bytes.equals(Buffer.from(await (await session.getFile(kept.invitation)).arrayBuffer())));
   assertOffline(session);
   await session.stop();
 });

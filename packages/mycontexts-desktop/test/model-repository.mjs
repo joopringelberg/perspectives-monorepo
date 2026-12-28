@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Joop Ringelberg (joopringelberg@gmail.com), Cor Baars
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A local stand-in for the public model repository at perspectives.domains.
+// A local stand-in for the public repositories at perspectives.domains and joopringelberg.nl.
 // It replays recorded responses. While recording, an unknown read is fetched anonymously
-// from the real repository and kept; writes are never forwarded.
+// from the real repository and added; writes are never forwarded.
 
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname } from "node:path";
@@ -21,15 +22,20 @@ function requestKey(address) {
   return url.pathname + url.search;
 }
 
-export async function startModelRepository({ record = false } = {}) {
-  const recording = record ? {} : JSON.parse(await readFile(recordingPath, "utf8"));
+// With a purpose, reads are only recorded until that purpose has been marked as fully recorded.
+export async function startModelRepository({ record = false, purpose } = {}) {
+  const recording = record && !existsSync(recordingPath) ? {} : JSON.parse(await readFile(recordingPath, "utf8"));
+  const recorded = `recorded for ${purpose}`;
+  if (purpose) record = !recording[recorded];
+  let answersLeft = Infinity;
   const missing = new Set();
 
-  async function answer(method, address) {
-    const key = requestKey(address);
+  async function answer(method, host, address) {
+    const path = requestKey(address);
+    const key = host === "perspectives.domains" ? path : `//${host}${path}`;
     if (method !== "GET" && method !== "HEAD") return { status: 405, type: "application/json", body: '{"error":"method_not_allowed"}' };
-    if (!recording[key] && record && READABLE.test(new URL(key, "http://localhost").pathname)) {
-      const response = await globalThis.fetch(`https://perspectives.domains${key}`, { headers: { accept: "application/json" }, credentials: "omit", redirect: "error" });
+    if (!recording[key] && record && READABLE.test(new URL(path, "http://localhost").pathname)) {
+      const response = await globalThis.fetch(`https://${host}${path}`, { headers: { accept: "application/json" }, credentials: "omit", redirect: "error" });
       if (response.status !== 200 && response.status !== 404) throw new Error(`HTTP ${response.status} for ${key}`);
       recording[key] = { status: response.status, type: response.headers.get("content-type"), body: await response.text() };
     }
@@ -39,7 +45,8 @@ export async function startModelRepository({ record = false } = {}) {
   }
 
   const server = createServer((request, response) => {
-    answer(request.method, request.url).then(({ status, type, body }) => {
+    if (answersLeft-- <= 0) return void response.writeHead(503).end();
+    answer(request.method, request.headers["x-repository"], request.url).then(({ status, type, body }) => {
       response.writeHead(status, { "content-type": type ?? "application/json" }).end(request.method === "HEAD" ? undefined : body);
     }, error => {
       missing.add(`${request.url}: ${error.message}`);
@@ -57,7 +64,13 @@ export async function startModelRepository({ record = false } = {}) {
       if (!key) throw new Error("The recording does not contain model System");
       return JSON.parse(recording[key].body);
     },
+    // Fails every request after the given number of answers, as when the connection is lost.
+    failAfter(count) {
+      answersLeft = count;
+    },
     async save() {
+      if (!record) return;
+      if (purpose) recording[recorded] = true;
       await mkdir(dirname(recordingPath), { recursive: true });
       await writeFile(`${recordingPath}.new`, JSON.stringify(recording));
       await rename(`${recordingPath}.new`, recordingPath);

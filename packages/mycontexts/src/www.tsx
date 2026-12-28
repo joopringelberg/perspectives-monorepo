@@ -12,6 +12,7 @@ import './styles/accessibility.css'
 import {addRoleToClipboard, externalRoleType, i18next, FileDropZone, sendTransactionToProxy} from 'perspectives-react';
 import { ContextInstanceT, ContextType, CONTINUOUS, FIREANDFORGET, PDRproxy, RoleInstanceT, RoleType, ScreenDefinition, SharedWorkerChannelPromise, Unsubscriber, RoleOnClipboard, PropertySerialization, ValueT, Perspective, InspectableContext, InspectableRole, Warning, ConversationBranch, getSharedWorkerConnection } from 'perspectives-proxy';
 import { arcEditorUrl, isVersionedModelManifest } from './arcEditorLaunch';
+import { isDesktop } from './desktopHost';
 import {AppContext, deconstructContext, deconstructLocalName, EndUserNotifier, externalRole, initUserMessaging, ModelDependencies, PerspectivesComponent, PSContext, UserMessagingPromise, UserMessagingMessage, ChoiceMessage, UserChoice, InspectableContextView, InspectableRoleInstanceView} from 'perspectives-react';
 import { constructPouchdbUser, getInstallationData } from './installationData';
 import { Me } from './me';
@@ -955,7 +956,8 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
         >
           { component.state.openContext ? <NavDropdown.Item onClick={ () => component.pinContext( component.state.openContext! ) }>{ i18next.t("www_pincontext", {ns: 'mycontexts'}) }</NavDropdown.Item> : null }
           { component.state.openContext ? <NavDropdown.Item onClick={ () => component.copyContext( component.state.openContext! ) }>{ i18next.t("www_copycontext", {ns: 'mycontexts'}) }</NavDropdown.Item> : null }
-          { component.state.openContext && component.state.openContextUserType && isVersionedModelManifest( component.state.openContextType ) ?
+          { /* The ARC editor connects to a SharedWorker, which the desktop application does not have. */ }
+          { !isDesktop() && component.state.openContext && component.state.openContextUserType && isVersionedModelManifest( component.state.openContextType ) ?
             <NavDropdown.Item onClick={ () => component.openArcEditor() }>{ i18next.t("www_editArcSource", {ns: 'mycontexts'}) }</NavDropdown.Item> : null }
           <NavDropdown.Item onClick={() => component.setState({showImportTransaction: true})}>{ i18next.t("www_importTransaction", {ns: 'mycontexts'}) }</NavDropdown.Item>
           { component.state.actions && Object.keys( component.state.actions ).length > 0 ? 

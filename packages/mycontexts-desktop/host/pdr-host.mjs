@@ -3,14 +3,16 @@
 
 // Runs the PDR for one installation and lets clients (windows) talk to it.
 
+import { existsSync } from "node:fs";
 import { ChannelOwnership } from "./channel-ownership.mjs";
 import { importIdentity } from "./identity-bundle.mjs";
 import { InstallationFile } from "./installation-file.mjs";
-import { createKeyValues } from "./key-values.mjs";
+import { createKeyValues, createWindowKeyValues } from "./key-values.mjs";
 import { createDatabaseFactory } from "./pouch-storage.mjs";
 
 const CHANNEL_WIDTH = 1_000_000;
 const OWN_CLIENT = "(host)";
+const ACCOUNT_KEY = "perspectivesUserId";
 // Replacing, resetting or removing an installation needs a backup first and is not offered here.
 const ACCEPTED_PROXY_REQUESTS = new Set([
   "pdrStarted", "isUserLoggedIn", "createAccount", "runPDR", "unsubscribe", "resolveUserIntegrityChoice",
@@ -21,54 +23,96 @@ export class PdrHost {
   #pdr;
   #send;
   #file;
-  #account;
+  #databases;
+  #values;
+  #identity = { account: undefined, keys: undefined };
   #running = false;
   #creating = false;
   #ownership = new ChannelOwnership();
   #channels = Object.create(null);
+  #subscriptions = new Map();
+  #ownIndex;
   #ownRequests = 0;
 
-  // send delivers { client, message } to the application.
+  // send delivers { type: "message", client, message } and { type: "installed" } to the application.
   constructor(pdr, send) {
     this.#pdr = pdr;
     this.#send = send;
   }
 
+  // Mode create refuses an existing file and mode open a missing or unfinished one. Mode start is
+  // for an application without a finished installation: it creates one or continues an unfinished one.
   async open({ path, mode, identity }) {
     if (this.#file) throw new Error("An installation is already open");
-    if (mode !== "create" && mode !== "open") throw new Error("Expected mode create or open");
-    const keys = await importIdentity(identity.userId, identity.keys);
-    const file = mode === "create" ? InstallationFile.create(path) : InstallationFile.open(path);
-    if (mode === "open" && file.state !== "complete") {
-      file.close();
-      throw new Error("The installation was never completed");
+    if (!["create", "open", "start"].includes(mode)) throw new Error("Expected mode create, open or start");
+    if (identity) await this.#setIdentity(identity);
+    const file = mode === "create" || (mode === "start" && !existsSync(path)) ? InstallationFile.create(path) : InstallationFile.open(path);
+    if (file.state !== "complete") {
+      if (mode === "open") {
+        file.close();
+        throw new Error("The installation was never completed");
+      }
+      file.forgetDatabases();
     }
     this.#file = file;
-    this.#account = identity.userId;
-    this.#pdr.configureNodeKeyValueStore(createKeyValues(file, { account: identity.userId, keys }));
-    this.#pdr.configureNodeLocalDatabaseFactory(createDatabaseFactory(file));
+    const values = createKeyValues(file, this.#identity);
+    this.#values = createWindowKeyValues(values);
+    this.#databases = createDatabaseFactory(file);
+    this.#pdr.configureNodeKeyValueStore(values);
+    this.#pdr.configureNodeLocalDatabaseFactory(this.#databases);
     this.#pdr.receivePDRStatusMessageChannel((action, message, target = "overlay") => {
       for (const [index, channel] of Object.entries(this.#channels)) {
         if (Number(index) !== this.#ownIndex) channel.postMessage({ responseType: "PDRMessage", action, message, target });
       }
     });
     this.#ownIndex = this.#ownership.connect(OWN_CLIENT) / CHANNEL_WIDTH;
-    return { state: file.state };
+    return { state: file.state, account: file.getValue(ACCOUNT_KEY) };
   }
 
-  #ownIndex;
+  async #setIdentity({ userId, keys }) {
+    const imported = await importIdentity(userId, keys);
+    this.#identity.account = userId;
+    this.#identity.keys = imported;
+  }
+
+  // Gives the host the keys of the account, after checking that they belong together.
+  async setIdentity(identity) {
+    this.#requireOpen();
+    if (this.#running || this.#creating) throw new Error("The keys are already in use");
+    if (this.#file.state === "complete" && this.#file.getValue(ACCOUNT_KEY) !== identity.userId) throw new Error("The keys belong to another account");
+    await this.#setIdentity(identity);
+  }
 
   connect(client) {
     this.#requireOpen();
     const channelId = this.#ownership.connect(client);
+    this.#subscriptions.set(client, new Map());
     this.#channels[channelId / CHANNEL_WIDTH] = { postMessage: message => this.#deliver(client, message) };
-    this.#send({ client, message: { responseType: "WorkerResponse", serviceWorkerMessage: "channelId", channelId } });
+    this.#send({ type: "message", client, message: { responseType: "WorkerResponse", serviceWorkerMessage: "channelId", channelId } });
   }
 
   disconnect(client) {
     const index = this.#ownership.disconnect(client) / CHANNEL_WIDTH;
     // The PDR may still answer earlier requests; those answers have nowhere to go.
     this.#channels[index] = { postMessage() {} };
+    // The PDR handles requests in order, so this also ends subscriptions that it has not started yet.
+    for (const [corrId, { subject, predicate }] of this.#subscriptions.get(client)) {
+      this.#pdr.handleClientRequest(this.#pdr, this.#channels, { data: { proxyRequest: "unsubscribe", request: { subject, predicate, corrId } } });
+    }
+    this.#subscriptions.delete(client);
+  }
+
+  status() {
+    return {
+      clients: Object.fromEntries([...this.#subscriptions].map(([client, subscriptions]) => [client, subscriptions.size])),
+    };
+  }
+
+  keyValue(client, { operation, key, value }) {
+    this.#requireOpen();
+    this.#ownership.requireClient(client);
+    if (!Object.hasOwn(this.#values, operation)) throw new Error(`Key-value operation ${operation} is not supported`);
+    return this.#values[operation](key, value);
   }
 
   #deliver(client, message) {
@@ -76,17 +120,19 @@ export class PdrHost {
       this.#creating = false;
       if (message.createSuccesful.success) {
         try {
-          this.#file.markComplete();
+          // MyContexts reads these values to see whether there is an installation, and whose.
+          this.#file.markComplete({ [ACCOUNT_KEY]: this.#identity.account, installationComplete: true });
+          this.#send({ type: "installed" });
         } catch (error) {
           message = { ...message, createSuccesful: { success: false, reason: error.message } };
         }
       }
     }
     if (message.serviceWorkerMessage === "runPDR") this.#running = message.startSuccesful === true;
-    this.#send({ client, message });
+    this.#send({ type: "message", client, message });
   }
 
-  receive(client, message) {
+  async receive(client, message) {
     this.#requireOpen();
     if (LOG_REQUESTS.has(message?.proxyRequest)) {
       this.#ownership.requireClient(client);
@@ -94,12 +140,16 @@ export class PdrHost {
       this.#ownership.validate(client, message);
     }
     const request = message.proxyRequest;
-    if (request !== undefined) {
+    if (request === undefined) {
+      this.#follow(client, message);
+    } else {
       if (!ACCEPTED_PROXY_REQUESTS.has(request) && !LOG_REQUESTS.has(request)) throw new Error(`Request ${request} is not supported`);
+      if (request === "unsubscribe") this.#subscriptions.get(client).delete(message.request.corrId);
       if (request === "createAccount") {
         if (this.#creating || this.#file.state !== "installing") throw new Error("This installation already has an account");
         this.#requireAccount(message.perspectivesUser, message.pouchdbuser);
         this.#creating = true;
+        await this.#removeFailedAttempt();
       }
       if (request === "runPDR") {
         if (this.#file.state !== "complete") throw new Error("The installation is not complete");
@@ -109,13 +159,26 @@ export class PdrHost {
     this.#pdr.handleClientRequest(this.#pdr, this.#channels, { data: message });
   }
 
+  // Remembers which subscriptions must end when the client goes away.
+  #follow(client, { request, corrId, subject, predicate, onlyOnce }) {
+    const subscriptions = this.#subscriptions.get(client);
+    if (request === "Unsubscribe") subscriptions.delete(corrId);
+    else if (onlyOnce !== true) subscriptions.set(corrId, { subject, predicate });
+  }
+
+  async #removeFailedAttempt() {
+    for (const name of this.#file.databaseNames()) {
+      if (!name.includes("-mrview-")) await this.#databases(name).destroy();
+    }
+  }
+
   #requireOpen() {
     if (!this.#file) throw new Error("No installation is open");
   }
 
-  #requireAccount(...names) {
-    const [name, user] = names;
-    if (name !== this.#account || user?.perspectivesUser !== this.#account) throw new Error("The keys belong to another account");
+  #requireAccount(name, user) {
+    if (!this.#identity.keys) throw new Error("The keys of this account are not available");
+    if (name !== this.#identity.account || user?.perspectivesUser !== this.#identity.account) throw new Error("The keys belong to another account");
   }
 
   // Saves what the PDR still holds in memory and closes the file.

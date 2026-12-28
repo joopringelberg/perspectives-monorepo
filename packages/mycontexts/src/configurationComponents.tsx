@@ -1,7 +1,7 @@
 import * as React from "react";
 const { useState } = React;
 // Keep other non-React imports
-import { set as setValue} from 'idb-keyval';
+import { set as setValue} from './keyValueStore';
 import {i18next} from 'perspectives-react';
 import { Form } from "react-bootstrap";
 

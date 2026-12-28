@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "MyContexts Desktop Spike",
+  "productName": "MyContexts Development",
   "version": "0.1.0",
-  "identifier": "domains.perspectives.mycontexts.desktop-spike",
+  "identifier": "domains.perspectives.mycontexts.desktop-development",
   "build": {
     "frontendDist": "../../mycontexts/dist",
     "beforeBuildCommand": "pnpm --dir ../mycontexts run build:root"
@@ -11,7 +11,7 @@
     "windows": [
       {
         "create": false,
-        "title": "MyContexts Desktop Spike",
+        "title": "MyContexts Development",
         "width": 800,
         "height": 600,
         "resizable": true,

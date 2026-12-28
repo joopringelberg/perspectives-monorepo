@@ -1,21 +1,17 @@
 import * as React from 'react'
 const { useState } = React;
 import type {FC, ReactElement} from 'react';
-import { Container, Navbar, Button, Modal, Form, Col, Row } from 'react-bootstrap';
+import { Alert, Container, Navbar, Button, Modal, Form, Col, Row } from 'react-bootstrap';
 import OverlayTrigger from 'react-bootstrap/OverlayTrigger';
 import Tooltip from 'react-bootstrap/Tooltip';
-import { set as setValue, del as deleteValue} from 'idb-keyval';
+import { set as setValue, del as deleteValue} from './keyValueStore';
 import * as Cuid2 from '@paralleldrive/cuid2';
 import { takeCUID } from 'perspectives-react';
 import {i18next} from 'perspectives-react';
 import { IdentityFile, IdentityFileUploader, KeyPair, KeyPairFileUploader } from './configurationComponents';
 import { FAQModal } from './faqs';
-
-
-const PUBLICKEY = "_publicKey";
-const PRIVATEKEY = "_privateKey"; 
-const TRANSPORT_PUBLICKEY = "_transportPublicKey";
-const TRANSPORT_PRIVATEKEY = "_transportPrivateKey";
+import { generateKeyPair, storeIdentityKeys } from './identityKeys';
+import { isDesktop } from './desktopHost';
 
 export interface InstallationData {
   perspectivesUserId: string | null;
@@ -83,13 +79,21 @@ const InstallModal: FC<{ show: boolean; onHide: () => void, callback: (data: Ins
   const [userName, setUsername] = useState<string | null>(null);
   const [password, setPassword] = useState<string|null>(null);
   const [validated, setValidated] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
 
   function validate(event: React.MouseEvent<HTMLButtonElement>): void {
     const form = document.getElementById('installForm') as HTMLFormElement;
     event.preventDefault();
     event.stopPropagation();
-    if (form.checkValidity()) {
-      handleInstall({ deviceName, keyPair, identityFile, couchdbUrl, couchdbPort, userName, password } as InstallationData, callback);
+    setFailure(null);
+    if (notMyFirstInstallation && !(identityFile && keyPair)) {
+      // Without this, new keys would be generated for an identity that already has keys.
+      setFailure(i18next.t("configurationDialog_filesNeeded", {ns: 'mycontexts'}));
+    }
+    else if (form.checkValidity()) {
+      handleInstall({ deviceName, keyPair, identityFile, couchdbUrl, couchdbPort, userName, password } as InstallationData)
+        .then(callback)
+        .catch(error => setFailure(`${i18next.t("configurationDialog_prepareError", {ns: 'mycontexts'})} ${error instanceof Error ? error.message : error}`));
       }
     setValidated(true);
   }
@@ -248,6 +252,9 @@ const InstallModal: FC<{ show: boolean; onHide: () => void, callback: (data: Ins
       </Form>
     </Modal.Body>
     <Modal.Footer>
+      {failure && <Alert variant="danger" className="w-100">
+        {failure}
+      </Alert>}
       {/* Clear state and close dialog */}
       <Button variant="secondary" onClick={ ()  =>{
         // clear values from indexedDB
@@ -273,7 +280,7 @@ const InstallModal: FC<{ show: boolean; onHide: () => void, callback: (data: Ins
     </Modal.Footer>
   </Modal>)};
 
-function handleInstall ( { keyPair, identityFile }: InstallationData, callback: (data: InstallationResult) => void ) {
+async function handleInstall ( { keyPair, identityFile }: InstallationData ): Promise<InstallationResult> {
   // A function that generates a CUID using the current epoch as fingerprint.
   const cuid2 = Cuid2.init({
     // A custom random function with the same API as Math.random.
@@ -286,128 +293,19 @@ function handleInstall ( { keyPair, identityFile }: InstallationData, callback: 
     fingerprint: Date.now().toString(36)
     });
 
-  let perspectivesUserId;
-  if (identityFile) {
-    // Get the perspectivesUsersId from the identity file
-    // Save the identity file
-    perspectivesUserId = takeCUID( identityFile.author )
-  } else {
-    perspectivesUserId = cuid2();
-  }
-  setValue('perspectivesUserId', perspectivesUserId);
-  
-  // If there is no privateKey, generate a new keypair.
-  if (keyPair) {
-    // Import provided JWKs into CryptoKeys and persist like createKeypair/savePrivateKey
-    const importPublicKey = window.crypto.subtle.importKey(
-      'jwk',
-      keyPair.publicKey,
-      { name: 'ECDSA', namedCurve: 'P-384' },
-      true,
-      ['verify']
-    );
-    const importPrivateKey = window.crypto.subtle.importKey(
-      'jwk',
-      keyPair.privateKey,
-      { name: 'ECDSA', namedCurve: 'P-384' },
-      true,
-      ['sign']
-    );
-    const importTransportPublicKey = window.crypto.subtle.importKey(
-      'jwk',
-      keyPair.transportPublicKey,
-      { name: 'RSA-OAEP', hash: 'SHA-256' },
-      true,
-      ['encrypt']
-    );
-    const importTransportPrivateKey = window.crypto.subtle.importKey(
-      'jwk',
-      keyPair.transportPrivateKey,
-      { name: 'RSA-OAEP', hash: 'SHA-256' },
-      true,
-      ['decrypt']
-    );
+  // An identity file names the user it belongs to.
+  const perspectivesUserId = identityFile ? takeCUID( identityFile.author ) : cuid2();
+  await setValue('perspectivesUserId', perspectivesUserId);
 
-    Promise.all([importPublicKey, importPrivateKey, importTransportPublicKey, importTransportPrivateKey])
-      .then(([pubKey, privKey, transportPubKey, transportPrivKey]) =>
-        Promise.all([
-          setValue(perspectivesUserId + PUBLICKEY, pubKey),
-          savePrivateKey(perspectivesUserId, PRIVATEKEY, privKey, { name: 'ECDSA', namedCurve: 'P-384' }, ['sign']),
-          setValue(perspectivesUserId + TRANSPORT_PUBLICKEY, transportPubKey),
-          savePrivateKey(perspectivesUserId, TRANSPORT_PRIVATEKEY, transportPrivKey, { name: 'RSA-OAEP', hash: 'SHA-256' }, ['decrypt'])
-        ])
-      )
-      .then(() => {
-        // No need to return the pair for download; user supplied it
-        callback({ type: 'NoKeyPairData', perspectivesUserId });
-      });
-  }
-    else {
-    // Generate a new keypair
-    createKeypair(perspectivesUserId).then( ({ privateKey: exportedPrivateKey, publicKey: exportedPublicKey, transportPrivateKey, transportPublicKey }) => {
-      const keyPair = { privateKey: exportedPrivateKey, publicKey: exportedPublicKey, transportPrivateKey, transportPublicKey };
-      setValue( "keyPair", keyPair)
-      // The pair should be downloaded for future use.
-      callback({ type: 'KeyPairData', perspectivesUserId, keyPair});
-    })
-  }
+  const keys = keyPair ?? await generateKeyPair();
+  await storeIdentityKeys(perspectivesUserId, keys);
   // Save the version of mycontexts.
-  setValue('currentMyContextsVersion', __MYCONTEXTS_VERSION__);
-};
-
-// Given a CryptoKey, save the private key part in a way that it cannot be exported.
-// Return the exported private key as a JsonWebKey.
-function savePrivateKey (
-  perspectivesUsersId: string,
-  keySuffix: string,
-  privateKey: CryptoKey,
-  algorithm: EcKeyImportParams | RsaHashedImportParams,
-  keyUsages: KeyUsage[]
-) : Promise<JsonWebKey> {
-  let exportedPrivateKey: JsonWebKey;
-  return window.crypto.subtle.exportKey( "jwk", privateKey )
-    .then( buff => 
-      {
-        exportedPrivateKey = buff;
-        // We must save the exported private key because it appears as if it can only be exported once.
-        return window.crypto.subtle.importKey( "jwk", buff, algorithm, false, keyUsages)
-      } )
-    .then( unextractablePrivateKey => setValue( perspectivesUsersId + keySuffix, unextractablePrivateKey))
-    .then ( () => exportedPrivateKey)
-}
-
-function createKeypair (perspectivesUsersId: string) : Promise<KeyPair >
-{
-  let signingKeypair : CryptoKeyPair, transportKeypair: CryptoKeyPair, privateKey: JsonWebKey, publicKey: JsonWebKey, transportPrivateKey: JsonWebKey, transportPublicKey: JsonWebKey;
-  return window.crypto.subtle.generateKey(
-      {
-      name: "ECDSA",
-      namedCurve: "P-384"
-      },
-      true, // extractable.
-      ["sign", "verify"])
-    .then( kp => signingKeypair = kp)
-    .then(() => window.crypto.subtle.generateKey(
-      {
-        name: 'RSA-OAEP',
-        modulusLength: 4096,
-        publicExponent: new Uint8Array([1, 0, 1]),
-        hash: 'SHA-256'
-      },
-      true,
-      ['encrypt', 'decrypt']))
-    .then(kp => transportKeypair = kp)
-    .then( () => setValue( perspectivesUsersId + PUBLICKEY, signingKeypair.publicKey ) )
-    .then( () => savePrivateKey( perspectivesUsersId, PRIVATEKEY, signingKeypair.privateKey, { name: "ECDSA", namedCurve: "P-384" }, ["sign"]) )
-    .then( exportedPrivateKey => privateKey = exportedPrivateKey)
-    .then( () => window.crypto.subtle.exportKey( "jwk", signingKeypair.publicKey ) )
-    .then( buff => publicKey = buff)
-    .then(() => setValue(perspectivesUsersId + TRANSPORT_PUBLICKEY, transportKeypair.publicKey))
-    .then(() => savePrivateKey(perspectivesUsersId, TRANSPORT_PRIVATEKEY, transportKeypair.privateKey, { name: 'RSA-OAEP', hash: 'SHA-256' }, ['decrypt']))
-    .then(exportedPrivateKey => transportPrivateKey = exportedPrivateKey)
-    .then(() => window.crypto.subtle.exportKey("jwk", transportKeypair.publicKey))
-    .then(buff => transportPublicKey = buff)
-    .then( () => ({ privateKey, publicKey, transportPrivateKey, transportPublicKey }) )
+  await setValue('currentMyContextsVersion', __MYCONTEXTS_VERSION__);
+  // The user supplied the pair, so there is no need to offer it for download.
+  if (keyPair) return { type: 'NoKeyPairData', perspectivesUserId };
+  // The desktop application keeps private keys in the protected storage of the operating system only.
+  if (!isDesktop()) await setValue( "keyPair", keys );
+  return { type: 'KeyPairData', perspectivesUserId, keyPair: keys };
 }
 
 function SliderWithTooltip({ label, tooltip, callback }: { label: string, tooltip: string, callback: (checked: boolean) => void }): ReactElement {

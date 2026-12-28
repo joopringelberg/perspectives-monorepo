@@ -62,6 +62,7 @@ export async function startHost({ fixturePort }) {
   isReady.catch(() => {});
   readFrames(child.stdout, frame => {
     if (frame.type === "ready") return ready();
+    if (frame.type === "installed") return;
     if (frame.type === "message") return ports.get(frame.client)?.postMessage(frame.message);
     const { resolve, reject } = waiting.get(frame.id);
     waiting.delete(frame.id);

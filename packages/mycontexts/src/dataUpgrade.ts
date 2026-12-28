@@ -18,7 +18,7 @@
 // Full text of this license can be found in the LICENSE file in the projects root.
 // END LICENSE
 
-import {get, set} from 'idb-keyval';
+import {get, set} from './keyValueStore';
 const myContextsVersion = __MYCONTEXTS_VERSION__ as string; 
 
 interface Upgrade {
@@ -158,11 +158,10 @@ export function toWWW( )
 ///////////////////////////////////////////////////////////////////////////////
 import Pouchdb from "pouchdb-browser";
 
-// The IndexedDB database "localUsers"
-const localUsers = new Pouchdb("localUsers");
-
 function getUserDocuments() : Promise<UserDocument[]>
 {
+  // The IndexedDB database "localUsers". Opening it creates it, so only do so when it is needed.
+  const localUsers = new Pouchdb("localUsers");
   return localUsers.allDocs<UserDocument>({ include_docs: true }).then(data => data.rows.map(row => {
     if (!row.doc) throw new Error(`Missing local user document: ${row.id}`);
     return row.doc;

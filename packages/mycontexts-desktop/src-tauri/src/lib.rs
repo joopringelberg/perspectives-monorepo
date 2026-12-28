@@ -1,15 +1,21 @@
-mod network_probe;
-pub mod binary_transfer;
 mod binary_probe;
 mod binary_sidecar;
-mod restricted_sidecar;
-mod sidecar_probe;
+pub mod binary_transfer;
+#[cfg(target_os = "macos")]
+mod desktop;
+#[cfg(target_os = "macos")]
+mod frames;
 #[cfg(unix)]
 pub mod installation_store;
 #[cfg(target_os = "macos")]
-pub mod keychain_vault;
-#[cfg(target_os = "macos")]
 pub mod keychain_ipc;
+#[cfg(target_os = "macos")]
+pub mod keychain_vault;
+mod network_probe;
+mod restricted_sidecar;
+mod sidecar_probe;
+#[cfg(target_os = "macos")]
+mod test_driver;
 
 #[cfg(all(test, target_os = "macos"))]
 static KEYCHAIN_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -17,9 +23,30 @@ static KEYCHAIN_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-    .invoke_handler(tauri::generate_handler![sidecar_probe::sidecar_probe_connect, sidecar_probe::sidecar_probe_request, binary_probe::binary_probe_echo, binary_sidecar::binary_sidecar_echo])
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        desktop::host_connect,
+        desktop::host_send,
+        test_driver::test_report,
+        sidecar_probe::sidecar_probe_connect,
+        sidecar_probe::sidecar_probe_request,
+        binary_probe::binary_probe_echo,
+        binary_sidecar::binary_sidecar_echo
+    ]);
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        sidecar_probe::sidecar_probe_connect,
+        sidecar_probe::sidecar_probe_request,
+        binary_probe::binary_probe_echo,
+        binary_sidecar::binary_sidecar_echo
+    ]);
+    builder
     .on_window_event(|window, event| {
+      #[cfg(target_os = "macos")]
+      if matches!(event, tauri::WindowEvent::Destroyed) {
+        desktop::window_closed(window.app_handle(), window.label());
+      }
       if matches!(event, tauri::WindowEvent::Destroyed)
         && matches!(window.label(), "sidecar-a" | "sidecar-b")
       {
@@ -31,6 +58,13 @@ pub fn run() {
       }
     })
     .setup(|app| {
+      // Release builds keep showing that the desktop version is not available yet.
+      #[cfg(target_os = "macos")]
+      if cfg!(debug_assertions) && app.config().identifier == desktop::IDENTIFIER {
+        desktop::setup(app.handle())?;
+        test_driver::start(app.handle());
+        return Ok(());
+      }
       if app.config().identifier == "domains.perspectives.mycontexts.binary-sidecar-diagnostic" {
         app.manage(binary_sidecar::start()?);
       }
@@ -86,6 +120,12 @@ pub fn run() {
       }
       Ok(())
     })
-    .run(tauri::generate_context!())
-    .expect("error while running tauri application");
+    .build(tauri::generate_context!())
+    .expect("error while building tauri application")
+    .run(|_app, _event| {
+      #[cfg(target_os = "macos")]
+      if matches!(_event, tauri::RunEvent::Exit) {
+        desktop::exiting(_app);
+      }
+    });
 }

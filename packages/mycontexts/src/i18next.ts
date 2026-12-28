@@ -4,7 +4,7 @@
 
 import {i18next, getPreact} from "perspectives-react";
 import LanguageDetector from 'i18next-browser-languagedetector';
-import {get, set} from 'idb-keyval';
+import {get, set} from './keyValueStore';
 
 export async function initI18next () : Promise<void>
 {

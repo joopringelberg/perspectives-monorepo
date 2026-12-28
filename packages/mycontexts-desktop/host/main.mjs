@@ -4,10 +4,11 @@
 // The PDR process of the desktop application. It is started by the application and speaks
 // frames (see frames.mjs) over standard input and output. Logging goes to standard error.
 //
-// Received: { id, type: "open", path, mode, identity }, { id, type: "connect" | "disconnect", client },
-//           { id, type: "message", client, message } and { id, type: "stop" }.
-// Sent:     { type: "ready" }, { type: "result", id, result }, { type: "error", id, error }
-//           and { type: "message", client, message }.
+// Received, with an id if a result is wanted: { type: "open", path, mode, identity }, { type: "identity", userId, keys },
+//   { type: "connect" | "disconnect", client }, { type: "message", client, message },
+//   { type: "keyValue", client, operation, key, value }, { type: "status" } and { type: "stop" }.
+// Sent: { type: "ready" }, { type: "result", id, client, result }, { type: "error", id, client, error },
+//   { type: "message", client, message } and { type: "installed" }.
 
 import console from "node:console";
 import process from "node:process";
@@ -19,7 +20,7 @@ console.log = console.info = console.debug = console.warn = console.error;
 globalThis.console = console;
 
 const send = message => process.stdout.write(encodeFrame(message));
-const host = new PdrHost(pdr, ({ client, message }) => send({ type: "message", client, message }));
+const host = new PdrHost(pdr, send);
 
 let stopping;
 function stop() {
@@ -36,6 +37,9 @@ function perform(command) {
   if (stopping && command.type !== "stop") throw new Error("The PDR is stopping");
   switch (command.type) {
     case "open": return host.open(command);
+    case "identity": return host.setIdentity(command);
+    case "keyValue": return host.keyValue(command.client, command);
+    case "status": return host.status();
     case "connect": return host.connect(command.client);
     case "disconnect": return host.disconnect(command.client);
     case "message": return host.receive(command.client, command.message);
@@ -48,11 +52,13 @@ let previous = Promise.resolve();
 function receive(command) {
   previous = previous.then(async () => {
     try {
-      send({ type: "result", id: command.id, result: await perform(command) });
+      const result = await perform(command);
+      // Windows send ordinary messages without an id and only hear about failures.
+      if (command.id !== undefined) send({ type: "result", id: command.id, client: command.client, result });
       if (command.type === "stop") exit(0);
     } catch (error) {
       console.error(`Command ${command.type} failed:`, error);
-      send({ type: "error", id: command.id, error: error.message });
+      send({ type: "error", id: command.id, client: command.client, error: error.message });
       if (command.type === "stop") exit(1);
     }
   });

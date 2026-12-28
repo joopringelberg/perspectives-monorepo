@@ -12,7 +12,7 @@ const code = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
 }).outputText;
 
-test("standalone cannot start the runtime or access installation state", () => {
+test("a desktop shell without installation support cannot start the runtime or access installation state", () => {
   let storageReads = 0;
   let runtimeStarts = 0;
   const react = {
@@ -21,7 +21,8 @@ test("standalone cannot start the runtime or access installation state", () => {
   };
   const mocks = {
     react,
-    "idb-keyval": { get: () => { storageReads++; }, set: () => { throw new Error("Unexpected storage write"); } },
+    "./desktopHost": { isDesktop: () => true, isDesktopWithoutInstallation: () => true },
+    "./keyValueStore": { get: () => { storageReads++; }, set: () => { throw new Error("Unexpected storage write"); } },
     "perspectives-react": { i18next: { t: key => key } },
     "react-bootstrap": { Container: "container" },
     "./startPDR.js": { startPDR: () => { runtimeStarts++; } },

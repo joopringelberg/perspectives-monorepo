@@ -2,7 +2,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom';
 import * as ReactDOMClient from 'react-dom/client';
-import App from './App.tsx';
+import { desktopHost } from './desktopHost';
 
 // Add the axe-core integration in development mode only
 if (import.meta.env.DEV && import.meta.env.VITE_DISABLE_AXE !== 'true') {
@@ -19,8 +19,24 @@ if (import.meta.env.DEV && import.meta.env.VITE_DISABLE_AXE !== 'true') {
 
 const { createRoot } = ReactDOMClient;
 
-createRoot(document.getElementById('root')!).render(
-  // <StrictMode>
-    <App />
-  // </StrictMode>,
-)
+const root = createRoot(document.getElementById('root')!);
+
+async function start(): Promise<void> {
+  try {
+    await desktopHost()?.ready();
+  } catch (error) {
+    const { DesktopStartError, prepareDesktopStartError } = await import('./desktopStartError');
+    await prepareDesktopStartError();
+    root.render(<DesktopStartError reason={error instanceof Error ? error.message : String(error)} />);
+    return;
+  }
+  // App reads settings as soon as it is loaded.
+  const { default: App } = await import('./App.tsx');
+  root.render(
+    // <StrictMode>
+      <App />
+    // </StrictMode>,
+  );
+}
+
+void start();

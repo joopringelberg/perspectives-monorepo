@@ -33,7 +33,7 @@ import {thisAppsLocation} from "perspectives-react";
 
 import { SharedWorkerChannelPromise as PDRHandler } from 'perspectives-proxy';
 import { constructPouchdbUser, getInstallationData } from "./installationData";
-import { clear, set, del } from 'idb-keyval';
+import { clear, set, del } from './keyValueStore';
 import { startPDR } from "./startPDR";
 
 export default function ManageScreen()

@@ -226,6 +226,12 @@ importers:
 
   packages/mycontexts-desktop:
     devDependencies:
+      '@rollup/plugin-node-resolve':
+        specifier: ^16.0.1
+        version: 16.0.1(rollup@4.44.0)
+      '@tauri-apps/api':
+        specifier: '2'
+        version: 2.13.0
       '@tauri-apps/cli':
         specifier: 2.9.6
         version: 2.9.6
@@ -256,6 +262,9 @@ importers:
       pouchdb-replication:
         specifier: 9.0.0
         version: 9.0.0
+      rollup:
+        specifier: ^4
+        version: 4.44.0
 
   packages/perspectives-apitypes: {}
 
@@ -2500,6 +2509,9 @@ packages:
 
   '@swc/types@0.1.23':
     resolution: {integrity: sha512-u1iIVZV9Q0jxY+yM2vw/hZGDNudsN85bBpTqzAQ9rzkxW9D+e3aEM4Han+ow518gSewkXgjmEK0BD79ZcNVgPw==}
+
+  '@tauri-apps/api@2.13.0':
+    resolution: {integrity: sha512-O0uLpOZcFxbHMtkSv8sE6WNTuoUu4pOHtKQn0R6GPAFNJaOgaFa+LrR3emw1jRWA9ebVC8PZUS3Q2p881yFNrA==}
 
   '@tauri-apps/cli-darwin-arm64@2.9.6':
     resolution: {integrity: sha512-gf5no6N9FCk1qMrti4lfwP77JHP5haASZgVbBgpZG7BUepB3fhiLCXGUK8LvuOjP36HivXewjg72LTnPDScnQQ==}
@@ -10015,6 +10027,8 @@ snapshots:
   '@swc/types@0.1.23':
     dependencies:
       '@swc/counter': 0.1.3
+
+  '@tauri-apps/api@2.13.0': {}
 
   '@tauri-apps/cli-darwin-arm64@2.9.6':
     optional: true

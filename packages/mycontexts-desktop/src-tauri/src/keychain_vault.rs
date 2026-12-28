@@ -28,11 +28,26 @@ impl std::error::Error for VaultError {}
 
 pub struct KeychainVault {
     keychain: SecKeychain,
+    service: String,
 }
 
 impl KeychainVault {
     pub fn new(keychain: SecKeychain) -> Self {
-        Self { keychain }
+        Self::for_service(keychain, SERVICE)
+    }
+
+    /// Keeps the identities of different applications apart.
+    pub fn for_service(keychain: SecKeychain, service: &str) -> Self {
+        Self {
+            keychain,
+            service: service.into(),
+        }
+    }
+
+    /// Whether the keychain has no identity for this account, as opposed to being unavailable.
+    pub fn is_missing(error: &VaultError) -> bool {
+        const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+        matches!(error, VaultError::Keychain(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND)
     }
 
     pub fn write_once(&self, account: &str, bundle: &[u8]) -> Result<(), VaultError> {
@@ -41,14 +56,14 @@ impl KeychainVault {
             return Err(VaultError::InvalidBundle);
         }
         self.keychain
-            .add_generic_password(SERVICE, account, bundle)
+            .add_generic_password(&self.service, account, bundle)
             .map_err(VaultError::Keychain)
     }
 
     pub fn read(&self, account: &str) -> Result<SecKeychainItemPassword, VaultError> {
         validate_account(account)?;
         self.keychain
-            .find_generic_password(SERVICE, account)
+            .find_generic_password(&self.service, account)
             .map(|(password, _)| password)
             .map_err(VaultError::Keychain)
     }
@@ -82,9 +97,8 @@ mod tests {
         let vault = KeychainVault::new(keychain);
         let original = b"synthetic identity bundle";
 
-        assert!(matches!(
-            vault.read("missing"),
-            Err(VaultError::Keychain(_))
+        assert!(KeychainVault::is_missing(
+            &vault.read("missing").err().unwrap()
         ));
         assert!(matches!(
             vault.write_once("", original),

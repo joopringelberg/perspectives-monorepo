@@ -118,12 +118,22 @@ export class InstallationFile {
     return row.state;
   }
 
+  // Only for an installation that was never completed.
+  forgetDatabases() {
+    this.transaction(() => {
+      if (this.state !== "installing") throw new Error("A complete installation cannot be emptied");
+      this.#db.exec("DELETE FROM entries; DELETE FROM databases;");
+      this.#ids.clear();
+    });
+  }
+
   // From now on, opening this file requires every database that exists at this moment.
-  markComplete() {
+  markComplete(values = {}) {
     this.transaction(() => {
       if (this.state !== "installing") throw new Error("The installation is already complete");
       this.#db.prepare("UPDATE databases SET required = 1 WHERE instr(name, ?) = 0").run(VIEW_MARK);
       this.#db.exec("UPDATE installation SET state = 'complete' WHERE id = 1");
+      for (const [key, value] of Object.entries(values)) this.setValue(key, JSON.stringify(value));
     });
   }
 

@@ -1735,6 +1735,7 @@ dependencies = [
  "libc",
  "rusqlite",
  "security-framework",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",

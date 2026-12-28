@@ -13,78 +13,48 @@ const code = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true }
 }).outputText;
 
-function loadStartup({ userAgent, standalone = false, sharedWorker = true }) {
+function loadStartup({ userAgent, host }) {
   const calls = [];
-  const timers = [];
-  const clearedTimers = [];
-  let resolveChannel;
-  const channelPromise = new Promise(resolve => { resolveChannel = resolve; });
   const pageWorker = () => {};
   const mocks = {
-    'perspectives-proxy': { configurePDRproxy: (...args) => calls.push(args), SharedWorkerChannelPromise: channelPromise },
+    'perspectives-proxy': { configurePDRproxy: (...args) => calls.push(args) },
     'perspectives-sharedworker?sharedworker&url': '/worker.js',
     'perspectives-pageworker': pageWorker,
     'pouchdb-browser': {},
     './installationData': {},
+    './desktopHost': { desktopHost: () => host },
   };
   const exports = {};
   const context = {
     exports,
-    window: { __MYCONTEXTS_HOST__: standalone ? 'standalone' : undefined, location: { href: 'https://test.invalid/', search: '' } },
+    window: { location: { href: 'https://test.invalid/', search: '' } },
     navigator: { userAgent },
     URL,
     URLSearchParams,
     console,
-    setTimeout(callback) { timers.push(callback); return timers.length; },
-    clearTimeout(id) { clearedTimers.push(id); },
+    SharedWorker: function SharedWorker() {},
     require(name) {
       assert.ok(Object.hasOwn(mocks, name), `Unexpected startup dependency: ${name}`);
       return mocks[name];
     },
   };
-  if (sharedWorker) context.SharedWorker = function SharedWorker() {};
   runInNewContext(code, context);
-  return { start: exports.startPDR, wait: exports.waitForStandalonePDR, calls, pageWorker, resolveChannel, timers, clearedTimers };
+  return { start: exports.startPDR, calls, pageWorker };
 }
 
-for (const userAgent of ['iPhone Safari', 'Android Chrome', 'Safari']) {
-  test(`standalone uses SharedWorker on ${userAgent}`, () => {
-    const { start, calls } = loadStartup({ userAgent, standalone: true });
-    start();
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0][0], 'sharedWorkerChannel');
-    assert.equal(calls[0][1].sharedWorkerUrl.href, 'https://test.invalid/worker.js');
-  });
-}
+test('the desktop uses the connection of its host, never a worker', async () => {
+  const messagePort = {};
+  const { start, calls } = loadStartup({ userAgent: 'Safari', host: { connect: async () => messagePort } });
+  await start();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 'messagePortChannel');
+  assert.equal(calls[0][1].messagePort, messagePort);
+});
 
-test('standalone reports missing SharedWorker instead of using the pageworker', () => {
-  const { start, calls } = loadStartup({ userAgent: 'iPhone Safari', standalone: true, sharedWorker: false });
-  assert.throws(start, /standalone runtime requires SharedWorker/);
+test('the desktop reports that its host cannot be reached', async () => {
+  const { start, calls } = loadStartup({ userAgent: 'Safari', host: { connect: async () => { throw new Error('no host'); } } });
+  await assert.rejects(start(), /no host/);
   assert.equal(calls.length, 0);
-});
-
-test('standalone waits for the worker handshake and clears its timeout', async () => {
-  const { wait, resolveChannel, clearedTimers } = loadStartup({ userAgent: 'Safari', standalone: true });
-  let resolveHandshake;
-  const channelId = new Promise(resolve => { resolveHandshake = resolve; });
-  const ready = wait();
-  let resolved = false;
-  ready.then(() => { resolved = true; });
-  resolveChannel({ channelId });
-  await Promise.resolve();
-  await Promise.resolve();
-  assert.equal(resolved, false);
-  resolveHandshake(1000000);
-  await ready;
-  assert.deepEqual(clearedTimers, [1]);
-});
-
-test('standalone reports a worker handshake timeout', async () => {
-  const { wait, timers, clearedTimers } = loadStartup({ userAgent: 'Safari', standalone: true });
-  const ready = wait();
-  timers[0]();
-  await assert.rejects(ready, /did not connect within 30 seconds/);
-  assert.deepEqual(clearedTimers, [1]);
 });
 
 for (const userAgent of ['iPhone Safari', 'Android Chrome', 'Safari']) {

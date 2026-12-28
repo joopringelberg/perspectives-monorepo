@@ -1,6 +1,6 @@
 import { PouchdbUser } from "perspectives-proxy";
 import { InstallationData } from "./configureInstallation";
-import { get as getValue } from 'idb-keyval';
+import { get as getValue } from './keyValueStore';
 
 export function getInstallationData(): Promise<InstallationData> {
   return Promise.all([

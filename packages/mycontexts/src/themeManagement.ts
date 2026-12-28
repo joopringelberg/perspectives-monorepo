@@ -1,4 +1,4 @@
-import { get, set } from 'idb-keyval';
+import { get, set } from './keyValueStore';
 import businessStyles from './styles/wwwgen-theme.css?inline';
 
 export type Theme = 'classic' | 'business';

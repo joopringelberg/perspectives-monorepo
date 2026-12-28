@@ -13,7 +13,7 @@ function loadThemes(storedTheme, saveError) {
   const styles = [];
   const storage = new Map(storedTheme === undefined ? [] : [['appearanceTheme', storedTheme]]);
   const mocks = {
-    'idb-keyval': {
+    './keyValueStore': {
       get: async key => storage.get(key),
       set: async (key, value) => {
         if (saveError) throw saveError;

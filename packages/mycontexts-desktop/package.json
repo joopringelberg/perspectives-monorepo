@@ -4,8 +4,11 @@
   "private": true,
   "scripts": {
     "build:host": "pnpm --dir ../perspectives-core exec rollup -c ../mycontexts-desktop/host/rollup.config.mjs",
+    "build:window": "rollup -c window/rollup.config.mjs",
     "test:storage": "node --no-warnings --test test/storage.test.mjs",
     "test:m1": "pnpm --dir ../perspectives-core exec spago build && pnpm --dir ../perspectives-proxy run build && pnpm run build:host && node --no-warnings test/record-models.mjs && node --no-warnings --test --test-reporter=spec test/storage.test.mjs test/frames.test.mjs test/m1.test.mjs",
+    "build:development": "pnpm --dir ../perspectives-core exec spago build && pnpm --dir ../perspectives-proxy run build && pnpm --dir ../mycontexts run build:root && pnpm run build:host && pnpm run build:window && tauri build --debug --no-bundle --config '{\"build\":{\"beforeBuildCommand\":\"\"}}'",
+    "test:m2": "pnpm run build:development && node --no-warnings test/record-models.mjs && node --no-warnings --test --test-reporter=spec test/m2.test.mjs",
     "dev:desktop": "tauri dev",
     "build:desktop": "tauri build --no-bundle",
     "build:diagnostic": "tauri build --debug --bundles app --config src-tauri/tauri.diagnostic.conf.json",
@@ -24,6 +27,8 @@
     "build:diagnostic-assets": "vite build --config diagnostics/vite.config.js"
   },
   "devDependencies": {
+    "@rollup/plugin-node-resolve": "^16.0.1",
+    "@tauri-apps/api": "2",
     "@tauri-apps/cli": "2.9.6",
     "abstract-leveldown": "6.3.0",
     "eventsource": "^2.0.2",
@@ -33,6 +38,7 @@
     "pouchdb-adapter-leveldb-core": "9.0.0",
     "pouchdb-core": "9.0.0",
     "pouchdb-mapreduce": "9.0.0",
-    "pouchdb-replication": "9.0.0"
+    "pouchdb-replication": "9.0.0",
+    "rollup": "^4"
   }
 }

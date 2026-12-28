@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Joop Ringelberg (joopringelberg@gmail.com), Cor Baars
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Test only: loaded into the PDR host with --import. Reads of the public model repository go to
+// Test only: loaded into the PDR host with --import. Reads of the public repositories go to
 // the local fixture server; every other connection is refused and reported on standard error.
 
 import http from "node:http";
@@ -13,6 +13,7 @@ import { URL } from "node:url";
 
 const port = Number(process.env.MYCONTEXTS_TEST_FIXTURE_PORT);
 const plainRequest = http.request;
+const repositories = new Set(["perspectives.domains", "joopringelberg.nl"]);
 
 function describe(input, options) {
   if (typeof input === "string" || input instanceof URL) {
@@ -27,12 +28,13 @@ https.request = function (input, second, third) {
   const options = describe(input, typeof second === "function" ? {} : second);
   const host = options.hostname ?? options.host;
   const method = (options.method ?? "GET").toUpperCase();
-  if (host !== "perspectives.domains" || !["GET", "HEAD"].includes(method)) {
+  const allowed = repositories.has(host) && ["GET", "HEAD"].includes(method);
+  if (!allowed) {
     process.stderr.write(`FIXTURE NETWORK REFUSED ${method} https://${host}${options.path}\n`);
   }
   return plainRequest({
-    method, path: options.path, headers: { accept: "application/json" }, host: "127.0.0.1",
-    port: host === "perspectives.domains" && ["GET", "HEAD"].includes(method) ? port : 1,
+    method, path: options.path, headers: { accept: "application/json", "x-repository": host }, host: "127.0.0.1",
+    port: allowed ? port : 1,
   }, callback);
 };
 https.get = (...parameters) => {

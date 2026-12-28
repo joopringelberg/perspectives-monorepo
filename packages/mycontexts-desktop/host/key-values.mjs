@@ -23,11 +23,13 @@ function holdsKeyMaterial(value) {
 }
 
 // Identity keys come from the caller and are kept in memory only; everything else goes into the file.
+// identity is { account, keys }; both are undefined until the keys are known.
 export function createKeyValues(file, identity) {
   return {
     async get(key) {
       const wanted = identityKey(key);
       if (!wanted) return file.getValue(key);
+      if (!identity.keys) return undefined;
       if (wanted.account !== identity.account) throw new Error("These keys belong to another account");
       return identity.keys[wanted.name];
     },
@@ -46,4 +48,13 @@ export function createKeyValues(file, identity) {
       file.clearValues();
     },
   };
+}
+
+// What windows may do: no access to identity keys, and no clearing of an installation.
+export function createWindowKeyValues(values) {
+  const withoutKeys = operation => async (key, ...rest) => {
+    if (identityKey(key)) throw new Error("Identity keys are not available to windows");
+    return operation(key, ...rest);
+  };
+  return { get: withoutKeys(values.get), set: withoutKeys(values.set), del: withoutKeys(values.del) };
 }

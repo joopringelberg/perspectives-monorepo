@@ -3,10 +3,11 @@
   // 1. The PDR is loaded in a SharedWorker. 
   // 2. The PDR is loaded in the host page. 
 
-import { configurePDRproxy, SharedWorkerChannelPromise } from "perspectives-proxy";
+import { configurePDRproxy } from "perspectives-proxy";
 import sharedWorkerUrl from "perspectives-sharedworker?sharedworker&url";
 import PouchDB from "pouchdb-browser";
 import { getInstallationData } from "./installationData";
+import { desktopHost, type DesktopMark } from "./desktopHost";
 
 ///////////////////////////////////////////////////////////////////////////////////////////////
 //               options    DEBUGGING ONLY
@@ -14,7 +15,7 @@ import { getInstallationData } from "./installationData";
 ///////////////////////////////////////////////////////////////////////////////////////////////
 declare global {
   interface Window {
-    readonly __MYCONTEXTS_HOST__?: "standalone";
+    readonly __MYCONTEXTS_HOST__?: DesktopMark;
     forceUpdateServiceWorker?: () => void;
     debugServiceWorker?: () => void;
     purgeServiceWorkers?: () => Promise<boolean>;
@@ -134,25 +135,17 @@ if (import.meta.env.DEV) {
 }///////////////////////////////////////////////////////////////////////////////////////////////
 
 
-export async function waitForStandalonePDR(): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await Promise.race([
-      SharedWorkerChannelPromise.then(channel => channel.channelId),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("The standalone runtime did not connect within 30 seconds.")), 30000);
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
-
   // As a result of calling this function, the two promises PDRHandler and PDRproxy are resolved.
-export function startPDR()
+export async function startPDR(): Promise<void>
 {
   const traceTimings = new URLSearchParams(window.location.search).get("pdrTraceTimings") === "true";
-  const standalone = window.__MYCONTEXTS_HOST__ === "standalone";
+
+  const host = desktopHost();
+  if (host) {
+    // The desktop application runs the PDR in a process of its own.
+    configurePDRproxy("messagePortChannel", { messagePort: await host.connect(), traceTimings });
+    return;
+  }
 
   function isIOS() {
     return /iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -174,7 +167,7 @@ export function startPDR()
   // facilities for SharedWorkers. As a result, we cannot use SharedWorkers on IOS.
   // Turns out that as of februari 2025, it runs in a SharedWorker even on IOS.
   // if (typeof SharedWorker != "undefined" && !isIOS())
-  if (!standalone && (isSafari() || isIOS() || isAndroid()) && !isFirefox())
+  if ((isSafari() || isIOS() || isAndroid()) && !isFirefox())
     {
       // The proxy function configurePDRProxy will load the PDR using dynamic import.
       // As a result, the PDR runs in the current page (that we call the 'host page').
@@ -185,9 +178,6 @@ export function startPDR()
     } 
     else
   {
-    if (standalone && typeof SharedWorker === "undefined") {
-      throw new Error("The standalone runtime requires SharedWorker support.");
-    }
     // The proxy function configurePDRProxy will create a SharedWorker. The SharedWorker will load the PDR, using 'importScripts'
     // (dyanmic import is not supported in SharedWorkers).
     // As a result, the PDR runs in the SharedWorker.

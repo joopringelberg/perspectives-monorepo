@@ -1,4 +1,7 @@
-if ("serviceWorker" in navigator) {
+// The desktop application brings its own files and has no use for a service worker.
+if (window.__MYCONTEXTS_HOST__ !== undefined) {
+  console.log("Running in the desktop application.");
+} else if ("serviceWorker" in navigator) {
   let refreshing = false;
   let registration;
   
