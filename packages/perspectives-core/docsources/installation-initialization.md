@@ -165,9 +165,13 @@ If `isFirstInstallation = false` and an identity document is available:
 1. Executes the identity document as a Perspectives transaction.  
    This reconstructs the user's `PerspectivesUsers` role and
    `SocialEnvironment$Persons` from the first installation, inside the containers
-   already bootstrapped locally in Step 4.
-2. Marks the `PerspectivesUsers` role as `isMe = true` in the local cache.
-3. After this step, `computeMe_` can find the `SocialEnvironment$Persons` instance (via the filler relationship to the user's CUID), so `me` is available for Step 5.
+   already bootstrapped locally in Step 4. Installation stops with an error when the
+   transaction is not fully executed.
+2. Ends the transaction's "executing incoming deltas" mode. The roles created in the next
+   steps are this installation's own, so their construction must be recorded; without that
+   record, writing their properties fails.
+3. Marks the `PerspectivesUsers` role as `isMe = true` in the local cache.
+4. After this step, `computeMe_` can find the `SocialEnvironment$Persons` instance (via the filler relationship to the user's CUID), so `me` is available for Step 5.
 
 ### Step 4c – Create the installation's `Installer` witness (PDR, `initSystem`)
 

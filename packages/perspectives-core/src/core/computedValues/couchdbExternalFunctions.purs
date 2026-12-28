@@ -107,7 +107,7 @@ import Perspectives.SaveUserData (scheduleLocalContextRemoval, scheduleLocalRole
 import Perspectives.SetupCouchdb (contextViewFilter, roleViewFilter, setContext2RoleView, setContextView, setCredentialsView, setFiller2FilledView, setFilled2FillerView, setRoleFromContextView, setRoleView, setRole2ContextView)
 import Perspectives.SideCar.PhantomTypedNewtypes (ModelUri(..), Readable, Stable)
 import Perspectives.Sidecar.ToStable (toStable)
-import Perspectives.Sync.HandleTransaction (executeTransaction)
+import Perspectives.Sync.HandleTransaction (TransactionOutcome(..), executeTransactionWithOutcome)
 import Perspectives.Sync.Transaction (Transaction(..), UninterpretedTransactionForPeer(..))
 import Prelude (Unit, bind, const, discard, eq, flip, not, pure, show, unit, unless, void, ($), (&&), (*>), (<$>), (/=), (<<<), (<>), (==), (>>=))
 import Simple.JSON (read_, write, writeJSON)
@@ -821,7 +821,13 @@ initSystem = do
       Just (UninterpretedTransactionForPeer i) ->
         case read_ i of
           Just identityDocument -> do
-            executeTransaction identityDocument
+            outcome <- executeTransactionWithOutcome identityDocument
+            case outcome of
+              Executed -> pure unit
+              other -> throwError $ error $ "The identity document could not be used: " <> show other
+            -- This installation itself makes everything that follows. Without this, the new roles would be
+            -- treated as received from elsewhere and their construction would not be recorded.
+            modify (over Transaction \t -> t { isExecutingIncomingDeltas = false })
             -- TODO. Controleer de structuur van het identityDocument.
             -- now set isMe of the PerspectivesUser that fills sys:SocialMe.
             pUser <- perspectivesUser2RoleInstance <$> lift getPerspectivesUser
