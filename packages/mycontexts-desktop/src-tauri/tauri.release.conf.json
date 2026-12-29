@@ -1,0 +1,18 @@
+{
+  "productName": "MyContexts",
+  "identifier": "domains.perspectives.mycontexts.desktop",
+  "bundle": {
+    "active": true,
+    "category": "Productivity",
+    "copyright": "Joop Ringelberg and Cor Baars. GNU General Public License, version 3 or later.",
+    "resources": {
+      "../dist/host/pdr-host.mjs": "host/pdr-host.mjs",
+      "../dist/host/backup-worker.mjs": "host/backup-worker.mjs",
+      "../../perspectives-core/LICENSES/GPL-3.0-or-later.txt": "licenses/mycontexts.txt"
+    },
+    "macOS": {
+      "minimumSystemVersion": "13.5",
+      "signingIdentity": "-"
+    }
+  }
+}

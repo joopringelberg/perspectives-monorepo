@@ -1,0 +1,73 @@
+﻿MYCONTEXTS VOOR DE MAC - PROEFVERSIE
+====================================
+(English below)
+
+U hebt een Mac met een Apple-chip nodig (M1 of nieuwer) en macOS 13.5 of nieuwer.
+Kijk bij Apple-menu > Over deze Mac.
+
+Installeren
+1. Sleep MyContexts naar de map Programma's (Applications) hiernaast.
+2. Open MyContexts vanuit de map Programma's. macOS meldt dat Apple de app niet
+   kan controleren. Dat klopt: de app is niet bij Apple aangemeld. Klik op Gereed
+   (niet op Verplaats naar prullenmand).
+3. Ga naar Systeeminstellingen > Privacy en beveiliging. Blader omlaag naar de
+   melding over MyContexts en klik op "Open toch". Bevestig met uw wachtwoord.
+   Dit hoeft maar één keer per versie.
+Doe dit alleen als u dit bestand rechtstreeks hebt gekregen van iemand die u
+vertrouwt.
+
+Belangrijk
+- Dit is een proefversie. Gebruik haar nog niet voor gevoelige gegevens, zoals
+  dossiers van cliënten.
+- Al uw gegevens staan alleen op deze Mac. Stel daarom meteen reservekopieën in:
+  Settings > Reservekopie. Kies een map op een andere schijf en bewaar uw wachtzin
+  goed. Zonder wachtzin kan niemand uw reservekopieën openen.
+- Bewaar ook het MyContexts-paspoort dat u bij de installatie kunt downloaden.
+
+Een nieuwe versie
+Stop MyContexts, sleep de nieuwe versie naar Programma's en kies Vervang. Uw
+gegevens blijven staan. Doe daarna stap 2 en 3 opnieuw. macOS vraagt ook of
+MyContexts uw sleutels mag gebruiken: vul uw Mac-wachtwoord in en kies "Sta altijd
+toe". Dat kan twee keer gebeuren.
+
+Als er iets misgaat
+Kies Help > Show Log en stuur dat bestand op. Kijk het eerst na: er kunnen stukjes
+van uw gegevens in staan.
+
+
+MYCONTEXTS FOR THE MAC - TRIAL VERSION
+======================================
+
+You need a Mac with an Apple chip (M1 or newer) and macOS 13.5 or newer. See
+Apple menu > About This Mac.
+
+Installing
+1. Drag MyContexts to the Applications folder next to it.
+2. Open MyContexts from the Applications folder. macOS says that Apple could not
+   verify the app. That is correct: the app is not registered with Apple. Click Done
+   (not Move to Trash).
+3. Go to System Settings > Privacy & Security. Scroll down to the message about
+   MyContexts and click "Open Anyway". Confirm with your password. You only do this
+   once for each version.
+Only do this if you got this file directly from someone you trust.
+
+Important
+- This is a trial version. Do not use it for sensitive data yet, such as client
+  files.
+- All your data is only on this Mac. So set up backups right away: Settings >
+  Backup. Choose a folder on another disk and keep your passphrase safe. Without the
+  passphrase nobody can open your backups.
+- Also keep the MyContexts passport that you can download during installation.
+
+A new version
+Quit MyContexts, drag the new version to Applications and choose Replace. Your data
+stays. Then do steps 2 and 3 again. macOS also asks whether MyContexts can use your
+keys: enter your Mac password and choose "Always Allow". This can happen twice.
+
+If something goes wrong
+Choose Help > Show Log and send that file. Look at it first: it can contain pieces of
+your data.
+
+
+MyContexts is free software under the GNU General Public License, version 3 or later.
+Its source code is at https://github.com/joopringelberg/perspectives-monorepo

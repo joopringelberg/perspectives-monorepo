@@ -19,7 +19,10 @@ use std::{
     collections::{HashMap, VecDeque},
     fs,
     io::Write,
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    os::{
+        fd::AsRawFd,
+        unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    },
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
@@ -36,7 +39,11 @@ use tauri::{
     AppHandle, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
-pub const IDENTIFIER: &str = "domains.perspectives.mycontexts.desktop-development";
+/// Determines where the data and the keys are, so it can never change.
+pub const IDENTIFIER: &str = "domains.perspectives.mycontexts.desktop";
+pub const DEVELOPMENT_IDENTIFIER: &str = "domains.perspectives.mycontexts.desktop-development";
+/// A larger log is put aside at the next start.
+const MAX_LOG: u64 = 10 * 1024 * 1024;
 const INSTALLATION: &str = "installation.mycontexts";
 /// Its presence means that an installation was completed here, so that a missing file is an error.
 const INSTALLED: &str = "installed";
@@ -215,6 +222,8 @@ impl Desktop {
             .arg("--no-warnings")
             .args(&self.launch.arguments)
             .arg(&self.launch.script)
+            // Threads of Node do not start when the present directory is gone or not accessible.
+            .current_dir(&self.directory)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -810,6 +819,58 @@ fn open_keychain() -> Result<SecKeychain, Box<dyn std::error::Error>> {
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
+/// Where this application has what it needs to work on every Mac. A development build does not have that.
+fn own_resources() -> Option<PathBuf> {
+    // Tauri does not give this when there is a link in the path.
+    let program = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let resources = program.parent()?.parent()?.join("Resources");
+    (resources.ends_with("Contents/Resources") && resources.join("host").is_dir())
+        .then_some(resources)
+}
+
+fn find_host() -> Result<Launch, Box<dyn std::error::Error>> {
+    let arguments = match test_setting("NODE_IMPORT") {
+        Some(module) => vec!["--import".to_string(), module],
+        None => vec![],
+    };
+    if let Some(resources) = own_resources() {
+        return Ok(Launch {
+            node: resources.join("node"),
+            script: resources.join("host/pdr-host.mjs"),
+            arguments,
+        });
+    }
+    #[cfg(debug_assertions)]
+    return Ok(Launch {
+        node: env!("MYCONTEXTS_NODE").into(),
+        script: Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist/host/pdr-host.mjs"),
+        arguments,
+    });
+    #[cfg(not(debug_assertions))]
+    Err("This application is not complete".into())
+}
+
+/// Nobody sees the messages of an application that was started from the Finder. From here on they go to a
+/// file, as do those of the PDR process. It stays on this computer.
+fn log_to_file(app: &AppHandle) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let directory = app.path().app_log_dir()?;
+    fs::create_dir_all(&directory)?;
+    let path = directory.join("MyContexts.log");
+    if fs::metadata(&path).is_ok_and(|log| log.len() > MAX_LOG) {
+        fs::rename(&path, directory.join("MyContexts previous.log"))?;
+    }
+    let log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(&path)?;
+    if unsafe { libc::dup2(log.as_raw_fd(), libc::STDERR_FILENO) } < 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    eprintln!("--- MyContexts {}", app.package_info().version);
+    Ok(path)
+}
+
 pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let directory = match test_setting("DIRECTORY") {
         Some(directory) => PathBuf::from(directory),
@@ -827,18 +888,15 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let shown = app.clone();
     copy.listen(move || show(&shown))?;
 
+    let launch = find_host()?;
+    let log = match test_setting("DRIVER") {
+        None if own_resources().is_some() => Some(log_to_file(app)?),
+        _ => None,
+    };
     let keychain = open_keychain()?;
-    let vault = KeychainVault::for_service(keychain.clone(), IDENTIFIER);
-    let backup_vault = KeychainVault::for_service(keychain, &format!("{IDENTIFIER}.backup"));
-    let arguments = match test_setting("NODE_IMPORT") {
-        Some(module) => vec!["--import".to_string(), module],
-        None => vec![],
-    };
-    let launch = Launch {
-        node: env!("MYCONTEXTS_NODE").into(),
-        script: Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist/host/pdr-host.mjs"),
-        arguments,
-    };
+    let identifier = &app.config().identifier;
+    let vault = KeychainVault::for_service(keychain.clone(), identifier);
+    let backup_vault = KeychainVault::for_service(keychain, &format!("{identifier}.backup"));
     let desktop = Arc::new(Desktop::new(directory, launch, copy, vault, backup_vault));
     app.manage(desktop.clone());
     let _ = APP.set(app.clone());
@@ -853,12 +911,25 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                     MenuItem::with_id(app, "new-window", "New Window", true, Some("CmdOrCtrl+N"))?;
                 submenu.prepend(&new_window)?;
             }
+            if log.is_some() && submenu.text()? == "Help" {
+                submenu.append(&MenuItem::with_id(
+                    app,
+                    "log",
+                    "Show Log",
+                    true,
+                    None::<&str>,
+                )?)?;
+            }
         }
     }
     app.set_menu(menu)?;
-    app.on_menu_event(|app, event| {
+    app.on_menu_event(move |app, event| {
         if event.id() == "new-window" {
             open_window(app, "index.html");
+        } else if let (true, Some(log)) = (event.id() == "log", &log) {
+            if let Err(error) = Command::new("/usr/bin/open").arg("-R").arg(log).status() {
+                eprintln!("Could not show the log: {error}");
+            }
         }
     });
     open_window(app, "index.html");
@@ -875,7 +946,7 @@ pub fn open_window(app: &AppHandle, page: &str) {
     let opener = app.clone();
     let navigator = app.clone();
     let result = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
-        .title("MyContexts Development")
+        .title(app.package_info().name.clone())
         .inner_size(1200.0, 800.0)
         .initialization_script(include_str!("../../dist/window/bridge.js"))
         // Tests must not leave anything in, or depend on, the window storage of this user.

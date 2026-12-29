@@ -68,9 +68,11 @@ pub fn run() {
       }
     })
     .setup(|app| {
-      // Release builds keep showing that the desktop version is not available yet.
+      // Other release builds show that the desktop version is not available.
       #[cfg(target_os = "macos")]
-      if cfg!(debug_assertions) && app.config().identifier == desktop::IDENTIFIER {
+      if app.config().identifier == desktop::IDENTIFIER
+        || (cfg!(debug_assertions) && app.config().identifier == desktop::DEVELOPMENT_IDENTIFIER)
+      {
         desktop::setup(app.handle())?;
         test_driver::start(app.handle());
         return Ok(());

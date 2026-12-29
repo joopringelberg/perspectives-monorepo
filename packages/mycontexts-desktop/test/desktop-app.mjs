@@ -7,7 +7,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import process from "node:process";
 import { createInterface } from "node:readline";
 import { clearTimeout, setTimeout } from "node:timers";
@@ -16,7 +16,19 @@ import { fileURLToPath, URL } from "node:url";
 import { windowClient } from "./window-client.mjs";
 
 const target = process.env.CARGO_TARGET_DIR ?? fileURLToPath(new URL("../src-tauri/target", import.meta.url));
+const tests = fileURLToPath(new URL(".", import.meta.url));
 const running = new Set();
+
+// The program to test, with its parameters. MYCONTEXTS_TEST_APP is an application that must have everything
+// in it. It therefore cannot read this repository, except for the tests, or the Node of this computer.
+function program() {
+  const app = process.env.MYCONTEXTS_TEST_APP;
+  if (!app) return [join(target, "debug", "mycontexts-desktop-spike"), []];
+  const elsewhere = [fileURLToPath(new URL("../../..", import.meta.url)), dirname(dirname(process.execPath)), target]
+    .map(path => `(subpath ${JSON.stringify(path.replace(/\/$/, ""))})`).join(" ");
+  const rules = `(version 1) (allow default) (deny file-read-data process-exec ${elsewhere}) (allow file-read-data (subpath ${JSON.stringify(tests.slice(0, -1))}))`;
+  return ["/usr/bin/sandbox-exec", ["-p", rules, join(app, "Contents/MacOS/mycontexts-desktop-spike")]];
+}
 
 export function killRemainingApps() {
   for (const child of running) child.kill("SIGKILL");
@@ -27,7 +39,7 @@ export function killRemainingApps() {
 export async function startApp({ directory, repository, line, settings = {} }) {
   const paths = { data: join(directory, "data"), keychain: join(directory, "test.keychain"), downloads: join(directory, "downloads") };
   await mkdir(paths.downloads, { recursive: true });
-  const child = spawn(join(target, "debug", "mycontexts-desktop-spike"), [], {
+  const child = spawn(...program(), {
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME,
       MYCONTEXTS_TEST_DRIVER: "1",
