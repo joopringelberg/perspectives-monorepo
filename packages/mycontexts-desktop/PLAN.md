@@ -298,6 +298,9 @@ platform. The shared code should not need changes.
 
 These matter, but the desktop milestones do not depend on them.
 
+- **Alerts about libraries.** Checked and mostly solved for the app on 2026-12-29. Left: `i18next` and
+  `uuid`, which need a larger step and which we do not use in the vulnerable way; the build and
+  documentation tools; the TCP server; and `rusqlite`, which only the old experiments use.
 - **A public macOS release**: sign and notarise (needs a paid Apple Developer account); updates that
   make a backup first and can be undone; limited permissions and content sources for the window (the
   theme fetches its font from Google); a log without private data; licences of all libraries; a
@@ -346,3 +349,4 @@ These matter, but the desktop milestones do not depend on them.
 | 2026-12-29 | A read-only copy skips the reactions to state changes | They act on behalf of the user. Without this, a backup of an older version could not be upgraded and opened |
 | 2026-12-29 | M6 is now an app for a co-worker; the public release moved to Later | Joop does not plan a public or commercial release yet and has no Apple Developer account |
 | 2026-12-29 | The app that is handed out has its own, permanent identifier | Its data and keys stay apart from those of the development app, and will still be found by a later signed release |
+| 2026-12-29 | Text in Markdown links is escaped and has no script of its own | A field filled in by another user could run code in the window of the reader, in the browser and on the desktop |
