@@ -38,7 +38,7 @@
   "spago": "0.93.44",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.34.1",
-    "vite": "^6.3.5"
+    "vite": "^6.4.6"
   },
   "lint-staged": {
     "**/*.purs": [
