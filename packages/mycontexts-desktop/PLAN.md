@@ -6,7 +6,7 @@ order, this one applies.
 
 ## Milestones
 
-**Current milestone: M5**
+**Current milestone: M6**
 
 - [x] ~~**M1 — The real PDR runs on durable storage, without a window**~~ — reached 2026-12-28;
   `test:m1` passed (29 tests, including 20 forced kills); commit ebb135064
@@ -16,7 +16,8 @@ order, this one applies.
   `test:m3` passed (7 tests in the real app; sleep is imitated by suspending it); commit be6e034d0
 - [x] ~~**M4 — Desktop and browser users work together**~~ — reached 2026-12-29;
   `test:m4` passed (6 tests with the real app, Chrome and a local RabbitMQ); commit 2efbe6cf1
-- [ ] **M5 — Automatic backup, and a planned move to another computer**
+- [x] ~~**M5 — Automatic backup, and a planned move to another computer**~~ — reached 2026-12-29;
+  `test:m5` passed (13 tests, 8 of them with the real PDR, app, Chrome and RabbitMQ); commit 4883c6e49
 - [ ] **M6 — Signed macOS release for pilot users**
 - [ ] **M7 — Recovery after losing a computer**
 - [ ] **M8 — Moving an existing browser installation to the desktop**
@@ -197,16 +198,16 @@ move to a new computer.
 - Open an ordinary, older backup **read-only**, so that all data can be consulted.
 
 **Done when** `test:m5` shows that:
-- [ ] a backup made while the app is in use restores to exactly one moment, including
+- [x] a backup made while the app is in use restores to exactly one moment, including
       files, waiting messages and keys;
-- [ ] an interrupted, damaged or incomplete backup is never presented as usable;
-- [ ] a moved installation can write directly and exchange changes with a peer, and
+- [x] an interrupted, damaged or incomplete backup is never presented as usable;
+- [x] a moved installation can write directly and exchange changes with a peer, and
       the old copy refuses to start;
-- [ ] an older backup opens read-only: every change is refused and nothing is sent;
-- [ ] a wrong passphrase or missing key gives a clear message.
+- [x] an older backup opens read-only: every change is refused and nothing is sent;
+- [x] a wrong passphrase or missing key gives a clear message.
 
-**Needed from Joop:** agreement that a forgotten passphrase makes a backup unusable.
-This is the default, because MyContexts has no central party that could reset it.
+**Decided by Joop:** a forgotten passphrase makes a backup unusable. MyContexts has no
+central party that could reset it.
 
 ## M6 — Signed macOS release for pilot users
 
@@ -307,6 +308,10 @@ These matter, but the desktop milestones do not depend on them.
 - **Speed of a change that is shared.** With a few open windows and one peer, setting a
   property took about 1 second in the desktop and 3 seconds in Chrome on the test computer,
   before and after M4.
+- **Consulting a backup next to the installation in use.** Now this needs a computer, or a macOS
+  account, without an installation.
+- **Removing a moved installation** from the old computer. It keeps its data, so that the last
+  backup can be made again.
 - **Mobile.** M2's proxy channel and key-value interface are meant to be reused. The
   Node process is not: mobile needs its own way to run the PDR.
 
@@ -333,3 +338,7 @@ These matter, but the desktop milestones do not depend on them.
 | 2026-12-29 | Fixed in the PDR: windows that open at the same time share one PDR | Each started its own, with its own memory and its own connection to the queue |
 | 2026-12-29 | Fixed in MyContexts: the browser version starts without internet again | Since M2 it did not when the font of the theme could not be fetched |
 | 2026-12-29 | `test:m4` uses its own network and virtual host instead of the local routing in `/etc/hosts` | It works on every computer with RabbitMQ and leaves other development data alone |
+| 2026-12-29 | A backup every four hours, on request and at the start; a warning after three days | Losing at most half a working day, without filling the folder; a disk that is not connected for a day is not a problem yet |
+| 2026-12-29 | Another process copies the installation file | When a process closes a file that SQLite has open, macOS drops the lock that keeps others out |
+| 2026-12-29 | The old installation is retired before the last backup gets its name | A crash in between leaves no usable file, which can be made again; the other order could leave two installations that write |
+| 2026-12-29 | A read-only copy skips the reactions to state changes | They act on behalf of the user. Without this, a backup of an older version could not be upgraded and opened |

@@ -18,6 +18,7 @@ pnpm --filter mycontexts-desktop run build:development  # builds everything
 pnpm --filter mycontexts-desktop run test:m2            # installing and working, in the real app
 pnpm --filter mycontexts-desktop run test:m3            # quitting, crashing and upgrading, in the real app
 pnpm --filter mycontexts-desktop run test:m4            # working with a browser user, through a real broker
+pnpm --filter mycontexts-desktop run test:m5            # backups and moving to another computer
 ```
 
 The program is `src-tauri/target/debug/mycontexts-desktop-spike` (or in `CARGO_TARGET_DIR`).
@@ -45,6 +46,7 @@ The program is `src-tauri/target/debug/mycontexts-desktop-spike` (or in `CARGO_T
   and `show` in the data directory are used for that.
 - **The browser version** uses the same screens. `src/desktopHost.ts` in `mycontexts`
   tells them which of the two they run in.
+- **Backups** are described [below](#backups-and-moving).
 - **Not available yet:** the ARC editor, removing an installation, and every item of the
   later milestones.
 
@@ -56,12 +58,44 @@ them write to the same build directories.
 `test:m3` starts from `test/fixtures/made-by-m2.tar.xz`, an installation with a synthetic
 account that was made by the version of M2. It imitates sleep by suspending the processes.
 
-`test:m4` also needs Google Chrome and a running RabbitMQ on this computer with the web STOMP
+`test:m4` and `test:m5` also need Google Chrome and a running RabbitMQ on this computer with the web STOMP
 plugin (port 15674), and `rabbitmqctl`. Chrome runs without a window, with a profile that is
 thrown away. `test/test-network.mjs` answers for `perspectives.domains`, `joopringelberg.nl`
 and `mycontexts.com`, so no real server is contacted and `/etc/hosts` does not matter. In
 RabbitMQ the test uses its own virtual host; that and its accounts are named or tagged
 `mycontexts-test` and are removed afterwards, or at the next run.
+
+## Backups and moving
+
+The user sets this up in Settings, tab Backup, with a folder and a passphrase. Until then a
+notice says that there are no backups. `test:m5` covers this section.
+
+- **When.** Every four hours if something has changed, soon after the start if that time has
+  passed, and on request. A failed backup is tried again after ten minutes. A notice appears
+  when the last good backup is more than three days old.
+- **What.** Everything in the installation file at one moment, and the keys. The host copies
+  the file between two transactions; on APFS that takes milliseconds. A separate thread does
+  the rest, so the user can go on working.
+- **Checked.** Each backup is first written as `.partial`, then restored to a temporary file,
+  compared and opened. Only then does it get its name. An unfinished file is refused, even
+  if it is renamed, and removed later.
+- **Kept.** The last six, and the last one of each of the past 14 days. Only files that this
+  installation made are removed, and never the last one of a move.
+- **Locked** with a key made from the passphrase (scrypt, AES-256-GCM; the format is described
+  in `host/backup-file.mjs`). The Keychain keeps that key, not the passphrase. **Without the
+  passphrase a backup cannot be opened by anyone.** The folder, the times and the last
+  problem are in `backup.json` in the data directory.
+- **Opening a backup** is possible in an app without an installation, or after a move. It is read-only: the PDR
+  refuses every change, does not connect to the broker, and nothing that it writes for itself
+  stays in the file. "Close this backup" removes it and its keys from that computer.
+- **Moving** makes a last backup, `(move)`, that others can write with. First the PDR stops.
+  The installation is then `retiring`; if the backup fails, the user can try again or go on.
+  When it has been checked the installation becomes `retired`, which cannot be undone, and only
+  then the file gets its name. Messages that were waiting go along. A retired installation keeps
+  its data, so that the file can be made again.
+- **One computer.** A move file that has been opened is marked as used and then opens
+  read-only. A copy of the file does not know this: using two copies is a mistake that the app
+  cannot prevent. It only tells the user.
 
 ## The PDR host
 
@@ -86,6 +120,8 @@ logging goes to standard error. Clients use the ordinary `perspectives-proxy`.
   the file is therefore as it was after the last complete transaction.
 - **Stopping** uses `stopPDR` of the PDR. The file then records that it was closed cleanly;
   every other ending leaves it marked as not clean.
+- **Backups** are made by `backups.mjs` and `backup-worker.mjs`. The column `access` in the
+  installation file says whether it is writable, read-only, retiring or retired.
 - **Versions.** A file of an older version is converted when it is opened (`UPGRADES` in
   `installation-file.mjs`). A file of a newer version is refused and left as it is.
 
