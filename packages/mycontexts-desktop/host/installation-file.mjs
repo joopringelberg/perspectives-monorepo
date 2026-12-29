@@ -5,16 +5,24 @@
 // A copy of that file therefore captures all of them at a single moment.
 
 import { Buffer } from "node:buffer";
-import { closeSync, constants, fchmodSync, lstatSync, openSync, unlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { closeSync, constants, existsSync, fchmodSync, lstatSync, openSync, unlinkSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 
 const APPLICATION_ID = 0x4d594358; // "MYCX"
-const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
+// access tells what may be done with this copy of the installation, since accessSince:
+//   writable: everything. readonly: this is an earlier state, opened from a backup; it never changes.
+//   retiring: the last backup is being made, to move to another computer; the PDR no longer runs.
+//   retired: the installation has moved; it can never be used here again.
+const ACCESS = `
+  access TEXT NOT NULL DEFAULT 'writable' CHECK (access IN ('writable', 'readonly', 'retiring', 'retired'))`;
+const ACCESS_SINCE = "accessSince TEXT";
 const SCHEMA = `
-  CREATE TABLE installation (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL CHECK (state IN ('installing', 'complete')), clean INTEGER NOT NULL DEFAULT 1);
-  INSERT INTO installation VALUES (1, 'installing', 1);
+  CREATE TABLE installation (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL CHECK (state IN ('installing', 'complete')), clean INTEGER NOT NULL DEFAULT 1, ${ACCESS}, ${ACCESS_SINCE});
+  INSERT INTO installation (id, state) VALUES (1, 'installing');
   CREATE TABLE databases (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, required INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE entries (id INTEGER PRIMARY KEY, db INTEGER NOT NULL REFERENCES databases (id), key BLOB NOT NULL, value BLOB NOT NULL, UNIQUE (db, key));
   CREATE TABLE keyval (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -22,6 +30,7 @@ const SCHEMA = `
 // UPGRADES[n] brings a file of version n to version n + 1.
 const UPGRADES = {
   1: "ALTER TABLE installation ADD COLUMN clean INTEGER NOT NULL DEFAULT 1;",
+  2: `ALTER TABLE installation ADD COLUMN ${ACCESS}; ALTER TABLE installation ADD COLUMN ${ACCESS_SINCE};`,
 };
 const SQLITE_BUSY = 5;
 const ITERATOR_PAGE = 100;
@@ -51,6 +60,8 @@ export class InstallationFile {
   // While writes are grouped, they become permanent when commit is called, as one whole.
   #grouping = false;
   #groupOpen = false;
+  // Counts the commits, to see whether anything has changed.
+  changes = 0;
   // Called when the file can no longer be read or written.
   onFailure = () => {};
 
@@ -86,8 +97,9 @@ export class InstallationFile {
       if (creating) this.#initialise();
       else this.#validate();
       // Until markStopped is called, this use of the file has not ended well.
-      this.stoppedCleanly = this.#db.prepare("SELECT clean FROM installation").get()?.clean === 1;
-      this.#db.exec("UPDATE installation SET clean = 0");
+      const { clean, access, accessSince } = this.#db.prepare("SELECT * FROM installation").get() ?? {};
+      Object.assign(this, { stoppedCleanly: clean === 1, access, accessSince });
+      if (access === "writable") this.#db.exec("UPDATE installation SET clean = 0");
     } catch (error) {
       this.#db.close();
       this.#db = undefined;
@@ -115,10 +127,17 @@ export class InstallationFile {
     if (version > SCHEMA_VERSION) throw new Error("it was made by a newer version of MyContexts");
     if (version < 1) throw new Error(`unsupported version ${version}`);
     this.#configure();
+    if (version >= 3 && this.#db.prepare("SELECT access FROM installation").get()?.access === "readonly") {
+      // The PDR writes while it starts and reads. All of that stays in one transaction that is never committed.
+      this.#db.exec("BEGIN IMMEDIATE");
+      this.#grouping = this.#groupOpen = true;
+      this.access = "readonly";
+    }
     const [check] = this.#db.prepare("PRAGMA integrity_check(1)").all();
     if (check.integrity_check !== "ok") throw new Error(check.integrity_check);
     for (let current = version; current < SCHEMA_VERSION; current++) {
-      this.#db.exec(`BEGIN IMMEDIATE; ${UPGRADES[current]} PRAGMA user_version = ${current + 1}; COMMIT;`);
+      const upgrade = `${UPGRADES[current]} PRAGMA user_version = ${current + 1};`;
+      this.#db.exec(this.#groupOpen ? upgrade : `BEGIN IMMEDIATE; ${upgrade} COMMIT;`);
     }
     if (this.state === "complete") {
       const required = this.#db.prepare(
@@ -169,6 +188,7 @@ export class InstallationFile {
     this.#failure = undefined;
     this.#grouping = false;
     this.#rollBack();
+    if (this.access === "readonly") return;
     // Whoever tries this hears of a failure from the exception.
     const report = this.onFailure;
     this.onFailure = () => {};
@@ -185,10 +205,11 @@ export class InstallationFile {
 
   commit() {
     if (this.#failure) throw this.#failure;
-    if (!this.#groupOpen) return;
+    if (!this.#groupOpen || this.access === "readonly") return;
     this.#guard(() => {
       this.#db.exec("COMMIT");
       this.#groupOpen = false;
+      this.changes += 1;
     });
   }
 
@@ -312,8 +333,38 @@ export class InstallationFile {
 
   // Records that everything was saved. Nothing may be written after this.
   markStopped() {
+    if (this.access !== "writable") return;
     this.transaction(() => this.#db.exec("UPDATE installation SET clean = 1"));
     this.commit();
+  }
+
+  setAccess(access, since) {
+    if (this.access === "readonly" || (this.access === "retired" && access !== "retired")) throw new Error(`A ${this.access} installation stays as it is`);
+    this.#changeAccess(access, since);
+  }
+
+  // Only for a copy that has just been restored from a backup.
+  setRestoredAccess(access, since) {
+    this.#changeAccess(access, since);
+  }
+
+  #changeAccess(access, since) {
+    this.transaction(() => this.#db.prepare("UPDATE installation SET access = ?, accessSince = ?").run(access, since));
+    this.commit();
+    // The file must say this even if it gets separated from its log.
+    this.#guard(() => this.#db.exec("PRAGMA wal_checkpoint(TRUNCATE)"));
+    Object.assign(this, { access, accessSince: since });
+  }
+
+  // Copies the installation as it was at the last commit, while it is in use. Nothing can be written
+  // meanwhile, because this does not return before the copy is there.
+  copyTo(target) {
+    if (this.#failure) throw this.#failure;
+    for (const part of ["", "-wal"]) {
+      // Another process has to do this: if this one closes the file, the operating system drops the
+      // lock with which SQLite keeps others out.
+      if (existsSync(this.path + part)) execFileSync("/bin/cp", ["-c", this.path + part, target + part], { stdio: "pipe" });
+    }
   }
 
   close() {

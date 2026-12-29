@@ -7,7 +7,15 @@ use core_foundation::{
     string::{CFString, CFStringRef},
 };
 use core_foundation_sys::{locale::CFLocaleCopyPreferredLanguages, user_notification::*};
-use std::{ptr::null, sync::Mutex};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+use objc2_foundation::NSString;
+use std::{
+    path::PathBuf,
+    ptr::null,
+    sync::{mpsc, Mutex},
+};
+use tauri::AppHandle;
 
 pub struct Question {
     pub title: &'static str,
@@ -62,4 +70,36 @@ pub fn ask(question: &Question) -> bool {
         eprintln!("Could not ask the user: {}", question.text);
     }
     status == 0 && response & 3 == kCFUserNotificationDefaultResponse
+}
+
+pub enum Wanted {
+    Folder,
+    File,
+}
+
+/// Lets the user choose a folder or file. None if the user cancels. Must not be used by the main thread.
+pub fn choose(app: &AppHandle, wanted: Wanted, message: &'static str) -> Option<PathBuf> {
+    if test_setting("DRIVER").is_some() {
+        return test_driver::choose_path(message);
+    }
+    let (sender, receiver) = mpsc::channel();
+    let shown = app.run_on_main_thread(move || {
+        let thread = MainThreadMarker::new().expect("this runs on the main thread");
+        let folder = matches!(wanted, Wanted::Folder);
+        let panel = NSOpenPanel::openPanel(thread);
+        panel.setCanChooseDirectories(folder);
+        panel.setCanChooseFiles(!folder);
+        panel.setCanCreateDirectories(folder);
+        panel.setAllowsMultipleSelection(false);
+        panel.setMessage(Some(&NSString::from_str(message)));
+        let chosen = (panel.runModal() == NSModalResponseOK)
+            .then(|| panel.URL()?.path())
+            .flatten();
+        let _ = sender.send(chosen.map(|path| PathBuf::from(path.to_string())));
+    });
+    if let Err(error) = shown {
+        eprintln!("Could not show a dialog: {error}");
+        return None;
+    }
+    receiver.recv().ok().flatten()
 }

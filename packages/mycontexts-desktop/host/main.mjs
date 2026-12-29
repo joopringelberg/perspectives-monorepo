@@ -8,12 +8,16 @@
 //   { type: "connect" | "disconnect", client }, { type: "message", client, message },
 //   { type: "keyValue", client, operation, key, value }, { type: "status" } and { type: "stop" }.
 //   After a failed stop the process goes on; a successful one ends it.
+//   For backups: { type: "createSecret", passphrase }, { type: "configureBackup", folder, secret, make }, "backupStatus", "backupNow",
+//   { type: "restore", source, passphrase } and, which end the process like stop, "move", "cancelMove", "discard" and
+//   { type: "replace", source, access }.
 // Sent: { type: "ready" }, { type: "result", id, client, result }, { type: "error", id, client, error },
 //   { type: "message", client, message }, { type: "installed" } and { type: "saveFailed", error }.
 
 import console from "node:console";
 import process from "node:process";
 import * as pdr from "../../perspectives-core/src/node.js";
+import { createSecret } from "./backup-file.mjs";
 import { encodeFrame, readFrames } from "./frames.mjs";
 import { PdrHost } from "./pdr-host.mjs";
 
@@ -37,6 +41,8 @@ function exit(code) {
   process.stdout.write("", () => process.exit(code));
 }
 
+const FINAL = new Set(["stop", "move", "cancelMove", "replace", "discard"]);
+
 function perform(command) {
   if (stopping && command.type !== "stop") throw new Error("The PDR is stopping");
   switch (command.type) {
@@ -47,23 +53,38 @@ function perform(command) {
     case "connect": return host.connect(command.client);
     case "disconnect": return host.disconnect(command.client);
     case "message": return host.receive(command.client, command.message);
+    case "createSecret": return createSecret(command.passphrase);
+    case "configureBackup": return host.configureBackup(command);
+    case "backupStatus": return host.backupStatus();
+    case "backupNow": return host.backupNow();
+    case "restore": return host.restore(command);
+    case "move": return host.move();
+    case "cancelMove": return host.cancelMove();
+    case "replace": return host.replace(command);
+    case "discard": return host.discard();
     case "stop": return stop();
     default: throw new Error(`Unknown command ${command.type}`);
+  }
+}
+
+async function answer(command) {
+  try {
+    const result = await perform(command);
+    // Windows send ordinary messages without an id and only hear about failures.
+    if (command.id !== undefined) send({ type: "result", id: command.id, client: command.client, result });
+  } catch (error) {
+    console.error(`Command ${command.type} failed:`, error);
+    send({ type: "error", id: command.id, client: command.client, error: error.message });
   }
 }
 
 let previous = Promise.resolve();
 function receive(command) {
   previous = previous.then(async () => {
-    try {
-      const result = await perform(command);
-      // Windows send ordinary messages without an id and only hear about failures.
-      if (command.id !== undefined) send({ type: "result", id: command.id, client: command.client, result });
-      if (command.type === "stop") exit(0);
-    } catch (error) {
-      console.error(`Command ${command.type} failed:`, error);
-      send({ type: "error", id: command.id, client: command.client, error: error.message });
-    }
+    // This takes long and must not keep other commands waiting.
+    if (command.type === "backupNow") return void answer(command);
+    await answer(command);
+    if (FINAL.has(command.type) && !host.isOpen) exit(0);
   });
 }
 

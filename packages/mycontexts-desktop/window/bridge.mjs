@@ -138,6 +138,9 @@ Object.defineProperty(window, "__MYCONTEXTS_HOST__", {
       set: (key, value) => request({ type: "keyValue", operation: "set", key, value }),
       del: key => request({ type: "keyValue", operation: "del", key }),
     }),
+    // operation: status, chooseFolder, configure, now, move, cancelMove, chooseBackup, restore or discard.
+    // After move, cancelMove, restore and discard this page starts again.
+    backup: (operation, passphrase) => request({ type: "backup", operation, passphrase }),
     storeIdentity: (userId, keys) => request({ type: "storeIdentity", userId, keys }),
   }),
 });

@@ -1,7 +1,7 @@
 //! The desktop application: starts the PDR host and connects its windows to it.
 
 use crate::{
-    dialog::{ask, local, Question},
+    dialog::{ask, choose, local, Question, Wanted},
     frames::{read_frame, Assembler, Frame},
     keychain_vault::KeychainVault,
     single_copy::SingleCopy,
@@ -40,6 +40,8 @@ pub const IDENTIFIER: &str = "domains.perspectives.mycontexts.desktop-developmen
 const INSTALLATION: &str = "installation.mycontexts";
 /// Its presence means that an installation was completed here, so that a missing file is an error.
 const INSTALLED: &str = "installed";
+/// The name of the key for backups in the keychain.
+const BACKUP_KEY: &str = "backup";
 const PIECE: usize = 1024 * 1024;
 /// After this time the user decides whether to go on waiting.
 const STOP_LIMIT: Duration = Duration::from_secs(30);
@@ -75,6 +77,10 @@ pub struct Desktop {
     launch: Launch,
     copy: SingleCopy,
     keychain: Mutex<KeychainVault>,
+    backup_keychain: Mutex<KeychainVault>,
+    /// What the user has chosen in a dialog. Windows cannot name another folder or file.
+    backup_folder: Mutex<Option<PathBuf>>,
+    backup_file: Mutex<Option<PathBuf>>,
     phase: Mutex<Phase>,
     phase_changed: Condvar,
     child: Mutex<Option<Child>>,
@@ -99,12 +105,21 @@ pub struct Desktop {
 }
 
 impl Desktop {
-    fn new(directory: PathBuf, launch: Launch, copy: SingleCopy, keychain: KeychainVault) -> Self {
+    fn new(
+        directory: PathBuf,
+        launch: Launch,
+        copy: SingleCopy,
+        keychain: KeychainVault,
+        backup_keychain: KeychainVault,
+    ) -> Self {
         Self {
             directory,
             launch,
             copy,
             keychain: Mutex::new(keychain),
+            backup_keychain: Mutex::new(backup_keychain),
+            backup_folder: Mutex::new(None),
+            backup_file: Mutex::new(None),
             phase: Mutex::new(Phase::Starting),
             phase_changed: Condvar::new(),
             child: Mutex::new(None),
@@ -230,11 +245,14 @@ impl Desktop {
         } else {
             "start"
         };
-        let answer = self.request(
-            Frame::new("open")
-                .with("path", &self.directory.join(INSTALLATION))
-                .with("mode", &mode),
-        )?;
+        let mut command = Frame::new("open")
+            .with("path", &self.directory.join(INSTALLATION))
+            .with("mode", &mode);
+        if let Some(pause) = test_setting("BACKUP_PAUSE").and_then(|pause| pause.parse().ok()) {
+            let pause: u32 = pause;
+            command = command.with("backupPause", &pause);
+        }
+        let answer = self.request(command)?;
         let opened: serde_json::Value =
             serde_json::from_str(answer.get()).map_err(|error| error.to_string())?;
         if opened["stoppedCleanly"] == false {
@@ -244,12 +262,29 @@ impl Desktop {
             let account = opened["account"]
                 .as_str()
                 .ok_or("The installation does not name its account")?;
-            let keys = self
-                .stored_identity(account)?
-                .ok_or("The keys of this installation are not in the keychain of this Mac")?;
+            let keys = self.stored_identity(account)?.ok_or("keysMissing")?;
             self.set_identity(account, &keys)?;
+            // There are no backups of a backup.
+            if opened["access"] != "readonly" {
+                self.use_backup_key();
+            }
         }
         Ok(())
+    }
+
+    /// Without the key the user has to set up backups again; the status tells that.
+    fn use_backup_key(&self) {
+        let stored = match self.backup_keychain.lock().unwrap().read(BACKUP_KEY) {
+            Ok(key) => serde_json::from_slice::<Box<RawValue>>(key.as_ref())
+                .map_err(|error| error.to_string()),
+            Err(error) if KeychainVault::is_missing(&error) => return,
+            Err(error) => Err(error.to_string()),
+        };
+        let used =
+            stored.and_then(|key| self.request(Frame::new("configureBackup").with("secret", &key)));
+        if let Err(error) = used {
+            eprintln!("The key for backups cannot be used: {error}");
+        }
     }
 
     /// The host checks that the keys form valid pairs and belong to the account.
@@ -274,6 +309,10 @@ impl Desktop {
 
     fn store_identity(&self, account: &str, keys: &RawValue) -> Result<(), String> {
         self.set_identity(account, keys)?;
+        self.keep_identity(account, keys)
+    }
+
+    fn keep_identity(&self, account: &str, keys: &RawValue) -> Result<(), String> {
         let value = |keys: &RawValue| serde_json::from_str::<serde_json::Value>(keys.get()).ok();
         match self.stored_identity(account)? {
             Some(stored) if value(&stored) == value(keys) => Ok(()),
@@ -453,7 +492,130 @@ impl Desktop {
         }
     }
 
-    fn receive(&self, label: &str, piece: &[u8]) -> Result<(), String> {
+    /// What a window asks about backups. This can take minutes and show dialogs.
+    fn backup(&self, request: &Frame) -> Answer {
+        let operation = request.text("operation").unwrap_or_default();
+        match operation.as_str() {
+            "status" => self.request(Frame::new("backupStatus")),
+            "now" => self.request(Frame::new("backupNow")),
+            "chooseFolder" => self.choose_path(Wanted::Folder, &self.backup_folder),
+            "chooseBackup" => self.choose_path(Wanted::File, &self.backup_file),
+            "configure" => self.configure_backup(request.text("passphrase")),
+            "move" | "cancelMove" => {
+                self.finish(None);
+                self.last_request(Frame::new(&operation))
+            }
+            "restore" => self.restore(request.text("passphrase")),
+            "discard" => self.discard(),
+            _ => Err("Unknown request about backups".into()),
+        }
+    }
+
+    fn choose_path(&self, wanted: Wanted, chosen: &Mutex<Option<PathBuf>>) -> Answer {
+        let app = APP.get().ok_or("The application is starting")?;
+        let message = match wanted {
+            Wanted::Folder => local(
+                "Choose the folder for your backups",
+                "Kies de map voor uw reservekopieën",
+            ),
+            Wanted::File => local(
+                "Choose a backup of MyContexts",
+                "Kies een reservekopie van MyContexts",
+            ),
+        };
+        let path = choose(app, wanted, message);
+        if path.is_some() {
+            chosen.lock().unwrap().clone_from(&path);
+        }
+        serde_json::value::to_raw_value(&path).map_err(|error| error.to_string())
+    }
+
+    /// A folder or passphrase that has not been given stays the same.
+    fn configure_backup(&self, passphrase: Option<String>) -> Answer {
+        let mut settings = Frame::new("configureBackup").with("make", &true);
+        if let Some(folder) = &*self.backup_folder.lock().unwrap() {
+            settings = settings.with("folder", folder);
+        }
+        if let Some(passphrase) = passphrase {
+            let key = self.request(Frame::new("createSecret").with("passphrase", &passphrase))?;
+            self.backup_keychain
+                .lock()
+                .unwrap()
+                .replace(BACKUP_KEY, key.get().as_bytes())
+                .map_err(|error| error.to_string())?;
+            settings = settings.with("secret", &key);
+        }
+        self.request(settings)
+    }
+
+    /// Puts the installation in the chosen backup in the place of the one on this computer.
+    fn restore(&self, passphrase: Option<String>) -> Answer {
+        #[derive(serde::Deserialize)]
+        struct Restored {
+            account: String,
+            keys: Box<RawValue>,
+            access: String,
+        }
+        let source = self.backup_file.lock().unwrap().clone();
+        let source = source.ok_or("No backup has been chosen")?;
+        let answer = self.request(
+            Frame::new("restore")
+                .with("source", &source)
+                .with("passphrase", &passphrase),
+        )?;
+        let restored: Restored =
+            serde_json::from_str(answer.get()).map_err(|error| error.to_string())?;
+        self.keep_identity(&restored.account, &restored.keys)?;
+        self.finish(None);
+        let answer = self.last_request(
+            Frame::new("replace")
+                .with("source", &source)
+                .with("access", &restored.access),
+        )?;
+        if let Err(error) = self.backup_keychain.lock().unwrap().remove(BACKUP_KEY) {
+            eprintln!("Could not remove the key for backups: {error}");
+        }
+        fs::write(self.directory.join(INSTALLED), "").map_err(|error| error.to_string())?;
+        Ok(answer)
+    }
+
+    /// Removes a backup that was opened to consult it, with the keys that came with it.
+    fn discard(&self) -> Answer {
+        let status = self.request(Frame::new("backupStatus"))?;
+        let status: serde_json::Value =
+            serde_json::from_str(status.get()).map_err(|error| error.to_string())?;
+        if status["access"] != "readonly" {
+            return Err("Only an opened backup can be closed".into());
+        }
+        // Without this mark a missing installation is not an error.
+        match fs::remove_file(self.directory.join(INSTALLED)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(error.to_string())
+            }
+            _ => {}
+        }
+        let answer = self.last_request(Frame::new("discard"))?;
+        let left: serde_json::Value =
+            serde_json::from_str(answer.get()).map_err(|error| error.to_string())?;
+        if let Some(account) = left["account"].as_str() {
+            if let Err(error) = self.keychain.lock().unwrap().remove(account) {
+                eprintln!("Could not remove the keys: {error}");
+            }
+        }
+        Ok(answer)
+    }
+
+    /// A request after which the PDR process ends, to be replaced by a new one.
+    fn last_request(&self, frame: Frame) -> Answer {
+        self.replacing.store(true, Ordering::SeqCst);
+        let answer = self.request(frame);
+        if answer.is_err() {
+            self.replacing.store(false, Ordering::SeqCst);
+        }
+        answer
+    }
+
+    fn receive(self: &Arc<Self>, label: &str, piece: &[u8]) -> Result<(), String> {
         let (client, frames) = {
             let mut windows = self.windows.lock().unwrap();
             let window = windows
@@ -476,6 +638,16 @@ impl Desktop {
                         Err(error) => Frame::new("error").with("error", &error),
                     };
                     self.deliver(&client, &answer.with("id", &frame.number("id")));
+                }
+                Some("backup") => {
+                    let (desktop, client) = (self.clone(), client.clone());
+                    thread::spawn(move || {
+                        let answer = match desktop.backup(&frame) {
+                            Ok(result) => Frame::new("result").with("result", &result),
+                            Err(error) => Frame::new("error").with("error", &error),
+                        };
+                        desktop.deliver(&client, &answer.with("id", &frame.number("id")));
+                    });
                 }
                 Some("finished") => self.has_finished(&client),
                 _ => return Err("Windows cannot send this message".into()),
@@ -655,7 +827,9 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let shown = app.clone();
     copy.listen(move || show(&shown))?;
 
-    let vault = KeychainVault::for_service(open_keychain()?, IDENTIFIER);
+    let keychain = open_keychain()?;
+    let vault = KeychainVault::for_service(keychain.clone(), IDENTIFIER);
+    let backup_vault = KeychainVault::for_service(keychain, &format!("{IDENTIFIER}.backup"));
     let arguments = match test_setting("NODE_IMPORT") {
         Some(module) => vec!["--import".to_string(), module],
         None => vec![],
@@ -665,7 +839,7 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         script: Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist/host/pdr-host.mjs"),
         arguments,
     };
-    let desktop = Arc::new(Desktop::new(directory, launch, copy, vault));
+    let desktop = Arc::new(Desktop::new(directory, launch, copy, vault, backup_vault));
     app.manage(desktop.clone());
     let _ = APP.set(app.clone());
     decide_on_termination()?;

@@ -23,7 +23,8 @@ export function killRemainingApps() {
 }
 
 // line is the connection of this installation to the network of test-network.mjs, if there is one.
-export async function startApp({ directory, repository, line }) {
+// settings are for test_setting in desktop.rs.
+export async function startApp({ directory, repository, line, settings = {} }) {
   const paths = { data: join(directory, "data"), keychain: join(directory, "test.keychain"), downloads: join(directory, "downloads") };
   await mkdir(paths.downloads, { recursive: true });
   const child = spawn(join(target, "debug", "mycontexts-desktop-spike"), [], {
@@ -36,6 +37,7 @@ export async function startApp({ directory, repository, line }) {
       MYCONTEXTS_TEST_NODE_IMPORT: new URL("./fixture-network.mjs", import.meta.url).href,
       MYCONTEXTS_TEST_FIXTURE_PORT: String(repository.port),
       MYCONTEXTS_TEST_FAULTS: directory,
+      ...Object.fromEntries(Object.entries(settings).map(([name, value]) => [`MYCONTEXTS_TEST_${name}`, value])),
       ...line && { MYCONTEXTS_TEST_LINE: String(line.port), NODE_EXTRA_CA_CERTS: line.certificatePath },
     },
     stdio: ["pipe", "pipe", "pipe"],
@@ -105,7 +107,8 @@ export async function startApp({ directory, repository, line }) {
       throw new Error(`No question within ${limit} ms\n${log.slice(-2000)}`);
     },
     openQuestions: () => questions.length,
-    choose: button => command({ type: "choose", button }),
+    // The position of the button, or the path of a file or folder.
+    choose: choice => command({ type: "choose", choice }),
     // As the Quit command in the menu. Does not wait until the application has ended.
     startQuitting() {
       child.stdin.write(`${JSON.stringify({ id: ++nextId, type: "quit" })}\n`);

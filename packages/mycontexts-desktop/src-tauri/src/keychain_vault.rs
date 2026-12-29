@@ -60,6 +60,30 @@ impl KeychainVault {
             .map_err(VaultError::Keychain)
     }
 
+    pub fn replace(&self, account: &str, value: &[u8]) -> Result<(), VaultError> {
+        validate_account(account)?;
+        self.keychain
+            .set_generic_password(&self.service, account, value)
+            .map_err(VaultError::Keychain)
+    }
+
+    /// It is not an error if there is nothing to remove.
+    pub fn remove(&self, account: &str) -> Result<(), VaultError> {
+        validate_account(account)?;
+        match self
+            .keychain
+            .find_generic_password(&self.service, account)
+            .map_err(VaultError::Keychain)
+        {
+            Ok((_, item)) => {
+                item.delete();
+                Ok(())
+            }
+            Err(error) if Self::is_missing(&error) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
     pub fn read(&self, account: &str) -> Result<SecKeychainItemPassword, VaultError> {
         validate_account(account)?;
         self.keychain
@@ -118,6 +142,14 @@ mod tests {
             Err(VaultError::Keychain(_))
         ));
         assert_eq!(vault.read("account").unwrap().as_ref(), original);
+        vault.replace("replaceable", b"first").unwrap();
+        vault.replace("replaceable", b"second").unwrap();
+        assert_eq!(vault.read("replaceable").unwrap().as_ref(), b"second");
+        vault.remove("replaceable").unwrap();
+        vault.remove("replaceable").unwrap();
+        assert!(KeychainVault::is_missing(
+            &vault.read("replaceable").err().unwrap()
+        ));
 
         let results = std::thread::scope(|scope| {
             let first = scope.spawn(|| vault.write_once("concurrent", b"first"));

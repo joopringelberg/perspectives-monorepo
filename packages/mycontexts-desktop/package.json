@@ -11,6 +11,7 @@
     "test:m2": "pnpm run build:development && node --no-warnings test/record-models.mjs && node --no-warnings --test --test-reporter=spec test/m2.test.mjs",
     "test:m3": "pnpm run build:development && node --no-warnings test/record-models.mjs && cargo test --manifest-path src-tauri/Cargo.toml && node --no-warnings --test --test-reporter=spec test/m3.test.mjs",
     "test:m4": "pnpm run build:development && node --no-warnings test/record-models.mjs && node --no-warnings --test --test-force-exit --test-reporter=spec test/m4.test.mjs",
+    "test:m5": "pnpm run build:development && node --no-warnings test/record-models.mjs && cargo test --manifest-path src-tauri/Cargo.toml && node --no-warnings --test --test-force-exit --test-reporter=spec test/backup.test.mjs test/m5.test.mjs",
     "dev:desktop": "tauri dev",
     "build:desktop": "tauri build --no-bundle",
     "build:diagnostic": "tauri build --debug --bundles app --config src-tauri/tauri.diagnostic.conf.json",

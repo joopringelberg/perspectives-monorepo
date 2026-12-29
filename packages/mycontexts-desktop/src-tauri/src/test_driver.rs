@@ -5,6 +5,7 @@ use crate::desktop::{status, test_setting};
 use serde_json::{json, Value};
 use std::{
     io::{stdin, BufRead},
+    path::PathBuf,
     sync::{mpsc, Mutex},
 };
 use tauri::{AppHandle, Manager};
@@ -13,14 +14,27 @@ fn answer(value: Value) {
     println!("{value}");
 }
 
-static CHOICE: Mutex<Option<mpsc::Sender<usize>>> = Mutex::new(None);
+static CHOICE: Mutex<Option<mpsc::Sender<Value>>> = Mutex::new(None);
+
+fn question(question: Value) -> Option<Value> {
+    let (sender, receiver) = mpsc::channel();
+    *CHOICE.lock().unwrap() = Some(sender);
+    answer(json!({ "question": question }));
+    receiver.recv().ok()
+}
 
 /// Lets the test answer a question to the user: the position of the chosen button.
 pub fn ask(text: &str, buttons: &[&str]) -> usize {
-    let (sender, receiver) = mpsc::channel();
-    *CHOICE.lock().unwrap() = Some(sender);
-    answer(json!({ "question": { "text": text, "buttons": buttons } }));
-    receiver.recv().unwrap_or(1)
+    question(json!({ "text": text, "buttons": buttons }))
+        .and_then(|choice| choice.as_u64())
+        .map_or(1, |button| button as usize)
+}
+
+/// Lets the test choose a folder or file; null cancels.
+pub fn choose_path(text: &str) -> Option<PathBuf> {
+    question(json!({ "text": text }))?
+        .as_str()
+        .map(PathBuf::from)
 }
 
 pub fn start(app: &AppHandle) {
@@ -69,8 +83,8 @@ fn perform(app: &AppHandle, command: &Value) {
         }
         (Some("choose"), _) => {
             let sender = CHOICE.lock().unwrap().take();
-            let button = command["button"].as_u64().unwrap_or_default() as usize;
-            let sent = sender.is_some_and(|sender| sender.send(button).is_ok());
+            let choice = command["choice"].clone();
+            let sent = sender.is_some_and(|sender| sender.send(choice).is_ok());
             answer(json!({ "id": id, "value": sent }));
         }
         (Some("minimize"), Some(window)) => {
