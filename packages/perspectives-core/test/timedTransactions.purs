@@ -76,8 +76,8 @@ main = runTest do
           finished <- empty
           failed <- empty
           failNow <- empty
-          successFiber <- forkTrackedTimedTransaction state Nothing $ put unit finished
-          failedFiber <- forkTrackedTimedTransaction state Nothing $ put unit failed *> take failNow *> throwError (error "synthetic failure")
+          successFiber <- forkTrackedTimedTransaction state false Nothing $ put unit finished
+          failedFiber <- forkTrackedTimedTransaction state false Nothing $ put unit failed *> take failNow *> throwError (error "synthetic failure")
           take finished
           take failed
           joinFiber successFiber
@@ -99,7 +99,7 @@ main = runTest do
           entered <- empty
           never <- empty
           held <- take state
-          dispatcher <- forkAff $ forkTrackedTimedTransaction state Nothing $ put unit entered *> take never
+          dispatcher <- forkAff $ forkTrackedTimedTransaction state false Nothing $ put unit entered *> take never
           delay (Milliseconds 0.0)
           cancelling <- forkAff $ killFiber (error "cancel during registration") dispatcher
           delay (Milliseconds 0.0)

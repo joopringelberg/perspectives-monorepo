@@ -751,3 +751,23 @@ permission to split a transaction. Yielding between safe computation steps may
 improve responsiveness; splitting or reordering mutations can change state
 transitions, destructive scheduling and `once settled` behavior. Verify those
 semantics and browser responsiveness independently of Node benchmark throughput.
+
+## Stopping the PDR
+
+`stopPDR` (in `Main.purs`) stops a running PDR so that its databases can be closed. The
+caller must first stop handing over requests. It then:
+
+1. waits for all requests of the user that are in the transaction queue;
+2. enters the queue behind the background work and takes the transaction flag;
+3. asks the scheduler for `once settled` transactions that are not finished. If there are any,
+   it lets go of the queue and the flag, waits for them, and starts again at 1;
+4. saves all changed resources with `saveMarkedResourcesStrict`;
+5. ends the background services.
+
+It never releases the queue and the flag after step 4, so no transaction can start any more.
+An incoming message that is still waiting is not acknowledged; the broker delivers it again.
+Actions that are scheduled for later (`after`, `every`) are not carried out.
+
+If saving fails, `stopPDR` reports the reason and the PDR goes on working, so that stopping can
+be tried again. The `Save` request reports such failures too, and the periodic save shows a
+message in the navigation bar until it succeeds.

@@ -24,7 +24,7 @@ module Main where
 import Control.Monad.AvarMonadAsk (gets, modify)
 import Control.Monad.Cont (lift)
 import Control.Promise (toAff)
-import Data.Array (catMaybes, cons, foldM, head)
+import Data.Array (catMaybes, cons, filter, foldM, fromFoldable, head, null)
 import Data.Date (Date)
 import Data.DateTime (DateTime, date)
 import Data.DateTime.Instant (Instant, instant, unInstant)
@@ -35,24 +35,26 @@ import Data.Map (delete, insert, member, values)
 import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
 import Data.Nullable (Nullable, toMaybe, toNullable)
+import Data.String (take) as String
 import Data.Tuple (Tuple(..))
 import Data.Traversable (for)
 import Effect (Effect)
 import Control.Monad.Rec.Class (forever)
-import Effect.Aff (Aff, Error, Fiber, Milliseconds(..), catchError, delay, error, finally, forkAff, invincible, joinFiber, killFiber, launchAff_, runAff, throwError, try)
+import Effect.Aff (Aff, Error, Fiber, Milliseconds(..), catchError, delay, error, finally, forkAff, invincible, joinFiber, killFiber, launchAff_, message, never, runAff, throwError, try)
 import Effect.Aff.AVar (AVar, empty, new, put, take, read)
 import Effect.Aff.Class (liftAff)
 import Effect.Class (liftEffect)
 import Effect.Class.Console (log)
 import Effect.Now (now, nowDate, nowDateTime)
 import Effect.Ref (Ref)
-import Effect.Ref (new, read, write) as Ref
+import Effect.Ref (modify_, new, read, write) as Ref
 import Effect.Unsafe (unsafePerformEffect)
 import Foreign (Foreign)
-import Foreign.Object (fromFoldable)
+import Foreign.Object (fromFoldable) as Object
 import IDBKeyVal (clear, idbGet, idbSet)
 import Main.RecompileBasicModels (addIndexedNames)
 import Perspectives.AMQP.IncomingPost (retrieveBrokerService, incomingPost)
+import Perspectives.AMQP.Stomp (deactivate)
 import Perspectives.Api (resumeApi, setupApi) as API
 import Perspectives.Assignment.Update (setProperty)
 import Perspectives.Authenticate (getPrivateKey, getTransportPrivateKey)
@@ -84,10 +86,10 @@ import Perspectives.Persistence.PendingTransactionStore (pendingTransactionDatab
 import Perspectives.Persistence.QuarantineStore (quarantineDatabaseName)
 import Perspectives.Persistence.ResourceVersionStore (resourceVersionDatabaseName)
 import Perspectives.Persistence.State (getSystemIdentifier, withCouchdbUrl)
-import Perspectives.Persistence.Types (Credential(..))
-import Perspectives.Persistent (entitiesDatabaseName, invertedQueryDatabaseName, postDatabaseName, saveMarkedResources, saveMarkedResourcesStrict)
+import Perspectives.Persistence.Types (Credential(..), withTransactionOwnership)
+import Perspectives.Persistent (entitiesDatabaseName, invertedQueryDatabaseName, postDatabaseName, saveMarkedResources, saveMarkedResourcesOrFail, saveMarkedResourcesStrict)
 import Perspectives.Persistent.FromViews (getSafeViewOnDatabase)
-import Perspectives.PerspectivesState (addBinding, defaultRuntimeOptions, disableAllLogging, disableTopicLogging, modelsDatabaseName, newPerspectivesState, pushFrame, pushMessage, removeMessage, resetCaches, restoreFrame, setModelUris, setTopicLogLevel, withTransactionPriority)
+import Perspectives.PerspectivesState (addBinding, defaultRuntimeOptions, disableAllLogging, disableTopicLogging, getCurrentLanguage, modelsDatabaseName, newPerspectivesState, pushFrame, pushMessage, pushSystemMessage, removeMessage, resetCaches, restoreFrame, setModelUris, setTopicLogLevel, stompClient, transactionFlag, withTransactionPriority)
 import Perspectives.Proxy (handleClientRequest, receivePDRStatusMessageChannel, pdrStatusMessageChannel, registerPutUserIntegrityChoice) as Proxy
 import Perspectives.Query.UnsafeCompiler (getPropertyFromTelescope, getPropertyFunction, getRoleFunction, getterFromPropertyType)
 import Perspectives.ReferentialIntegrity (fixReferences)
@@ -107,8 +109,8 @@ import Perspectives.Sync.DateTime (SerializableDateTime(..))
 import Perspectives.Sync.Transaction (UninterpretedTransactionForPeer(..))
 import Perspectives.TransactionQueue (TransactionPriority(..))
 import Perspectives.SystemClocks (forkedSystemClocks)
-import Perspectives.Sync.PendingTransactions (DrainMode(..), drainPendingTransactions)
-import Prelude (Unit, bind, discard, map, pure, show, unit, void, when, ($), (+), (-), (<), (<$>), (<<<), (<>), (>), (>=>), (>>=))
+import Perspectives.Sync.PendingTransactions (DrainMode(..), drainPendingTransactions, showEscalationNotice)
+import Prelude (Unit, bind, discard, map, not, pure, show, unit, void, when, ($), (+), (-), (<), (<$>), (<<<), (<>), (==), (>), (>=>), (>>=))
 import Simple.JSON (read, write) as JSON
 import Unsafe.Coerce (unsafeCoerce)
 
@@ -119,6 +121,10 @@ import Unsafe.Coerce (unsafeCoerce)
 -- | directly.
 globalStateRef :: Ref (Maybe (AVar PerspectivesState))
 globalStateRef = unsafePerformEffect (Ref.new Nothing)
+
+-- | The background services of the running PDR, so that stopPDR can end them.
+runningServicesRef :: Ref RuntimeServices
+runningServicesRef = unsafePerformEffect (Ref.new { persistence: Nothing, others: [] })
 
 -- | Don't do anything. runPDR will actually start the core.
 main :: Effect Unit
@@ -199,17 +205,23 @@ runPDR_ usr rawPouchdbUser options callback = do
         s <- read state
         put choice s.userIntegrityChoice
 
+      let
+        forkService service = do
+          fiber <- forkAff service
+          liftEffect $ Ref.modify_ (\s -> s { others = cons fiber s.others }) runningServicesRef
+
       -- Fork aff to capture transactions to run.
-      void $ forkAff $ forkTimedTransactions transactionWithTiming state
+      forkService $ forkTimedTransactions transactionWithTiming state
 
       -- Fork aff to load models just in time.
-      void $ forkAff $ forkJustInTimeModelLoader modelToLoad
+      forkService $ forkJustInTimeModelLoader modelToLoad
 
       -- Fork aff to restore referential integrity
-      void $ forkAff $ forkReferentialIntegrityFixer missingResource
+      forkService $ forkReferentialIntegrityFixer missingResource
 
       -- Fork aff to save to the database
-      void $ forkAff $ forkDatabasePersistence state
+      persistence <- forkAff $ forkDatabasePersistence state
+      liftEffect $ Ref.modify_ _ { persistence = Just persistence } runningServicesRef
 
       -- Start by running data upgrades. We need the private key now if we want to make changes to data!
       runPerspectivesWithState
@@ -230,10 +242,10 @@ runPDR_ usr rawPouchdbUser options callback = do
       case remoteBackupUrl of
         Left e -> logPerspectivesError $ Custom $ "Could not determine whether automatic remote backup is enabled: " <> show e
         Right Nothing -> pure unit
-        Right (Just url) -> void $ forkAff $ forkRemoteBackups url state
+        Right (Just url) -> forkService $ forkRemoteBackups url state
 
       -- Set up the API.
-      void $ forkAff $ run state
+      forkService $ run state
       -- void $ forkAff $ forever do
       --   apiFiber <- forkAff $ do
       --     log "(Re)starting the API listener."
@@ -243,15 +255,14 @@ runPDR_ usr rawPouchdbUser options callback = do
       --       logPerspectivesError $ Custom $ "API stopped and restarted because of: " <> show e
       -- Trial and error shows us that if we apply the pattern used for setupApi to incomingPost,
       -- The application will not run well.
-      void $ forkAff $ do
-        postFiber <- forkAff $ runPerspectivesWithState incomingPost state
-        catchError (joinFiber postFiber)
-          \e -> do
-            logPerspectivesError $ Custom $ "Stopped handling incoming post because of: " <> show e
+      forkService
+        $ catchError (runPerspectivesWithState incomingPost state)
+            \e -> do
+              logPerspectivesError $ Custom $ "Stopped handling incoming post because of: " <> show e
 
       -- Periodically reconsider blocked transactions, so that history requests (§10.6 of
       -- docsources/delta-ordering.md) are sent even when no new post arrives.
-      void $ forkAff $ forever do
+      forkService $ forever do
         delay (Milliseconds 600000.0)
         drained <- try $ runPerspectivesWithState (drainPendingTransactions AfterIncoming) state
         case drained of
@@ -259,10 +270,10 @@ runPDR_ usr rawPouchdbUser options callback = do
           Right _ -> pure unit
 
       -- Fork aff to run the system clocks. Should not be started before we have added the private key to state!
-      void $ forkAff $ forkedSystemClocks state
+      forkService $ forkedSystemClocks state
 
       -- Compact the entities database 5 seconds after the PDR has started.
-      void $ forkAff $ runPerspectivesWithState
+      forkService $ runPerspectivesWithState
         ( do
             mraw :: Maybe Foreign <- liftAff $ idbGet "minimizeDatabasesOnStartup"
             case mraw of
@@ -362,7 +373,7 @@ forkTimedTransactions repeatingTransactionAVar state = do
   repeatingTransaction <- take repeatingTransactionAVar
   case repeatingTransaction of
     (PostponedTransaction t@{ transaction, instanceId, stateId, authoringRole, startMoment }) -> do
-      void $ forkTrackedTimedTransaction state (Just $ Tuple instanceId stateId)
+      void $ forkTrackedTimedTransaction state false (Just $ Tuple instanceId stateId)
         ( do
             delay (fromDuration startMoment)
             unregisterTransactionFiber instanceId stateId state
@@ -371,7 +382,7 @@ forkTimedTransactions repeatingTransactionAVar state = do
         )
       forkTimedTransactions repeatingTransactionAVar state
     (TransactionWithTiming t@{ instanceId, stateId, startMoment, endMoment }) -> do
-      void $ forkTrackedTimedTransaction state (Just $ Tuple instanceId stateId)
+      void $ forkTrackedTimedTransaction state false (Just $ Tuple instanceId stateId)
         ( do
             case startMoment of
               Immediately -> pure unit
@@ -383,7 +394,7 @@ forkTimedTransactions repeatingTransactionAVar state = do
         )
       forkTimedTransactions repeatingTransactionAVar state
     RepeatNtimes t@{ instanceId, stateId, nrOfTimes, startMoment, endMoment } -> do
-      void $ forkTrackedTimedTransaction state (Just $ Tuple instanceId stateId)
+      void $ forkTrackedTimedTransaction state false (Just $ Tuple instanceId stateId)
         ( do
             case startMoment of
               Immediately -> pure unit
@@ -395,7 +406,7 @@ forkTimedTransactions repeatingTransactionAVar state = do
         )
       forkTimedTransactions repeatingTransactionAVar state
     (SettledTransaction { transaction, instanceId, stateId, authoringRole, capturedBindings }) -> do
-      void $ forkTrackedTimedTransaction state (map (Tuple instanceId) stateId)
+      void $ forkTrackedTimedTransaction state true (map (Tuple instanceId) stateId)
         ( do
             case stateId of
               Nothing -> pure unit
@@ -403,6 +414,10 @@ forkTimedTransactions repeatingTransactionAVar state = do
             _ <- runPerspectivesWithState (runSettledTransaction authoringRole capturedBindings transaction) state
             pure unit
         )
+      forkTimedTransactions repeatingTransactionAVar state
+    ReportSettledTransactions reply -> do
+      { timedTransactionChildren } <- read state
+      put (map _.fiber $ filter _.settled $ fromFoldable $ values timedTransactionChildren) reply
       forkTimedTransactions repeatingTransactionAVar state
   where
   runTimedTransaction authoringRole transaction =
@@ -474,8 +489,8 @@ forkTimedTransactions repeatingTransactionAVar state = do
     pure $ instant $ Milliseconds (start + interval)
 
 -- Register before starting the child so shutdown cannot miss it.
-forkTrackedTimedTransaction :: AVar PerspectivesState -> Maybe (Tuple String StateIdentifier) -> Aff Unit -> Aff (Fiber Unit)
-forkTrackedTimedTransaction stateAVar stateKey action = invincible do
+forkTrackedTimedTransaction :: AVar PerspectivesState -> Boolean -> Maybe (Tuple String StateIdentifier) -> Aff Unit -> Aff (Fiber Unit)
+forkTrackedTimedTransaction stateAVar settled stateKey action = invincible do
   identity <- liftEffect $ cuid2 "timed-transaction"
   registered <- empty
   fiber <- forkAff $ finally
@@ -503,7 +518,7 @@ forkTrackedTimedTransaction stateAVar stateKey action = invincible do
     put
       s
         { transactionFibers = stateFibers
-        , timedTransactionChildren = insert identity fiber timedTransactionChildren
+        , timedTransactionChildren = insert identity { fiber, settled } timedTransactionChildren
         }
       stateAVar
     put true registered
@@ -513,7 +528,71 @@ forkTrackedTimedTransaction stateAVar stateKey action = invincible do
 stopTrackedTimedTransactions :: AVar PerspectivesState -> Aff Unit
 stopTrackedTimedTransactions stateAVar = do
   fibers <- _.timedTransactionChildren <$> read stateAVar
-  for_ (values fibers) (killFiber $ error "Stopping timed transaction")
+  for_ (values fibers) (killFiber (error "Stopping timed transaction") <<< _.fiber)
+
+type RuntimeServices = { persistence :: Maybe (Fiber Unit), others :: Array (Fiber Unit) }
+
+-- | Stop the running PDR. When the callback reports success, all accepted work has been finished and saved
+-- | and this PDR writes nothing any more; its databases can then be closed. After a failure the PDR keeps
+-- | running, so stopping can be tried again. The caller must no longer hand it requests.
+-- | Work that is scheduled for later is not carried out.
+stopPDR :: ({ success :: Boolean, reason :: Nullable String } -> Effect Unit) -> Effect Unit
+stopPDR callback = void $ runAff handler do
+  mstate <- liftEffect $ Ref.read globalStateRef
+  for_ mstate \state -> stopRuntime state runningServicesRef
+  liftEffect $ Ref.write Nothing globalStateRef
+  where
+  handler (Left e) = do
+    logPerspectivesError $ Custom $ "Could not stop the PDR: " <> show e
+    callback { success: false, reason: toNullable $ Just $ message e }
+  handler (Right _) = callback { success: true, reason: toNullable Nothing }
+
+stopRuntime :: AVar PerspectivesState -> Ref RuntimeServices -> Aff Unit
+stopRuntime state servicesRef = do
+  -- Requests of the user are carried out in order, so this waits for all of them.
+  runPerspectivesWithState (withTransactionPriority UserTransaction $ pure unit) state
+  held <- empty
+  void $ forkAff do
+    result <- try $ runPerspectivesWithState (withTransactionPriority BackgroundTransaction $ hold held) state
+    case result of
+      Left e -> put (Left e) held
+      Right _ -> pure unit
+  take held >>= case _ of
+    Left e -> throwError e
+    -- Work that was triggered by the last changes. It can trigger more.
+    Right settled | not (null settled) -> do
+      for_ settled (try <<< joinFiber)
+      stopRuntime state servicesRef
+    Right _ -> do
+      { others } <- liftEffect $ Ref.read servicesRef
+      for_ others (killFiber $ error "Stopping the PDR")
+      stopTrackedTimedTransactions state
+      client <- runPerspectivesWithState stompClient state
+      liftEffect do
+        for_ client deactivate
+        Ref.write { persistence: Nothing, others: [] } servicesRef
+  where
+  -- Once everything is saved this never ends: it keeps the queue and the transaction flag, so that no
+  -- transaction can start any more.
+  hold :: AVar (Either Error (Array (Fiber Unit))) -> MonadPerspectives Unit
+  hold held = do
+    flag <- transactionFlag
+    withTransactionOwnership flag do
+      timing <- gets _.transactionWithTiming
+      settled <- liftAff do
+        reply <- empty
+        put (ReportSettledTransactions reply) timing
+        take reply
+      when (null settled) do
+        { persistence } <- liftEffect $ Ref.read servicesRef
+        liftAff $ for_ persistence (killFiber $ error "Stopping the PDR")
+        catchError saveMarkedResourcesStrict \e -> do
+          liftAff do
+            restarted <- forkAff $ forkDatabasePersistence state
+            liftEffect $ Ref.modify_ _ { persistence = Just restarted } servicesRef
+          throwError e
+      liftAff $ put (Right settled) held
+      when (null settled) $ liftAff never
 
 unregisterTransactionFiber :: String -> StateIdentifier -> AVar PerspectivesState -> Aff Unit
 unregisterTransactionFiber instanceId stateId stateAVar = do
@@ -523,11 +602,26 @@ unregisterTransactionFiber instanceId stateId stateAVar = do
 forkDatabasePersistence :: AVar PerspectivesState -> Aff Unit
 forkDatabasePersistence state = do
   -- TODO. Read this from state.
-  delay (Milliseconds 10000.0)
-  try (runPerspectivesWithState saveMarkedResources state) >>= case _ of
-    Left e -> logPerspectivesError (Custom $ "Could not complete saving resources without an error: " <> show e)
-    Right _ -> pure unit
-  forkDatabasePersistence state
+  persist false
+  where
+  persist :: Boolean -> Aff Unit
+  persist failedBefore = do
+    delay (Milliseconds 10000.0)
+    -- A save that is cut off would leave its resource locked in the cache.
+    failed <- invincible $ try (runPerspectivesWithState saveMarkedResourcesOrFail state) >>= case _ of
+      Left e -> do
+        logPerspectivesError (Custom $ "Could not complete saving resources without an error: " <> show e)
+        runPerspectivesWithState (getCurrentLanguage >>= pushSystemMessage <<< notSavedMessage) state
+        pure true
+      Right _ -> do
+        when failedBefore $ runPerspectivesWithState showEscalationNotice state
+        pure false
+    persist failed
+
+  notSavedMessage :: String -> String
+  notSavedMessage language =
+    if String.take 2 language == "nl" then "Uw laatste wijzigingen zijn nog niet opgeslagen"
+    else "Your latest changes have not been saved yet"
 
 remoteBackupInterval :: Milliseconds
 remoteBackupInterval = Milliseconds 900000.0
@@ -957,7 +1051,7 @@ retrieveAllCredentials = do
     )
     []
     roleInstances
-  modify \s@{ couchdbCredentials } -> s { couchdbCredentials = couchdbCredentials <> fromFoldable rows }
+  modify \s@{ couchdbCredentials } -> s { couchdbCredentials = couchdbCredentials <> Object.fromFoldable rows }
 
 -- We just pass on these two proxy functions so they becomes available to the SharedWorker.
 handleClientRequest :: Foreign

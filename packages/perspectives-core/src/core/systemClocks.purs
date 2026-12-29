@@ -24,11 +24,10 @@ module Perspectives.SystemClocks where
 import Prelude
 
 import Control.Monad.Trans.Class (lift)
-import Data.Enum (fromEnum)
-import Data.Int (toNumber)
+import Data.Date (Date)
 import Data.Maybe (Maybe(..), fromJust)
-import Data.Time (Time, adjust, hour, minute)
-import Data.Time.Duration (Hours(..), Minutes(..), fromDuration, negateDuration)
+import Data.Time (Hour, Time, adjust, hour)
+import Data.Time.Duration (Minutes(..), fromDuration, negateDuration)
 import Data.Tuple (Tuple(..))
 import Effect.AVar (AVar)
 import Effect.Aff (Aff, delay)
@@ -49,6 +48,7 @@ import Perspectives.Time (date2String, string2Date, string2Time, time2String, wh
 
 forkedSystemClocks :: AVar PerspectivesState -> Aff Unit
 forkedSystemClocks state = do
+  atStart <- hourAndDate
   -- At system startup, always make sure the clocks are correct.
   runPerspectivesWithState
     ( runMonadPerspectivesTransaction
@@ -56,19 +56,26 @@ forkedSystemClocks state = do
         setClocks
     )
     state
-  -- Do this again on the next full hour.
-  n <- liftEffect nowTime
-  delay (fromDuration $ Minutes $ toNumber (sub 60 (fromEnum $ minute n)))
-  runPerspectivesWithState
-    ( runMonadPerspectivesTransaction
-        (ENR $ EnumeratedRoleType sysUser)
-        setClocks
-    )
-    state
-  -- And now repeat every hour.
-  runEveryHour
+  followClock atStart
 
   where
+  -- Compares with the clock every minute, because a computer that sleeps does not count its sleep in a delay.
+  followClock :: Tuple Hour Date -> Aff Unit
+  followClock previous = do
+    delay (fromDuration $ Minutes 1.0)
+    now <- hourAndDate
+    when (now /= previous) $
+      runPerspectivesWithState
+        ( runMonadPerspectivesTransaction
+            (ENR $ EnumeratedRoleType sysUser)
+            setClocks
+        )
+        state
+    followClock now
+
+  hourAndDate :: Aff (Tuple Hour Date)
+  hourAndDate = liftEffect $ Tuple <$> (hour <$> nowTime) <*> nowDate
+
   -- Make sure PerspectivesSystem$Extern$CurrentDate equals the current date (with a time component of 00:00, i.e. midnight)
   -- and that PerspectivesSystem$Extern$CurrentHour equals the current hour.
   -- This is a zero-op if that is already the case.
@@ -102,15 +109,3 @@ forkedSystemClocks state = do
       Nothing -> setProperty [ RoleInstance $ buitenRol system ] (EnumeratedPropertyType currentSystemDate) Nothing [ Value $ date2String currentDate ]
 
     pure unit
-
-  runEveryHour :: Aff Unit
-  runEveryHour = do
-    delay (fromDuration (Hours 1.0))
-    runPerspectivesWithState
-      ( runMonadPerspectivesTransaction
-          (ENR $ EnumeratedRoleType sysUser)
-          setClocks
-      )
-      state
-    runEveryHour
-

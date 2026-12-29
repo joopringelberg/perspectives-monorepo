@@ -293,7 +293,8 @@ type PerspectivesExtraState =
 
   , transactionFibers :: Map (Tuple String StateIdentifier) (Fiber Unit)
 
-  , timedTransactionChildren :: Map String (Fiber Unit)
+  -- | `settled` marks follow-up work that is due now, as opposed to work that waits for its moment.
+  , timedTransactionChildren :: Map String { fiber :: Fiber Unit, settled :: Boolean }
 
   , typeToStorage :: Map ResourceType StorageScheme
 
@@ -457,6 +458,8 @@ data RepeatingTransaction
       , authoringRole :: RoleType
       , capturedBindings :: CapturedBindings
       }
+  -- | Not a transaction: asks for the settled transactions that have been dispatched and are not finished.
+  | ReportSettledTransactions (AVar (Array (Fiber Unit)))
 
 -----------------------------------------------------------
 -- PENDINGSETTLEDSTACK

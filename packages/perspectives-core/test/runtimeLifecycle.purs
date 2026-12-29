@@ -6,20 +6,29 @@ module Test.RuntimeLifecycle where
 import Prelude
 
 import Control.Alt ((<|>))
+import Control.Monad.AvarMonadAsk (modify)
 import Control.Monad.Reader (ask)
 import Control.Parallel (parallel, sequential)
-import Data.Either (Either(..))
+import Data.Either (Either(..), isLeft)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Effect (Effect)
 import Effect.Aff (Aff, Milliseconds(..), bracket, delay, error, forkAff, joinFiber, killFiber, supervise, throwError, try)
-import Effect.Aff.AVar (put, read)
+import Effect.AVar (AVar)
+import Effect.Aff.AVar (empty, put, read, tryTake)
 import Effect.Aff.Class (liftAff)
-import Main (forkDatabasePersistence, forkJustInTimeModelLoader, forkReferentialIntegrityFixer, forkTimedTransactions, stopTrackedTimedTransactions)
-import Perspectives.CoreTypes (IntegrityFix(..), JustInTimeModelLoad(..))
-import Perspectives.RunPerspectives (runPerspectivesWithoutCouchdb)
+import Effect.Class (liftEffect)
+import Effect.Ref (Ref)
+import Effect.Ref (new) as Ref
+import Main (RuntimeServices, forkDatabasePersistence, forkJustInTimeModelLoader, forkReferentialIntegrityFixer, forkTimedTransactions, stopRuntime, stopTrackedTimedTransactions)
+import Perspectives.CoreTypes (IntegrityFix(..), JustInTimeModelLoad(..), PerspectivesState, RepeatingTransaction(..), ResourceToBeStored(..))
+import Perspectives.ModelDependencies (sysUser)
+import Perspectives.Representation.InstanceIdentifiers (RoleInstance(..))
+import Perspectives.Representation.TypeIdentifiers (EnumeratedRoleType(..), RoleType(..))
+import Perspectives.RunMonadPerspectivesTransaction (runMonadPerspectivesTransaction)
+import Perspectives.RunPerspectives (runPerspectivesWithState, runPerspectivesWithoutCouchdb)
 import Test.Unit (suite, test)
-import Test.Unit.Assert (equal)
+import Test.Unit.Assert (assert, equal)
 import Test.Unit.Main (runTest)
 
 main :: Effect Unit
@@ -55,6 +64,54 @@ main = runTest do
           liftAff do
             children <- _.timedTransactionChildren <$> read state
             equal 0 $ Map.size children
+
+    test "stopping finishes work that was triggered by earlier work, saves, and lets nothing start afterwards"
+      $ withinTimeout
+      $ withServices \state services finished -> do
+          { transactionWithTiming } <- read state
+          let
+            record = put unit finished
+            settled transaction = SettledTransaction
+              { transaction, instanceId: "test", stateId: Nothing, authoringRole: actor, capturedBindings: [] }
+          put
+            ( settled do
+                liftAff $ delay (Milliseconds 20.0)
+                -- Triggers more work, as an action can.
+                liftAff $ put (settled $ liftAff record) transactionWithTiming
+            )
+            transactionWithTiming
+          stopRuntime state services
+          tryTake finished >>= equal (Just unit)
+          later <- forkAff $ runPerspectivesWithState (runMonadPerspectivesTransaction actor $ liftAff record) state
+          delay (Milliseconds 50.0)
+          tryTake finished >>= equal Nothing
+          killFiber (error "end of test") later
+
+    test "a failed save is reported, leaves the runtime working, and stopping can be tried again"
+      $ withinTimeout
+      $ withServices \state services finished -> do
+          -- This resource is not in the cache, so it cannot be saved.
+          runPerspectivesWithState (modify _ { entitiesToBeStored = [ Rle $ RoleInstance "def:#lost" ] }) state
+          failed <- try $ stopRuntime state services
+          assert "Stopping must fail" $ isLeft failed
+          void $ runPerspectivesWithState (runMonadPerspectivesTransaction actor $ liftAff $ put unit finished) state
+          tryTake finished >>= equal (Just unit)
+          runPerspectivesWithState (modify _ { entitiesToBeStored = [] }) state
+          stopRuntime state services
+
+actor :: RoleType
+actor = ENR $ EnumeratedRoleType sysUser
+
+withServices :: (AVar PerspectivesState -> Ref RuntimeServices -> AVar Unit -> Aff Unit) -> Aff Unit
+withServices action = runPerspectivesWithoutCouchdb "runtime-lifecycle-harness" do
+  state <- ask
+  liftAff do
+    { transactionWithTiming } <- read state
+    timed <- forkAff $ forkTimedTransactions transactionWithTiming state
+    persistence <- forkAff $ forkDatabasePersistence state
+    services <- liftEffect $ Ref.new { persistence: Just persistence, others: [ timed ] }
+    finished <- empty
+    action state services finished
 
 withinTimeout :: forall a. Aff a -> Aff a
 withinTimeout action = do

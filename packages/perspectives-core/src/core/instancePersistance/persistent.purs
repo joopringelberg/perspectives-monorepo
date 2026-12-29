@@ -50,6 +50,7 @@ module Perspectives.Persistent
   , saveEntiteit
   , saveEntiteit_
   , saveMarkedResources
+  , saveMarkedResourcesOrFail
   , saveMarkedResourcesStrict
   , saveMarkedPublicResources
   , forceSaveRole
@@ -67,8 +68,8 @@ import Prelude
 import Control.Monad.AvarMonadAsk (gets, modify)
 import Control.Monad.Error.Class (try)
 import Control.Monad.Except (catchError, throwError)
-import Data.Array (cons, delete, elemIndex, filter, null)
-import Data.Either (Either(..))
+import Data.Array (catMaybes, cons, delete, elemIndex, filter, head, length, null)
+import Data.Either (Either(..), either)
 import Data.Foldable (for_)
 import Data.Maybe (Maybe(..), isJust, maybe)
 import Data.MediaType (MediaType)
@@ -76,9 +77,11 @@ import Data.Newtype (unwrap)
 import Data.String.Regex (Regex, test)
 import Data.String.Regex.Flags (noFlags)
 import Data.String.Regex.Unsafe (unsafeRegex)
+import Data.Traversable (traverse)
+import Data.Tuple (Tuple(..))
 import Effect.Aff.AVar (AVar, empty, put, read, take)
 import Effect.Aff.Class (liftAff)
-import Effect.Exception (error)
+import Effect.Exception (error, message)
 import Persistence.Attachment (class Attachment)
 import Perspectives.CoreTypes (class Persistent, IntegrityFix(..), IntegrityFixResult(..), MP, MonadPerspectives, ResourceToBeStored(..), addPublicResource, removeInternally, representInternally, resourceToBeStored, retrieveInternally, typeOfInstance)
 import Perspectives.Couchdb (DeleteCouchdbDocument(..))
@@ -316,12 +319,21 @@ saveMarkedResources = gets _.entitiesToBeStored >>= saveResources
 -- | Flush marked resources without hiding failures; this does not quiesce concurrent writers.
 saveMarkedResourcesStrict :: MonadPerspectives Unit
 saveMarkedResourcesStrict = do
-  pending <- gets _.entitiesToBeStored
-  for_ pending saveResource
+  saveMarkedResourcesOrFail
   remaining <- gets _.entitiesToBeStored
   unless (null remaining)
     $ throwError
     $ error "Cannot complete the persistence flush: resources remain marked for saving"
+
+-- | Tries to save every resource that is marked at this moment, then fails if any of them could not be saved.
+saveMarkedResourcesOrFail :: MonadPerspectives Unit
+saveMarkedResourcesOrFail = do
+  results <- gets _.entitiesToBeStored >>= traverse \rs -> try (saveResource rs) <#> either (Just <<< Tuple rs) (const Nothing)
+  let failures = catMaybes results
+  for_ failures \(Tuple rs e) -> warnPersistence ("Could not save resource " <> show rs <> " because: " <> show e)
+  case head failures of
+    Nothing -> pure unit
+    Just (Tuple _ e) -> throwError $ error $ show (length failures) <> " changed items could not be saved: " <> message e
 
 -- | Saves only the marked resources in the public scheme. Peers learn about public resources through
 -- | transactions; these resources should be retrievable by the time such a transaction arrives.

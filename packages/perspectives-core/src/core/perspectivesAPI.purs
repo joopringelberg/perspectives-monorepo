@@ -80,7 +80,7 @@ import Perspectives.Names (expandDefaultNamespaces, getMySystem, getUserIdentifi
 import Perspectives.Parsing.Messages (PerspectivesError(..))
 import Perspectives.Persistence.API (getAttachment, toFile)
 import Perspectives.Persistence.State (getSystemIdentifier)
-import Perspectives.Persistent (getPerspectContext, getPerspectRol, saveMarkedResources)
+import Perspectives.Persistent (getPerspectContext, getPerspectRol, saveMarkedResourcesOrFail)
 import Perspectives.PerspectivesState (getPerspectivesUser, getPublicRolesJustLoaded, getWarnings, resetWarnings, withTransactionPriority)
 import Perspectives.Proxy (createRequestEmitter, retrieveRequestEmitter)
 import Perspectives.Query.QueryTypes (roleInContext2Role)
@@ -1075,7 +1075,7 @@ dispatchOnRequest r@{ request, subject, predicate, object, reactStateSetter, cor
 
     Api.Save -> catchError
       ( do
-          saveMarkedResources
+          saveMarkedResourcesOrFail
           sendResponse (Result corrId []) setter
       )
       \e -> sendResponse (Error corrId (show e)) setter
