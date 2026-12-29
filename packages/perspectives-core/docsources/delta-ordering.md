@@ -316,9 +316,11 @@ Acknowledgement rules of the AMQP consumer (I-10):
 - The STOMP subscription uses `client-individual` acknowledgement. With
   `client`, an acknowledgement is cumulative and would also acknowledge earlier
   messages that are still unsettled.
-- A transaction is acknowledged after `settleIncomingTransaction` returns. From
-  then on the pending store is the durable copy of a blocked or failed
-  transaction. If settling itself throws (the pending record cannot be
+- A transaction is acknowledged after `settleIncomingTransaction` has returned
+  **and its results have been saved** (`acknowledgeWhenDurable`, `makeDurable` in
+  `Perspectives.Persistence.Durability`): when no more messages are waiting, or at
+  the next periodic save. From then on the pending store is the durable copy of a
+  blocked or failed transaction. If settling itself throws (the pending record cannot be
   written), the message is **not** acknowledged: the broker redelivers it after
   the next reconnect. Handling a redelivery is idempotent (deterministic
   pending IDs, `deltaId` duplicate detection).
@@ -334,6 +336,15 @@ Acknowledgement rules of the AMQP consumer (I-10):
   single bad message no longer stops it.
 - An acknowledgement on a dead connection is caught and logged; the broker
   requeues the message and the redelivery is handled idempotently.
+
+Late acknowledgement alone does not survive every crash. While a delta is applied, its
+record and the resource version are written at once, but the changed context or role is
+saved later. After a crash in between, the redelivered delta is a duplicate and its result
+is missing. Storage that groups writes prevents this (`configureGroupedStorage`; the desktop
+application has it): all writes of an outer transaction, including the changed resources,
+become permanent together at its end, and `afterTransaction` holds back messages to peers
+until then. The databases of a browser cannot do this, so there the risk remains while a
+transaction is being executed.
 
 ### 4.2 Processing sequence
 

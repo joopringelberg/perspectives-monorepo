@@ -81,13 +81,14 @@ import Perspectives.Persistence.API (recoverFromRecoveryPoint) as Persistence
 import Perspectives.Persistence.CausalStore (causalDatabaseName)
 import Perspectives.Persistence.CouchdbFunctions (setSecurityDocument)
 import Perspectives.Persistence.DeltaStore (deltaStoreDatabaseName)
+import Perspectives.Persistence.Durability (makeDurable)
 import Perspectives.Persistence.PeerDeliveryStore (peerDeliveryDatabaseName)
 import Perspectives.Persistence.PendingTransactionStore (pendingTransactionDatabaseName)
 import Perspectives.Persistence.QuarantineStore (quarantineDatabaseName)
 import Perspectives.Persistence.ResourceVersionStore (resourceVersionDatabaseName)
 import Perspectives.Persistence.State (getSystemIdentifier, withCouchdbUrl)
 import Perspectives.Persistence.Types (Credential(..), withTransactionOwnership)
-import Perspectives.Persistent (entitiesDatabaseName, invertedQueryDatabaseName, postDatabaseName, saveMarkedResources, saveMarkedResourcesOrFail, saveMarkedResourcesStrict)
+import Perspectives.Persistent (entitiesDatabaseName, invertedQueryDatabaseName, postDatabaseName, saveMarkedResources, saveMarkedResourcesStrict)
 import Perspectives.Persistent.FromViews (getSafeViewOnDatabase)
 import Perspectives.PerspectivesState (addBinding, defaultRuntimeOptions, disableAllLogging, disableTopicLogging, getCurrentLanguage, modelsDatabaseName, newPerspectivesState, pushFrame, pushMessage, pushSystemMessage, removeMessage, resetCaches, restoreFrame, setModelUris, setTopicLogLevel, stompClient, transactionFlag, withTransactionPriority)
 import Perspectives.Proxy (handleClientRequest, receivePDRStatusMessageChannel, pdrStatusMessageChannel, registerPutUserIntegrityChoice) as Proxy
@@ -110,7 +111,7 @@ import Perspectives.Sync.Transaction (UninterpretedTransactionForPeer(..))
 import Perspectives.TransactionQueue (TransactionPriority(..))
 import Perspectives.SystemClocks (forkedSystemClocks)
 import Perspectives.Sync.PendingTransactions (DrainMode(..), drainPendingTransactions, showEscalationNotice)
-import Prelude (Unit, bind, discard, map, not, pure, show, unit, void, when, ($), (+), (-), (<), (<$>), (<<<), (<>), (==), (>), (>=>), (>>=))
+import Prelude (Unit, bind, discard, map, not, pure, show, unit, void, when, ($), (*>), (+), (-), (<), (<$>), (<<<), (<>), (==), (>), (>=>), (>>=))
 import Simple.JSON (read, write) as JSON
 import Unsafe.Coerce (unsafeCoerce)
 
@@ -586,7 +587,8 @@ stopRuntime state servicesRef = do
       when (null settled) do
         { persistence } <- liftEffect $ Ref.read servicesRef
         liftAff $ for_ persistence (killFiber $ error "Stopping the PDR")
-        catchError saveMarkedResourcesStrict \e -> do
+        -- This transaction scope is the last one, so what it saves can be made permanent.
+        catchError (saveMarkedResourcesStrict *> makeDurable) \e -> do
           liftAff do
             restarted <- forkAff $ forkDatabasePersistence state
             liftEffect $ Ref.modify_ _ { persistence = Just restarted } servicesRef
@@ -608,7 +610,7 @@ forkDatabasePersistence state = do
   persist failedBefore = do
     delay (Milliseconds 10000.0)
     -- A save that is cut off would leave its resource locked in the cache.
-    failed <- invincible $ try (runPerspectivesWithState saveMarkedResourcesOrFail state) >>= case _ of
+    failed <- invincible $ try (runPerspectivesWithState makeDurable state) >>= case _ of
       Left e -> do
         logPerspectivesError (Custom $ "Could not complete saving resources without an error: " <> show e)
         runPerspectivesWithState (getCurrentLanguage >>= pushSystemMessage <<< notSavedMessage) state

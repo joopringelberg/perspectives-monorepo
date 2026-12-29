@@ -29,7 +29,7 @@ import Data.Array (difference, filter, filterA, index, intercalate, length, null
 import Data.Either (either)
 import Data.Foldable (foldl, for_)
 import Data.Map as MAP
-import Data.Maybe (Maybe(..), fromJust)
+import Data.Maybe (Maybe(..), fromJust, isNothing)
 import Data.Newtype (over, unwrap)
 import Data.Set as Set
 import Data.Traversable (for)
@@ -65,6 +65,7 @@ import Perspectives.Names (getMySystem)
 import Perspectives.ModelRemoval (removeModelFromLocalDatabase)
 import Perspectives.Persistent (entityExists, saveMarkedPublicResources)
 import Perspectives.Performance (timed)
+import Perspectives.Persistence.Durability (concludeTransaction)
 import Perspectives.PerspectivesState (addBinding, addWarning, clearPublicRolesJustLoaded, getPublicRolesJustLoaded, nextTransactionNumber, pushFrame, restoreFrame, transactionFlag, transactionLevel)
 import Perspectives.Persistence.Types (MonadPouchdb(..), transactionScope, withTransactionOwnership)
 import Perspectives.Query.QueryTypes (Calculation(..))
@@ -81,7 +82,7 @@ import Perspectives.Sync.InvertedQueryResult (InvertedQueryResult(..))
 import Perspectives.Sync.Transaction (Transaction(..), TransactionDestination(..), clearTransactionDeltas, createTransaction)
 import Perspectives.Types.ObjectGetters (contextRootStates, publicUrl_, roleRootStates)
 import Perspectives.Warning (PerspectivesWarning(..))
-import Prelude (Unit, bind, discard, flip, join, not, pure, show, unit, unless, void, when, ($), (&&), (*>), (<$>), (<<<), (<>), (==), (>), (>=>), (>>=), (||), (/=))
+import Prelude (Unit, bind, discard, flip, identity, join, not, pure, show, unit, unless, void, when, ($), (&&), (*>), (<$>), (<*), (<<<), (<>), (==), (>), (>=>), (>>=), (||), (/=))
 import Unsafe.Coerce (unsafeCoerce)
 
 -----------------------------------------------------------
@@ -116,7 +117,8 @@ runMonadPerspectivesTransaction' share authoringRole action = runTransaction fal
 runTransaction :: forall o. Boolean -> Boolean -> RoleType -> MonadPerspectivesTransaction o -> MonadPerspectives o
 runTransaction awaitSettlement share authoringRole action = do
   flag <- transactionFlag
-  withTransactionOwnership flag do
+  isOuter <- isNothing <$> transactionScope
+  withTransactionOwnership flag $ (if isOuter then concluding else identity) do
     transactionNumber <- nextTransactionNumber
     padding <- transactionLevel
     debugState (padding <> "Starting " <> (if share then "" else "non-") <> "sharing transaction " <> show transactionNumber)
@@ -129,6 +131,13 @@ runTransaction awaitSettlement share authoringRole action = do
     debugState (padding <> "Ending transaction " <> show transactionNumber)
     pure result
   where
+  concluding :: MonadPerspectives o -> MonadPerspectives o
+  concluding transaction = do
+    result <- try transaction
+    concluded <- try concludeTransaction
+    -- The transaction itself says best what went wrong.
+    either throwError pure (result <* concluded)
+
   finish frame =
     if awaitSettlement then for_ frame runSettledEntryAwaitingSettlement
     else do

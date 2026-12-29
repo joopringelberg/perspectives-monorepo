@@ -103,6 +103,8 @@ newPerspectivesState uinfo transFlag transactionWithTiming modelToLoad runtimeOp
   , publicRolesJustLoaded: []
   , runtimeOptions
   , entitiesToBeStored: []
+  , effectsAfterTransaction: []
+  , acknowledgements: []
   , missingResource
   , userIntegrityChoice: userIntegrityChoiceAVar
   , currentLanguage

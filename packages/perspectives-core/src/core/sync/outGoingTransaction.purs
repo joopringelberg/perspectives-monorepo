@@ -34,7 +34,7 @@ import Persistence.Attachment (class Attachment)
 import Perspectives.Couchdb.Revision (class Revision)
 import Perspectives.Sync.TransactionForPeer (EncryptedTransactionForPeer)
 import Perspectives.UnschemedIdentifiers (UnschemedResourceIdentifier)
-import Prelude (class Eq, class Ord, class Show, compare, eq)
+import Prelude (class Eq, class Ord, class Show, compare, eq, (<>))
 import Simple.JSON (class ReadForeign, class WriteForeign)
 
 -----------------------------------------------------------
@@ -64,8 +64,9 @@ instance revisionOutgoingTransaction :: Revision OutgoingTransaction where
 instance eqOutgoingTransaction :: Eq OutgoingTransaction where
   eq (OutgoingTransaction t1) (OutgoingTransaction t2) = eq t1 t2
 
+-- | In order of time. Messages with the same transaction for different receivers are not equal.
 instance ordOutgoingTransaction :: Ord OutgoingTransaction where
-  compare (OutgoingTransaction { transaction: t1 }) (OutgoingTransaction { transaction: t2 }) = compare t1 t2
+  compare (OutgoingTransaction t1) (OutgoingTransaction t2) = compare t1.transaction t2.transaction <> compare t1._id t2._id
 
 instance Attachment OutgoingTransaction where
   getAttachments o = Nothing

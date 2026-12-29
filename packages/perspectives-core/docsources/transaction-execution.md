@@ -761,7 +761,8 @@ caller must first stop handing over requests. It then:
 2. enters the queue behind the background work and takes the transaction flag;
 3. asks the scheduler for `once settled` transactions that are not finished. If there are any,
    it lets go of the queue and the flag, waits for them, and starts again at 1;
-4. saves all changed resources with `saveMarkedResourcesStrict`;
+4. saves all changed resources with `saveMarkedResourcesStrict`, makes that permanent and
+   acknowledges the messages of peers that led to it;
 5. ends the background services.
 
 It never releases the queue and the flag after step 4, so no transaction can start any more.

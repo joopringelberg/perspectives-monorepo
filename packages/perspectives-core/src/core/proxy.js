@@ -233,40 +233,7 @@ export function handleClientRequest( pdr, channels, request )
             })(); // The core removeAccount function results in an Effect, hence we apply it to return the (boolean) result.
         break;
       case "runPDR":
-        // runPDR :: UserName -> PouchdbUser RuntimeOptions -> Effect Unit
-        if (pdrStartedIsResolved)
-        {
-          // PDR is already running.
-          channels[corrId2ChannelId(req.channelId)].postMessage({responseType: "WorkerResponse", serviceWorkerMessage: "runPDR", startSuccesful: true });
-          break;
-        }
-        else {
-          try {
-            pdr.runPDR(req.username)(req.pouchdbuser)(req.options)
-              // eslint-disable-next-line no-unexpected-multiline
-              (function (success) // (Boolean -> Effect Unit), the callback.
-              {
-                return function () // This function is the Effect that is returned.
-                {
-                  if (success) {
-                    pdrStartedIsResolved = true;
-                    pdrResolver(true);
-                  }
-                  else {
-                    pdrRejecter(false);
-                  }
-                  channels[corrId2ChannelId(req.channelId)].postMessage({ responseType: "WorkerResponse", serviceWorkerMessage: "runPDR", startSuccesful: success });
-                  return {};
-                };
-              })();
-            break;
-          }
-          catch (e) {
-            // Return the error message to the client.
-            channels[corrId2ChannelId(req.channelId)].postMessage({ serviceWorkerMessage: "runPDR", error: e });
-          }
-
-        }
+        runPDROnce( pdr, req, message => channels[corrId2ChannelId(req.channelId)].postMessage(message) );
         break;
       case "close":
         internalChannelPromise.then( ic => ic.close() );
@@ -317,6 +284,56 @@ export function handleClientRequest( pdr, channels, request )
       };
     // Now call the PDR.
     internalChannelPromise.then( ic => ic.send( req ) );
+  }
+}
+
+// The clients that wait for the PDR to start.
+let waitingForStart = null;
+
+// Several windows can ask for the PDR at the same moment. They must share one: each PDR has its own caches
+// and its own connection to the broker, and does not see what another one changes.
+function runPDROnce( pdr, req, reply )
+{
+  if (pdrStartedIsResolved)
+  {
+    reply({responseType: "WorkerResponse", serviceWorkerMessage: "runPDR", startSuccesful: true });
+    return;
+  }
+  if (waitingForStart)
+  {
+    waitingForStart.push( reply );
+    return;
+  }
+  waitingForStart = [ reply ];
+  function replyToAll( message )
+  {
+    const replies = waitingForStart;
+    waitingForStart = null;
+    replies.forEach( send => send( message ) );
+  }
+  try {
+    // runPDR :: UserName -> PouchdbUser RuntimeOptions -> (Boolean -> Effect Unit) -> Effect Unit
+    pdr.runPDR(req.username)(req.pouchdbuser)(req.options)
+      // eslint-disable-next-line no-unexpected-multiline
+      (function (success) // (Boolean -> Effect Unit), the callback.
+      {
+        return function () // This function is the Effect that is returned.
+        {
+          if (success) {
+            pdrStartedIsResolved = true;
+            pdrResolver(true);
+          }
+          else {
+            pdrRejecter(false);
+          }
+          replyToAll({ responseType: "WorkerResponse", serviceWorkerMessage: "runPDR", startSuccesful: success });
+          return {};
+        };
+      })();
+  }
+  catch (e) {
+    // Return the error message to the clients.
+    replyToAll({ serviceWorkerMessage: "runPDR", error: e });
   }
 }
 

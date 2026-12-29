@@ -41,7 +41,14 @@ function clearOutgoingSends(stompClient)
 
 export function createStompClientImpl ( url )
 {
-  var client = new Stomp.Client({ brokerURL: url});
+  var client = new Stomp.Client(
+    { brokerURL: url
+    // After sleep or a change of network, a connection can be dead without being closed. The heartbeats
+    // reveal that. Then do not wait for a peer that will never answer a request to close, nor for a
+    // connection attempt that gets no answer.
+    , discardWebsocketOnCommFailure: true
+    , connectionTimeout: 15000
+    });
 
   // Disable heartbeating: we don't need it because we acknowledge explicitly.
   // Commented this out because RabbitMQ seems to hang up pretty quick.
@@ -186,6 +193,12 @@ export function connectAndSubscribeImpl (stompClient, params, emitStep, finishSt
       {
         clearOutgoingSends(stompClient);
         emitInternalMessage("noConnection");
+      };
+    stompClient.onWebSocketError = function ()
+      {
+        // After a failed connection attempt, the WebSocket of Node reports an error but does not close.
+        // Without this, there would be no next attempt.
+        stompClient.forceDisconnect();
       };
     stompClient.onUnhandledMessage = function(message)
     {

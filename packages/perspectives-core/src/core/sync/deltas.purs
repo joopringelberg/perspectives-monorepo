@@ -63,6 +63,7 @@ import Perspectives.Parsing.Messages (PerspectivesError(..))
 import Perspectives.Persistence.API (Url, addDocument, addDocument_, tryGetDocument_)
 import Perspectives.Persistence.DeltaStore (extractDeltaInfo, getDeltasForResource, safeKey)
 import Perspectives.Persistence.DeltaStoreTypes (DeltaStoreRecord(..))
+import Perspectives.Persistence.Durability (afterTransaction)
 import Perspectives.Persistence.PeerDeliveryStore (peerDeliveryKnowledge, recordQueuedPeerDeltas, storedDeltaDeliveryId)
 import Perspectives.Persistence.PropertyHistoryStore (storeLocalDeltaWithHistory)
 import Perspectives.Performance (timed)
@@ -201,7 +202,8 @@ sendTransactieToUserUsingAMQPWithDelivery perspectivesUser t@(EncryptedTransacti
         -- Just send the message to the topic that is the addressees PerspectivesUser instance.
         -- Each system will listen to a queue that is bound to that topic upon subscription.
         debugBroker $ "Sending transaction for user " <> unwrap perspectivesUser <> " to AMQP broker with transaction timestamp " <> show timeStamp
-        liftEffect $ sendToTopic stompClient perspectivesUser messageId (writeJSON t)
+        -- A peer must not know of a change that this installation can still lose.
+        afterTransaction $ sendToTopic stompClient perspectivesUser messageId (writeJSON t)
       otherwise -> persist
   else persist
 

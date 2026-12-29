@@ -29,7 +29,7 @@ import Control.Coroutine (Consumer, Producer, await, runProcess, ($$))
 import Control.Monad.Error.Class (try)
 import Control.Monad.Rec.Class (forever)
 import Control.Monad.Trans.Class (lift)
-import Data.Array (length, nub, sort)
+import Data.Array (length, sort)
 import Data.Array as Arr
 import Data.Either (Either(..))
 import Data.List.NonEmpty (head)
@@ -40,6 +40,7 @@ import Data.String (take)
 import Data.Traversable (for, traverse)
 import Effect.Aff.Class (liftAff)
 import Effect.Class (liftEffect)
+import Effect.Uncurried (runEffectFn1)
 import Foreign (ForeignError(..), MultipleErrors)
 import Perspectives.AMQP.Stomp (StructuredMessage, acknowledge, markHandled, messageProducer, sendToTopic)
 import Perspectives.Assignment.Update (setProperty)
@@ -52,6 +53,7 @@ import Perspectives.Logging (debugBroker, traceBroker, warnBroker)
 import Perspectives.ModelDependencies (accountHolder, accountHolderName, accountHolderPassword, accountHolderQueueName, brokerEndpoint, brokerServiceContractInUse, brokerServiceExchange, connectedToAMQPBroker, myBrokers, sysUser)
 import Perspectives.Names (getMySystem, lookupIndexedContext)
 import Perspectives.Persistence.API (cleanupDeletedDocs, deleteDocument, documentsInDatabase, excludeDocs, getDocument_)
+import Perspectives.Persistence.Durability (acknowledgeWhenDurable, makeDurable, outsideTransactions)
 import Perspectives.Performance (ProfileSession, captureSession, countDecrypted, countEncrypted, profile, sessionEnabled, timed, traceTiming)
 import Perspectives.Persistent (postDatabaseName)
 import Perspectives.PerspectivesState (getBrokerService, getCurrentLanguage, getPerspectivesUser, getStompClientFactory, pushMessage, pushSystemMessage, removeMessage, setBrokerService, setStompClient, stompClient, transactionLevel, withTransactionPriority)
@@ -159,13 +161,18 @@ incomingPost = do
                 settled <- try $ settleIncomingTransaction transaction outcome
                 case settled of
                   Left e -> warnBroker $ "Could not store an incoming transaction; it stays unacknowledged: " <> show e
-                  Right _ -> timed "consumer.ack" messageId (acknowledge ack)
+                  Right _ -> timed "consumer.ack" messageId (acknowledgeWhenDurable $ runEffectFn1 ack {})
           case handled of
             Left e -> lift $ warnBroker $ "Could not handle an incoming message; it stays unacknowledged: " <> show e
             Right _ -> pure unit
           lift do
             remainingCount <- markHandled markHandled_
             showPendingIncomingTransactions remainingCount
+            -- Under a continuous stream of messages, the periodic save does this.
+            when (remainingCount == 0)
+              $ try makeDurable >>= case _ of
+                  Left e -> warnBroker $ "The results of incoming messages could not be saved; they stay unacknowledged: " <> show e
+                  Right _ -> pure unit
           -- This transaction may have filled gaps that block stored transactions.
           lift $ timed "incoming.drain-pending" messageId (drainPendingTransactions AfterIncoming)
 
@@ -181,14 +188,14 @@ incomingPost = do
 
   -- | Send all transactions that have accumulated in the post database while we had no connection to the Broker.
   sendOutgoingPost :: MonadPerspectives Unit
-  sendOutgoingPost = do
+  sendOutgoingPost = outsideTransactions do
     postDB <- postDatabaseName
     (waitingTransactions :: Array String) <- documentsInDatabase postDB excludeDocs >>= _.rows >>> map _.id >>> pure
     mstompClient <- stompClient
     case mstompClient of
       -- TODO. Order transactions to increasing timestamps (TransactionForPeer, timeStamp)
       Just stompClient -> do
-        (transactions :: Array OutgoingTransaction) <- sort <<< nub <$> traverse (getDocument_ postDB) waitingTransactions
+        (transactions :: Array OutgoingTransaction) <- sort <$> traverse (getDocument_ postDB) waitingTransactions
         -- We do not delete here; only when we receive the receipt.
         if length transactions > 0 then
           debugBroker $ "Sending " <> show (length transactions) <> " outgoing transactions that were waiting in the post database"

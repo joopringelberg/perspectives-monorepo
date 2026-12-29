@@ -306,6 +306,10 @@ type PerspectivesExtraState =
   -- We treat the entities as Foreign here and force them to be instances of i in Persistent when we store them into the database.
   , entitiesToBeStored :: Array ResourceToBeStored
 
+  -- | See Perspectives.Persistence.Durability.
+  , effectsAfterTransaction :: Array (Effect Unit)
+  , acknowledgements :: Array (Effect Unit)
+
   , missingResource :: AVar IntegrityFix
 
   -- | An AVar used to deliver the end-user's choice when a missing resource is
