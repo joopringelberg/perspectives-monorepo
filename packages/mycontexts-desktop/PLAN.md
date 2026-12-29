@@ -6,13 +6,14 @@ order, this one applies.
 
 ## Milestones
 
-**Current milestone: M3**
+**Current milestone: M4**
 
 - [x] ~~**M1 — The real PDR runs on durable storage, without a window**~~ — reached 2026-12-28;
   `test:m1` passed (29 tests, including 20 forced kills); commit ebb135064
 - [x] ~~**M2 — MyContexts can be installed and used in the desktop app**~~ — reached 2026-12-28;
   `test:m2` passed (9 tests that operate the real app); commit af39f102a
-- [ ] **M3 — Quitting, crashing, sleeping and upgrading are safe**
+- [x] ~~**M3 — Quitting, crashing, sleeping and upgrading are safe**~~ — reached 2026-12-28;
+  `test:m3` passed (7 tests in the real app; sleep is imitated by suspending it); commit be6e034d0
 - [ ] **M4 — Desktop and browser users work together**
 - [ ] **M5 — Automatic backup, and a planned move to another computer**
 - [ ] **M6 — Signed macOS release for pilot users**
@@ -151,13 +152,13 @@ harness and `installation_store.rs`.
   role or context could not be saved.
 
 **Done when** `test:m3` shows that:
-- [ ] quitting directly after a change loses nothing, and nothing is written after
+- [x] quitting directly after a change loses nothing, and nothing is written after
       shutdown reports success;
-- [ ] a failed save or close is shown to the user and not recorded as a clean stop;
-- [ ] a killed PDR process restarts and open windows recover without reinstalling;
-- [ ] a second start cannot open the same installation twice;
-- [ ] the app works after sleep and wake;
-- [ ] an installation made by the previous version opens after an upgrade.
+- [x] a failed save or close is shown to the user and not recorded as a clean stop;
+- [x] a killed PDR process restarts and open windows recover without reinstalling;
+- [x] a second start cannot open the same installation twice;
+- [x] the app works after sleep and wake;
+- [x] an installation made by the previous version opens after an upgrade.
 
 ## M4 — Desktop and browser users work together
 
@@ -317,3 +318,8 @@ These matter, but the desktop milestones do not depend on them.
 | 2026-12-28 | Each window gets a `MessagePort` made by a small bridge, so `perspectives-proxy` needs no desktop channel of its own | Its existing channel for message ports carries requests, subscriptions and files unchanged |
 | 2026-12-28 | Fixed in the PDR: installing an existing account on a second device | After reading the identity document, the PDR did not record how the installation's own roles were made, and stopped. The defect is not specific to the desktop |
 | 2026-12-28 | The installation screen requires both files for a further installation | It silently made new keys for an existing identity when the key file was missing |
+| 2026-12-28 | Stopping the PDR keeps the transaction flag for good after the last save | Nothing can then write any more, whatever is still waiting |
+| 2026-12-28 | After a crash of the PDR the windows reload | All subscriptions are gone; a reload restores them with the code that already exists |
+| 2026-12-28 | A crashed PDR is started again at most three times in five minutes | More often does not help and hides the problem |
+| 2026-12-28 | The PDR compares its clock every minute instead of waiting an hour | A sleeping computer does not count its sleep, so the date could be wrong for an hour after waking |
+| 2026-12-28 | Real sleep is checked by hand | A test cannot put this Mac to sleep and wake it without administrator rights |

@@ -15,7 +15,8 @@ with `node:sqlite`. The path of the Node that builds the app is stored in the ap
 
 ```sh
 pnpm --filter mycontexts-desktop run build:development  # builds everything
-pnpm --filter mycontexts-desktop run test:m2            # builds everything and operates the real app
+pnpm --filter mycontexts-desktop run test:m2            # installing and working, in the real app
+pnpm --filter mycontexts-desktop run test:m3            # quitting, crashing and upgrading, in the real app
 ```
 
 The program is `src-tauri/target/debug/mycontexts-desktop-spike` (or in `CARGO_TARGET_DIR`).
@@ -28,14 +29,28 @@ The program is `src-tauri/target/debug/mycontexts-desktop-spike` (or in `CARGO_T
 - **Windows** are ordinary MyContexts pages. `window/bridge.mjs` gives each of them a
   connection to the PDR and access to the settings. `src-tauri/src/desktop.rs` passes the
   messages on in pieces of at most 1 MiB. A window that closes loses its subscriptions.
+- **Quitting** first lets the windows send what was typed but not sent yet. Then the PDR
+  finishes and saves its work, and only then the app ends. If that fails, or takes longer
+  than 30 seconds, a dialog asks what to do. Closing the last window also quits.
+- **A failed save**, for example on a full disk, shows the same dialog while you work.
+  Nothing is read or written until trying again succeeds.
+- **After a crash of the PDR** the app starts it again and the windows reload. After three
+  times within five minutes it stops trying and shows a message. A crash can cost the
+  changes of the last 10 seconds.
+- **One copy at a time.** Opening the app again shows the existing window. The files `lock`
+  and `show` in the data directory are used for that.
 - **The browser version** uses the same screens. `src/desktopHost.ts` in `mycontexts`
   tells them which of the two they run in.
 - **Not available yet:** the ARC editor, removing an installation, and every item of the
   later milestones.
 
-`test:m2` starts the app with its own data directory and keychain, and opens windows on
-your screen for about two minutes. It needs a logged-in macOS session. Do not build
-MyContexts for the browser at the same time: both builds write to `mycontexts/dist`.
+Both commands build everything first. They start the app with its own data directory and
+keychain and open windows on your screen for a few minutes. They need a logged-in macOS
+session. Run one at a time, and do not build MyContexts for the browser meanwhile: all of
+them write to the same build directories.
+
+`test:m3` starts from `test/fixtures/made-by-m2.tar.xz`, an installation with a synthetic
+account that was made by the version of M2. It imitates sleep by suspending the processes.
 
 ## The PDR host
 
@@ -56,6 +71,10 @@ logging goes to standard error. Clients use the ordinary `perspectives-proxy`.
   by the file. The application keeps them in the Keychain.
 - **Changes** to roles and contexts are written every 10 seconds and when the host is
   stopped, as in the browser. A forced kill can lose the changes since the last write.
+- **Stopping** uses `stopPDR` of the PDR. The file then records that it was closed cleanly;
+  every other ending leaves it marked as not clean.
+- **Versions.** A file of an older version is converted when it is opened (`UPGRADES` in
+  `installation-file.mjs`). A file of a newer version is refused and left as it is.
 
 ```sh
 pnpm --filter mycontexts-desktop run test:m1       # builds everything and runs all M1 tests
