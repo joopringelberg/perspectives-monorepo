@@ -24,6 +24,7 @@ import { Clipboard } from './clipboard';
 import { Where } from './where';
 import { NotificationsDisplayer } from './notifications';
 import Settings from './settingsPanel';
+import { BackupNotice } from './desktopBackup';
 import PendingTransactions from './pendingTransactions';
 import { subscribeToAllNotifications } from './systemNotifications';
 import { MyRoleTypes } from './myRoleTypes';
@@ -57,7 +58,7 @@ interface WWWComponentState {
   showPendingTransactions: boolean;
   showThemeSelector: boolean;
   showRoleMenu: boolean;
-  leftPanelContent: 'about' | 'me' | 'settings' | 'apps' | 'myroles' | false;
+  leftPanelContent: 'about' | 'me' | 'settings' | 'backup' | 'apps' | 'myroles' | false;
   activeSection: Section;
   systemIdentifier: ContextInstanceT;
   systemUser: RoleInstanceT
@@ -519,7 +520,10 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
                   });
                 // console.log("Pushing context state " + e.detail);
                 component.setState(
-                  { openContext: erole, leftPanelContent: false, activeSection: 'what' } );
+                  { openContext: erole
+                  // Contexts are not opened from the panel for backups, but one can open by itself just after the start.
+                  , leftPanelContent: component.state.leftPanelContent === 'backup' ? 'backup' : false
+                  , activeSection: 'what' } );
               }
               break;
             case "Choices":
@@ -545,8 +549,8 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
     const topNavbar = document.querySelector('#top-navbar');
     const bottomNavbar = document.querySelector('#bottom-navbar');
     const mobileTabs = document.querySelector('#mobile-tabs');
-    // Includes the padding of the navbar.
-    const topNavbarHeight = topNavbar ? (topNavbar as HTMLElement).offsetHeight : 40;
+    // Includes the padding of the navbar, and a notice below it.
+    const topNavbarHeight = topNavbar ? (topNavbar.parentElement as HTMLElement).offsetHeight : 40;
     const bottomNavbarHeight = bottomNavbar ? (bottomNavbar as HTMLElement).offsetHeight : 40;
     const mobileTabsHeight = mobileTabs ? (mobileTabs as HTMLElement).offsetHeight : 48;
     const bodyHeight = window.innerHeight;
@@ -829,6 +833,9 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
       case 'settings':
         content = <Settings/>;
         break;
+      case 'backup':
+        content = <Settings tab='backup'/>;
+        break;
       case 'myroles':
         content = <MyRoleTypes externalRoleId={component.state.openContext!} title={component.state.title} currentroletype={component.state.openContextUserType!}/>;
         break;
@@ -1018,6 +1025,7 @@ class WWWComponent extends PerspectivesComponent<WWWComponentProps, WWWComponent
       <InternetConnectivityCheck reportBack={ (isOnline : boolean) => component.state.isOnline !== isOnline ? component.setState({isOnline}) : null}/>
       {component.state.systemIdentifier ? <ConnectedToAMQP roleinstance={ externalRole( component.state.systemIdentifier )} isOnline={component.state.isOnline} /> : null}
     </Navbar>
+    {isDesktop() && <BackupNotice onSetUp={() => component.setState({leftPanelContent: 'backup'})} onResize={() => component.checkScreenSize()}/>}
     </header>);
   }
 

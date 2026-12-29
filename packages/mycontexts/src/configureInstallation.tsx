@@ -11,7 +11,8 @@ import {i18next} from 'perspectives-react';
 import { IdentityFile, IdentityFileUploader, KeyPair, KeyPairFileUploader } from './configurationComponents';
 import { FAQModal } from './faqs';
 import { generateKeyPair, storeIdentityKeys } from './identityKeys';
-import { isDesktop } from './desktopHost';
+import { desktopHost, isDesktop } from './desktopHost';
+import { RestoreBackup } from './desktopBackup';
 
 export interface InstallationData {
   perspectivesUserId: string | null;
@@ -56,6 +57,7 @@ const ConfigureInstallation: FC<{callback: (data: InstallationResult) => void}> 
           <Button variant="primary" onClick={() => setShowInstallPanel(true)}>
             { i18next.t( "conversationDialog_Install", {ns: 'mycontexts'}) }
           </Button>
+          {desktopHost() && <RestoreBackup className="mt-2" />}
         </Container>
       </main>
       <FAQModal show={showFAQPanel} onHide={() => setShowFAQPanel(false)} />

@@ -15,6 +15,7 @@ export async function prepareDesktopStartError(): Promise<void> {
 export const DesktopStartError: FC<{ reason: string }> = ({ reason }) =>
   <Container role="alert" className="mt-4">
     <h2>{i18next.t("desktopStartError_title", { ns: "mycontexts" })}</h2>
+    {reason === "keysMissing" && <p>{i18next.t("desktopStartError_keysMissing", { ns: "mycontexts" })}</p>}
     <p>{i18next.t("desktopStartError_message", { ns: "mycontexts" })}</p>
     <p><code>{reason}</code></p>
   </Container>;
