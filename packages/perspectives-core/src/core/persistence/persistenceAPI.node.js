@@ -21,8 +21,7 @@ import PouchDBMemoryAdapter from "pouchdb-adapter-memory";
 import PouchDBHttpAdapter from "pouchdb-adapter-http";
 import PouchDBMapReduce from "pouchdb-mapreduce";
 import PouchDBReplication from "pouchdb-replication";
-import { createRequire } from "module";
-import { dirname } from "path";
+import { fetch as pouchdbFetch } from "pouchdb-fetch";
 import { ensureDatabaseInfoImpl, withDatabaseInfoCache } from "./databaseInfo.js";
 import { replicateWithoutCheckpoint } from "./checkedReplication.js";
 export { closeDatabaseImpl } from "./closeDatabase.js";
@@ -33,10 +32,6 @@ PouchDB.plugin(PouchDBMemoryAdapter);
 PouchDB.plugin(PouchDBHttpAdapter);
 PouchDB.plugin(PouchDBMapReduce);
 PouchDB.plugin(PouchDBReplication);
-
-const require = createRequire(import.meta.url);
-const pouchdbAdapterHttpDir = dirname(require.resolve("pouchdb-adapter-http"));
-const { fetch: pouchdbFetch } = require(require.resolve("pouchdb-fetch", { paths: [pouchdbAdapterHttpDir] }));
 
 const RETRYABLE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const RETRYABLE_ERROR_CODES = new Set([
