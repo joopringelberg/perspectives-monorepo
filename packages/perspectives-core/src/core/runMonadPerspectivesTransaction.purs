@@ -65,7 +65,7 @@ import Perspectives.Names (getMySystem)
 import Perspectives.ModelRemoval (removeModelFromLocalDatabase)
 import Perspectives.Persistent (entityExists, saveMarkedPublicResources)
 import Perspectives.Performance (timed)
-import Perspectives.Persistence.Durability (concludeTransaction)
+import Perspectives.Persistence.Durability (concludeTransaction, isReadOnly)
 import Perspectives.PerspectivesState (addBinding, addWarning, clearPublicRolesJustLoaded, getPublicRolesJustLoaded, nextTransactionNumber, pushFrame, restoreFrame, transactionFlag, transactionLevel)
 import Perspectives.Persistence.Types (MonadPouchdb(..), transactionScope, withTransactionOwnership)
 import Perspectives.Query.QueryTypes (Calculation(..))
@@ -116,6 +116,8 @@ runMonadPerspectivesTransaction' share authoringRole action = runTransaction fal
 
 runTransaction :: forall o. Boolean -> Boolean -> RoleType -> MonadPerspectivesTransaction o -> MonadPerspectives o
 runTransaction awaitSettlement share authoringRole action = do
+  readOnly <- liftEffect isReadOnly
+  when (readOnly && share) $ throwError $ error "This is a read-only copy: it cannot be changed"
   flag <- transactionFlag
   isOuter <- isNothing <$> transactionScope
   withTransactionOwnership flag $ (if isOuter then concluding else identity) do
@@ -482,19 +484,20 @@ phase2 share authoringRole r = do
 -- | Actions performed on behalf of the own user in the course of state transitions will result in deltas that
 -- | must be synchronised with peers, even when the transaction in which this happens is received from a peer
 -- | and thus is non-sharing.
-runSharing :: forall o. Boolean -> RoleType -> MonadPerspectivesTransaction o -> MonadPerspectivesTransaction o
-runSharing share authoringRole t =
-  if share
+-- | A read-only copy does not act on behalf of the user at all. It can still run non-sharing transactions, for
+-- | example to upgrade its data or to load a model, but their changes do not last.
+runSharing :: forall o. Boolean -> RoleType -> MonadPerspectivesTransaction o -> MonadPerspectivesTransaction Unit
+runSharing share authoringRole t = liftEffect isReadOnly >>= \readOnly ->
+  if readOnly then pure unit
   -- We already share, just execute the action.
-  then t
+  else if share then void t
   -- Run from within a non-sharing transaction. Run an embedded, sharing transaction.
   else do
     padding <- lift transactionLevel
     transactionNumber <- AA.gets (\(Transaction tr) -> tr.transactionNumber)
     lift $ debugState $ padding <> "run sharing transaction from nonsharing transaction " <> show transactionNumber
-    r <- lift $ runEmbeddedIfNecessary shareWithPeers authoringRole t
+    void $ lift $ runEmbeddedIfNecessary shareWithPeers authoringRole t
     lift $ debugState $ padding <> "returning to nonsharing transaction " <> show transactionNumber <> " from sharing transaction."
-    pure r
 
 -- Use the specific StateIdentifier carried by each InvertedQueryResult to create a targeted StateEvaluation.
 -- This allows multiple distinct states of the same resource to be evaluated within a single transaction.

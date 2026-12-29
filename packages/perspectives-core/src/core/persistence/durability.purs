@@ -15,6 +15,7 @@ module Perspectives.Persistence.Durability
   ( acknowledgeWhenDurable
   , afterTransaction
   , concludeTransaction
+  , isReadOnly
   , makeDurable
   , outsideTransactions
   ) where
@@ -38,6 +39,12 @@ foreign import groupsWrites :: Effect Boolean
 
 -- | Makes everything that was written permanent. Does nothing if the storage does not group writes.
 foreign import commit :: Effect Unit
+
+-- | Whether this is an old copy of an installation that may only be consulted. Its user goes on elsewhere or
+-- | will do so after recovery, so a change made here would compete with the changes made there. In this case
+-- | the PDR has no connection with the broker, and refuses requests and transactions that change something
+-- | for others. What it writes for itself, for example an index, is up to the host to discard.
+foreign import isReadOnly :: Effect Boolean
 
 -- | Perform an effect that the outside world can see, such as sending a message, when the changes of the
 -- | current transaction are permanent. Outside a transaction it is performed immediately.

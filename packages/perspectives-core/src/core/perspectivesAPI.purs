@@ -35,7 +35,7 @@ import Control.Monad.Trans.Class (lift)
 import Control.Plus ((<|>))
 import Data.Array (catMaybes, elemIndex, foldM, head, null)
 import Data.Either (Either(..))
-import Data.Foldable (any, for_)
+import Data.Foldable (any, elem, for_)
 import Data.List.Types (NonEmptyList)
 import Data.Maybe (Maybe(..), fromJust, isJust, maybe)
 import Data.Newtype (class Newtype, unwrap)
@@ -74,12 +74,13 @@ import Perspectives.Instances.Me (getAllMyRoleTypes, getMyType, isMe)
 import Perspectives.Instances.ObjectGetters (binding, context, contextType, contextType_, externalRole, getAllFilledRoles, getContextActions, getFilledRoles, getMe, getProperty, roleType, roleType_, siblings)
 import Perspectives.Instances.Values (parsePerspectivesFile)
 import Perspectives.Logging (errorOther)
-import Perspectives.ModelDependencies (actualSharedFileServer, allSettings, fileShareCredentials, identifiableFirstName, identifiableLastName, itemOnClipboardClipboardData, itemsOnClipboard, mySharedFileServices, selectedClipboardItem, sharedFileServices, sysUser, wwwUser)
+import Perspectives.ModelDependencies (actualSharedFileServer, allSettings, fileShareCredentials, identifiableFirstName, identifiableLastName, isOnScreen, itemOnClipboardClipboardData, itemsOnClipboard, lastShownOnScreen, mySharedFileServices, restart, selectedClipboardItem, sharedFileServices, sysUser, wwwUser)
 import Perspectives.ModelGraph (constructModelGraph)
 import Perspectives.Names (expandDefaultNamespaces, getMySystem, getUserIdentifier, lookupIndexedContext)
 import Perspectives.Parsing.Messages (PerspectivesError(..))
 import Perspectives.Persistence.API (getAttachment, toFile)
 import Perspectives.Persistence.State (getSystemIdentifier)
+import Perspectives.Persistence.Durability (isReadOnly)
 import Perspectives.Persistent (getPerspectContext, getPerspectRol, saveMarkedResourcesOrFail)
 import Perspectives.PerspectivesState (getPerspectivesUser, getPublicRolesJustLoaded, getWarnings, resetWarnings, withTransactionPriority)
 import Perspectives.Proxy (createRequestEmitter, retrieveRequestEmitter)
@@ -104,7 +105,7 @@ import Perspectives.TransactionQueue (TransactionPriority(..))
 import Perspectives.TypePersistence.ContextSerialisation (screenForContextAndUser, serialisedTableFormForContextAndUser)
 import Perspectives.TypePersistence.PerspectiveSerialisation (getReadableName, perspectiveForContextAndUser, perspectivesForContextAndUser, settingsPerspective)
 import Perspectives.Types.ObjectGetters (isDatabaseQueryRole, localRoleSpecialisation, lookForRoleType, lookForUnqualifiedRoleType, lookForUnqualifiedViewType, propertiesOfRole, rolesWithPerspectiveOnRoleAndProperty, string2EnumeratedRoleType, string2RoleType)
-import Prelude (Unit, bind, discard, identity, map, negate, pure, show, unit, void, when, ($), (&&), (/=), (<$>), (<<<), (<>), (==), (>=>), (>>=), (*>))
+import Prelude (Unit, bind, discard, identity, map, negate, not, pure, show, unit, void, when, ($), (&&), (||), (/=), (<$>), (<<<), (<>), (==), (>=>), (>>=), (*>))
 import Perspectives.Lsp.Server (handleLspMessage)
 import Simple.JSON (read, readJSON_, unsafeStringify, writeJSON)
 import Unsafe.Coerce (unsafeCoerce)
@@ -170,7 +171,14 @@ handleRequest request@{ corrId, reactStateSetter } = do
       sendResponse (Error corrId ("Request could not be handled, because: " <> (show e))) (mkApiEffect reactStateSetter)
     dispatch = catchError (dispatchOnRequest request) onError
     checkPublicStates = catchError detectPublicStateChanges onError
-  if requestInducesTransaction request.request then
+  readOnly <- liftEffect isReadOnly
+  if readOnly then
+    if not $ requestInducesTransaction request.request || elem request.request [ Api.RetryPendingTransaction, Api.DiscardPendingTransaction ] then dispatch
+    -- MyContexts keeps track of what the user looks at; that is not a change of the user.
+    else if request.request == Api.SetProperty && elem request.predicate [ isOnScreen, lastShownOnScreen, restart ] then
+      sendResponse (Result corrId []) (mkApiEffect reactStateSetter)
+    else sendResponse (Error corrId "This is a read-only copy: it cannot be changed") (mkApiEffect reactStateSetter)
+  else if requestInducesTransaction request.request then
     -- Keep transaction-inducing requests FIFO without blocking the API consumer.
     liftAff $ void $ forkAff $ runMonadPerspectives
       (withTransactionPriority UserTransaction (dispatch *> checkPublicStates))

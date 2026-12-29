@@ -113,6 +113,15 @@ currentLanguage = "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c$External$g
 previousLanguage :: String
 previousLanguage = "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c$External$oezfz7hglm"
 
+isOnScreen :: String
+isOnScreen = "model://perspectives.domains#tiodn6tcyc$rmg5g1jus3$External$r9unsp62y1"
+
+lastShownOnScreen :: String
+lastShownOnScreen = "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c$chuol755yg$rwqvzugh3a"
+
+restart :: String
+restart = "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c$External$f7lead49tt"
+
 onStartUp :: String
 onStartUp = "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c$External$yjnjkuq1fc"
 

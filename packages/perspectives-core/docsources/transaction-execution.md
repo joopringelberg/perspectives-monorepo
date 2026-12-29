@@ -772,3 +772,17 @@ Actions that are scheduled for later (`after`, `every`) are not carried out.
 If saving fails, `stopPDR` reports the reason and the PDR goes on working, so that stopping can
 be tried again. The `Save` request reports such failures too, and the periodic save shows a
 message in the navigation bar until it succeeds.
+
+## A read-only copy
+
+After `configureReadOnly` (in `node.js`; the desktop uses it to open an older backup) the PDR
+shows an installation that must not change:
+
+- `handleRequest` answers every request that changes something with an error. Recording what is
+  on screen gets an empty success instead, because the user interface does that by itself.
+- A sharing transaction throws an error. Non-sharing ones still run, for example to upgrade the
+  data or to load a model. `runSharing` does nothing, so no state is entered or left in them:
+  that would act on behalf of the user.
+- There is no connection to the broker, no backup, and no service that works at set times.
+
+The PDR still writes to its storage. The host has to make sure that nothing of that lasts.

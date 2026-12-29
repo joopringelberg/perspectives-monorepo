@@ -113,6 +113,15 @@ currentLanguage = "model://perspectives.domains#System$PerspectivesSystem$Extern
 previousLanguage :: String
 previousLanguage = "model://perspectives.domains#System$PerspectivesSystem$External$PreviousLanguage"
 
+isOnScreen :: String
+isOnScreen = "model://perspectives.domains#System$ContextWithScreenState$External$IsOnScreen"
+
+lastShownOnScreen :: String
+lastShownOnScreen = "model://perspectives.domains#System$PerspectivesSystem$RecentContexts$LastShownOnScreen"
+
+restart :: String
+restart = "model://perspectives.domains#System$PerspectivesSystem$External$Restart"
+
 onStartUp :: String
 onStartUp = "model://perspectives.domains#System$PerspectivesSystem$External$OnStartup"
 

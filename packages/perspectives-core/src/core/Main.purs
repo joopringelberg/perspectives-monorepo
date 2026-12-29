@@ -81,7 +81,7 @@ import Perspectives.Persistence.API (recoverFromRecoveryPoint) as Persistence
 import Perspectives.Persistence.CausalStore (causalDatabaseName)
 import Perspectives.Persistence.CouchdbFunctions (setSecurityDocument)
 import Perspectives.Persistence.DeltaStore (deltaStoreDatabaseName)
-import Perspectives.Persistence.Durability (makeDurable)
+import Perspectives.Persistence.Durability (isReadOnly, makeDurable)
 import Perspectives.Persistence.PeerDeliveryStore (peerDeliveryDatabaseName)
 import Perspectives.Persistence.PendingTransactionStore (pendingTransactionDatabaseName)
 import Perspectives.Persistence.QuarantineStore (quarantineDatabaseName)
@@ -111,7 +111,7 @@ import Perspectives.Sync.Transaction (UninterpretedTransactionForPeer(..))
 import Perspectives.TransactionQueue (TransactionPriority(..))
 import Perspectives.SystemClocks (forkedSystemClocks)
 import Perspectives.Sync.PendingTransactions (DrainMode(..), drainPendingTransactions, showEscalationNotice)
-import Prelude (Unit, bind, discard, map, not, pure, show, unit, void, when, ($), (*>), (+), (-), (<), (<$>), (<<<), (<>), (==), (>), (>=>), (>>=))
+import Prelude (Unit, bind, discard, map, not, pure, show, unit, unless, void, when, ($), (*>), (+), (-), (<), (<$>), (<<<), (<>), (==), (>), (>=>), (>>=))
 import Simple.JSON (read, write) as JSON
 import Unsafe.Coerce (unsafeCoerce)
 
@@ -239,11 +239,14 @@ runPDR_ usr rawPouchdbUser options callback = do
         )
         state
 
+      readOnly <- liftEffect isReadOnly
+      let forkWritingService service = unless readOnly $ forkService service
+
       remoteBackupUrl <- try $ runPerspectivesWithState getRemoteBackupUrl state
       case remoteBackupUrl of
         Left e -> logPerspectivesError $ Custom $ "Could not determine whether automatic remote backup is enabled: " <> show e
         Right Nothing -> pure unit
-        Right (Just url) -> forkService $ forkRemoteBackups url state
+        Right (Just url) -> forkWritingService $ forkRemoteBackups url state
 
       -- Set up the API.
       forkService $ run state
@@ -256,14 +259,14 @@ runPDR_ usr rawPouchdbUser options callback = do
       --       logPerspectivesError $ Custom $ "API stopped and restarted because of: " <> show e
       -- Trial and error shows us that if we apply the pattern used for setupApi to incomingPost,
       -- The application will not run well.
-      forkService
+      forkWritingService
         $ catchError (runPerspectivesWithState incomingPost state)
             \e -> do
               logPerspectivesError $ Custom $ "Stopped handling incoming post because of: " <> show e
 
       -- Periodically reconsider blocked transactions, so that history requests (§10.6 of
       -- docsources/delta-ordering.md) are sent even when no new post arrives.
-      forkService $ forever do
+      forkWritingService $ forever do
         delay (Milliseconds 600000.0)
         drained <- try $ runPerspectivesWithState (drainPendingTransactions AfterIncoming) state
         case drained of
@@ -271,10 +274,10 @@ runPDR_ usr rawPouchdbUser options callback = do
           Right _ -> pure unit
 
       -- Fork aff to run the system clocks. Should not be started before we have added the private key to state!
-      forkService $ forkedSystemClocks state
+      forkWritingService $ forkedSystemClocks state
 
       -- Compact the entities database 5 seconds after the PDR has started.
-      forkService $ runPerspectivesWithState
+      forkWritingService $ runPerspectivesWithState
         ( do
             mraw :: Maybe Foreign <- liftAff $ idbGet "minimizeDatabasesOnStartup"
             case mraw of
@@ -333,7 +336,9 @@ runPDR_ usr rawPouchdbUser options callback = do
     ( do
         log "Starting the Perspectives API."
         -- The very first request will invoke detectPublicStateChanges.
-        runPerspectivesWithState
+        readOnly <- liftEffect isReadOnly
+        if readOnly then runPerspectivesWithState API.setupApi state
+        else runPerspectivesWithState
           ( do
               -- Set the OnStartup property to false, then to true. This is a hook to model running things on startup.
               void $ runMonadPerspectivesTransaction'

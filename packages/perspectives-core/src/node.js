@@ -4,4 +4,4 @@
 export * from '../output/Main/index.js';
 export { configureNodeKeyValueStore } from './core/idb-keyval.node.js';
 export { configureNodeLocalDatabaseFactory } from './core/persistence/persistenceAPI.node.js';
-export { configureGroupedStorage } from '../output/Perspectives.Persistence.Durability/foreign.js';
+export { configureGroupedStorage, configureReadOnly } from '../output/Perspectives.Persistence.Durability/foreign.js';
