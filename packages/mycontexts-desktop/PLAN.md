@@ -6,7 +6,7 @@ order, this one applies.
 
 ## Milestones
 
-**Current milestone: M4**
+**Current milestone: M5**
 
 - [x] ~~**M1 — The real PDR runs on durable storage, without a window**~~ — reached 2026-12-28;
   `test:m1` passed (29 tests, including 20 forced kills); commit ebb135064
@@ -14,7 +14,8 @@ order, this one applies.
   `test:m2` passed (9 tests that operate the real app); commit af39f102a
 - [x] ~~**M3 — Quitting, crashing, sleeping and upgrading are safe**~~ — reached 2026-12-28;
   `test:m3` passed (7 tests in the real app; sleep is imitated by suspending it); commit be6e034d0
-- [ ] **M4 — Desktop and browser users work together**
+- [x] ~~**M4 — Desktop and browser users work together**~~ — reached 2026-12-29;
+  `test:m4` passed (6 tests with the real app, Chrome and a local RabbitMQ); commit 2efbe6cf1
 - [ ] **M5 — Automatic backup, and a planned move to another computer**
 - [ ] **M6 — Signed macOS release for pilot users**
 - [ ] **M7 — Recovery after losing a computer**
@@ -169,11 +170,11 @@ two browser users do now.
 network loss and sleep, and give each installation its own queue.
 
 **Done when** `test:m4` shows, with a real test broker, that:
-- [ ] a desktop and a browser installation connect through an invitation and see
+- [x] a desktop and a browser installation connect through an invitation and see
       each other's changes in both directions;
-- [ ] changes made while either side is offline arrive after it reconnects, once;
-- [ ] two installations of the same user each receive messages from a peer;
-- [ ] a message that arrives during a crash is not lost.
+- [x] changes made while either side is offline arrive after it reconnects, once;
+- [x] two installations of the same user each receive messages from a peer;
+- [x] a message that arrives during a crash is not lost.
 
 **Not included:** sending file contents to peers. The browser version does not do
 that for private files either.
@@ -214,7 +215,7 @@ real data is allowed.
 
 **Work:** bundle Node and the PDR, with a Node version in which `node:sqlite` is no longer
 experimental, or another SQLite library; sign and notarise; limit the window's permissions
-and content sources; provide updates that make a backup first; add a readable log
+and content sources (the theme now fetches its font from Google); provide updates that make a backup first; add a readable log
 without private data; write a short user guide.
 
 **Done when:**
@@ -303,6 +304,9 @@ These matter, but the desktop milestones do not depend on them.
   after M4; see the [messaging handoff](../perspectives-core/design/mycontexts_messaging_supabase_handoff.md).
 - **Very large transactions**, such as complete client dossiers, and sending file
   contents to peers. Best designed together with the postbox.
+- **Speed of a change that is shared.** With a few open windows and one peer, setting a
+  property took about 1 second in the desktop and 3 seconds in Chrome on the test computer,
+  before and after M4.
 - **Mobile.** M2's proxy channel and key-value interface are meant to be reused. The
   Node process is not: mobile needs its own way to run the PDR.
 
@@ -323,3 +327,9 @@ These matter, but the desktop milestones do not depend on them.
 | 2026-12-28 | A crashed PDR is started again at most three times in five minutes | More often does not help and hides the problem |
 | 2026-12-28 | The PDR compares its clock every minute instead of waiting an hour | A sleeping computer does not count its sleep, so the date could be wrong for an hour after waking |
 | 2026-12-28 | Real sleep is checked by hand | A test cannot put this Mac to sleep and wake it without administrator rights |
+| 2026-12-29 | The installation file makes the writes of a whole PDR transaction permanent at once | The PDR recorded a change of a peer as applied before it saved the result; a crash in between lost that change for good, whatever the broker delivered again |
+| 2026-12-29 | After a failed save a new PDR takes over | The old one remembers changes that are not in the file |
+| 2026-12-29 | Fixed in the PDR: after being offline, a change for several people was sent to only one of them | Waiting messages with the same time were taken for duplicates |
+| 2026-12-29 | Fixed in the PDR: windows that open at the same time share one PDR | Each started its own, with its own memory and its own connection to the queue |
+| 2026-12-29 | Fixed in MyContexts: the browser version starts without internet again | Since M2 it did not when the font of the theme could not be fetched |
+| 2026-12-29 | `test:m4` uses its own network and virtual host instead of the local routing in `/etc/hosts` | It works on every computer with RabbitMQ and leaves other development data alone |
