@@ -1,14 +1,15 @@
 # MyContexts desktop
 
 The order of work and current progress are in the [milestone plan](PLAN.md).
-The next two sections describe the application. The rest of this document
+The first four sections describe the application. The rest of this document
 describes the experiments done before it, all in `diagnostics/`.
 
 ## The development app
 
 On macOS, a debug build is a working MyContexts: install an account, work, quit and
-continue later. It is for synthetic accounts only. Release builds and other platforms
-still show that the desktop version is not available.
+continue later. It is for synthetic accounts only. To give the app to someone else, see
+[the next section](#an-app-to-give-to-someone). Other platforms still show that the
+desktop version is not available.
 
 You need the prerequisites below, a Rust toolchain, and Node 23.6.1 or a later version
 with `node:sqlite`. The path of the Node that builds the app is stored in the app.
@@ -64,6 +65,32 @@ thrown away. `test/test-network.mjs` answers for `perspectives.domains`, `joopri
 and `mycontexts.com`, so no real server is contacted and `/etc/hosts` does not matter. In
 RabbitMQ the test uses its own virtual host; that and its accounts are named or tagged
 `mycontexts-test` and are removed afterwards, or at the next run.
+
+## An app to give to someone
+
+```sh
+pnpm --filter mycontexts-desktop run test:release  # M2 to M5 with the packaged app
+pnpm --filter mycontexts-desktop run make:release  # makes dist/MyContexts-<version>.dmg
+```
+
+The disk image has the app and a [read-me](release/read-me-first.txt) in Dutch and English. It
+needs a Mac with an Apple chip and macOS 13.5 or newer, and nothing else: Node and the PDR are in
+the app. `release/make.mjs` downloads an official build of Node with a fixed version and hash.
+
+- **Not registered with Apple.** That needs a paid developer account. macOS therefore refuses the
+  app until the user allows it in System Settings > Privacy & Security, once for each version.
+  This is meant for a few people who get the file directly, not for publication.
+- **Next to the development app.** It has its own identifier, `domains.perspectives.mycontexts.desktop`,
+  so its data and keys are separate. That identifier must stay the same.
+- **A new version.** Raise `version` in `src-tauri/tauri.conf.json` first. The user replaces the app;
+  the data stays. macOS asks for the Mac password before the new version can read the keys, because
+  without registration each version is another program to the Keychain.
+- **Log.** `~/Library/Logs/domains.perspectives.mycontexts.desktop/MyContexts.log`, or Help > Show Log.
+  It can contain parts of the user's data. A log over 10 MB is put aside at the next start.
+
+During `test:release` the app cannot read this repository or the installed Node, which shows that
+it does not depend on them. The app that is tested is a debug build with the development identifier,
+because a release build cannot be operated by tests.
 
 ## Backups and moving
 

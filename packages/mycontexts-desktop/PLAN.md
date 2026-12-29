@@ -6,7 +6,7 @@ order, this one applies.
 
 ## Milestones
 
-**Current milestone: M6**
+**Current milestone: M7**
 
 - [x] ~~**M1 — The real PDR runs on durable storage, without a window**~~ — reached 2026-12-28;
   `test:m1` passed (29 tests, including 20 forced kills); commit ebb135064
@@ -18,7 +18,8 @@ order, this one applies.
   `test:m4` passed (6 tests with the real app, Chrome and a local RabbitMQ); commit 2efbe6cf1
 - [x] ~~**M5 — Automatic backup, and a planned move to another computer**~~ — reached 2026-12-29;
   `test:m5` passed (13 tests, 8 of them with the real PDR, app, Chrome and RabbitMQ); commit 4883c6e49
-- [ ] **M6 — Signed macOS release for pilot users**
+- [x] ~~**M6 — An app to hand to a co-worker**~~ — reached 2026-12-29;
+  `test:release` passed (30 tests of M2 to M5 with the packaged app); commit eb0be5efb
 - [ ] **M7 — Recovery after losing a computer**
 - [ ] **M8 — Moving an existing browser installation to the desktop**
 - [ ] **M9 — Windows and Linux**
@@ -50,7 +51,7 @@ order, this one applies.
 7. **Report against the milestone**: which "Done when" items hold, which do not,
    and what comes next. Do not present groundwork as a milestone.
 8. **Do not commit unless asked.**
-9. **Use synthetic accounts and data only until M6 is reached.** Never touch a real
+9. **Use synthetic accounts and data only in tests.** Never touch a real
    installation, browser profile or existing test snapshot.
 10. **Keep the browser version working.** Shared behaviour belongs in the shared
     packages; this package contains only what is specific to the desktop.
@@ -209,26 +210,23 @@ move to a new computer.
 **Decided by Joop:** a forgotten passphrase makes a backup unusable. MyContexts has no
 central party that could reset it.
 
-## M6 — Signed macOS release for pilot users
+## M6 — An app to hand to a co-worker
 
-**Result:** pilot users can download, install and update the app. From here on,
-real data is allowed.
+**Result:** Joop gives a file to a co-worker, who installs MyContexts and works with it.
+There is no public release and no Apple Developer account.
 
-**Work:** bundle Node and the PDR, with a Node version in which `node:sqlite` is no longer
-experimental, or another SQLite library; sign and notarise; limit the window's permissions
-and content sources (the theme now fetches its font from Google); provide updates that make a backup first; add a readable log
-without private data; write a short user guide.
+**Work:** put Node and the PDR in the app, with a supported Node version; make a disk image with
+instructions; keep a log that the user can send.
 
 **Done when:**
-- [ ] a downloaded app installs and runs on a Mac without developer tools;
-- [ ] updating from the previous release keeps all data, and a failed update can be
-      undone;
-- [ ] `test:m1` to `test:m5` pass against the packaged app;
-- [ ] a security review has no open serious findings;
-- [ ] storage, backup and connection problems are visible to the user.
+- [x] `test:m2` to `test:m5` pass with the packaged app while it cannot read this repository
+      or the Node of the computer;
+- [x] one command makes a disk image with the app and instructions in Dutch and English;
+- [x] a new version keeps the data (tested in M3; the identifier is fixed);
+- [x] the user can find the log.
 
-**Needed from Joop:** an Apple Developer account and certificate, a place to publish
-releases, and the choice of pilot users.
+**To check by hand:** opening the downloaded app on another Mac, which macOS allows only
+after a confirmation by the user.
 
 ## M7 — Recovery after losing a computer
 
@@ -300,6 +298,10 @@ platform. The shared code should not need changes.
 
 These matter, but the desktop milestones do not depend on them.
 
+- **A public macOS release**: sign and notarise (needs a paid Apple Developer account); updates that
+  make a backup first and can be undone; limited permissions and content sources for the window (the
+  theme fetches its font from Google); a log without private data; licences of all libraries; a
+  security review; a build for Macs with an Intel chip. Before this, no sensitive data.
 - **Postbox with enough capacity for long offline periods** (PGMQ/PostgreSQL instead
   of RabbitMQ). The desktop does not remove the risk of full queues. This can start
   after M4; see the [messaging handoff](../perspectives-core/design/mycontexts_messaging_supabase_handoff.md).
@@ -342,3 +344,5 @@ These matter, but the desktop milestones do not depend on them.
 | 2026-12-29 | Another process copies the installation file | When a process closes a file that SQLite has open, macOS drops the lock that keeps others out |
 | 2026-12-29 | The old installation is retired before the last backup gets its name | A crash in between leaves no usable file, which can be made again; the other order could leave two installations that write |
 | 2026-12-29 | A read-only copy skips the reactions to state changes | They act on behalf of the user. Without this, a backup of an older version could not be upgraded and opened |
+| 2026-12-29 | M6 is now an app for a co-worker; the public release moved to Later | Joop does not plan a public or commercial release yet and has no Apple Developer account |
+| 2026-12-29 | The app that is handed out has its own, permanent identifier | Its data and keys stay apart from those of the development app, and will still be found by a later signed release |
