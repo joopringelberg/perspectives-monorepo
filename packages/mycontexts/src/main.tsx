@@ -2,6 +2,9 @@
 import React from 'react';
 import ReactDOM from 'react-dom';
 import * as ReactDOMClient from 'react-dom/client';
+// This fetches a font. Here a failure is harmless; as a style of App, which is loaded later, it would
+// keep App from loading when there is no network.
+import 'bootswatch/dist/spacelab/bootstrap.min.css';
 import { desktopHost } from './desktopHost';
 
 // Add the axe-core integration in development mode only
