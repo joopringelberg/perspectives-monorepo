@@ -48,7 +48,6 @@ export default class App extends Component<Record<string, never>, AppState>
       };
 
     if (isDesktopWithoutInstallation()) return;
-    window.addEventListener('mycontexts-host-stopped', () => component.setState({ pdrStartupError: true }));
     
     // ONLY listen for update notifications, don't check for updates
     if ('serviceWorker' in navigator) {

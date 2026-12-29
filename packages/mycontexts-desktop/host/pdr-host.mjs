@@ -4,6 +4,8 @@
 // Runs the PDR for one installation and lets clients (windows) talk to it.
 
 import { existsSync } from "node:fs";
+import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import { ChannelOwnership } from "./channel-ownership.mjs";
 import { importIdentity } from "./identity-bundle.mjs";
 import { InstallationFile } from "./installation-file.mjs";
@@ -11,6 +13,8 @@ import { createKeyValues, createWindowKeyValues } from "./key-values.mjs";
 import { createDatabaseFactory } from "./pouch-storage.mjs";
 
 const CHANNEL_WIDTH = 1_000_000;
+// A previous copy of this process can still be saving.
+const IN_USE_LIMIT = 15_000;
 const OWN_CLIENT = "(host)";
 const ACCOUNT_KEY = "perspectivesUserId";
 // Replacing, resetting or removing an installation needs a backup first and is not offered here.
@@ -27,6 +31,7 @@ export class PdrHost {
   #values;
   #identity = { account: undefined, keys: undefined };
   #running = false;
+  #starting;
   #creating = false;
   #ownership = new ChannelOwnership();
   #channels = Object.create(null);
@@ -34,7 +39,8 @@ export class PdrHost {
   #ownIndex;
   #ownRequests = 0;
 
-  // send delivers { type: "message", client, message } and { type: "installed" } to the application.
+  // send delivers { type: "message", client, message }, { type: "installed" } and
+  // { type: "saveFailed", error } to the application.
   constructor(pdr, send) {
     this.#pdr = pdr;
     this.#send = send;
@@ -46,7 +52,7 @@ export class PdrHost {
     if (this.#file) throw new Error("An installation is already open");
     if (!["create", "open", "start"].includes(mode)) throw new Error("Expected mode create, open or start");
     if (identity) await this.#setIdentity(identity);
-    const file = mode === "create" || (mode === "start" && !existsSync(path)) ? InstallationFile.create(path) : InstallationFile.open(path);
+    const file = mode === "create" || (mode === "start" && !existsSync(path)) ? InstallationFile.create(path) : await this.#openFile(path);
     if (file.state !== "complete") {
       if (mode === "open") {
         file.close();
@@ -55,6 +61,7 @@ export class PdrHost {
       file.forgetDatabases();
     }
     this.#file = file;
+    file.onFailure = error => this.#send({ type: "saveFailed", error: error.message });
     const values = createKeyValues(file, this.#identity);
     this.#values = createWindowKeyValues(values);
     this.#databases = createDatabaseFactory(file);
@@ -66,7 +73,17 @@ export class PdrHost {
       }
     });
     this.#ownIndex = this.#ownership.connect(OWN_CLIENT) / CHANNEL_WIDTH;
-    return { state: file.state, account: file.getValue(ACCOUNT_KEY) };
+    return { state: file.state, account: file.getValue(ACCOUNT_KEY), stoppedCleanly: file.stoppedCleanly };
+  }
+
+  async #openFile(path) {
+    for (const start = Date.now(); ; await delay(200)) {
+      try {
+        return InstallationFile.open(path);
+      } catch (error) {
+        if (!error.inUse || Date.now() - start > IN_USE_LIMIT) throw error;
+      }
+    }
   }
 
   async #setIdentity({ userId, keys }) {
@@ -94,7 +111,7 @@ export class PdrHost {
   disconnect(client) {
     const index = this.#ownership.disconnect(client) / CHANNEL_WIDTH;
     // The PDR may still answer earlier requests; those answers have nowhere to go.
-    this.#channels[index] = { postMessage() {} };
+    this.#channels[index] = { postMessage: message => this.#observe(message) };
     // The PDR handles requests in order, so this also ends subscriptions that it has not started yet.
     for (const [corrId, { subject, predicate }] of this.#subscriptions.get(client)) {
       this.#pdr.handleClientRequest(this.#pdr, this.#channels, { data: { proxyRequest: "unsubscribe", request: { subject, predicate, corrId } } });
@@ -104,6 +121,7 @@ export class PdrHost {
 
   status() {
     return {
+      pid: process.pid,
       clients: Object.fromEntries([...this.#subscriptions].map(([client, subscriptions]) => [client, subscriptions.size])),
     };
   }
@@ -116,6 +134,11 @@ export class PdrHost {
   }
 
   #deliver(client, message) {
+    this.#send({ type: "message", client, message: this.#observe(message) });
+  }
+
+  // Follows how far the installation and the PDR are. Returns the message for the client.
+  #observe(message) {
     if (message.serviceWorkerMessage === "createAccount") {
       this.#creating = false;
       if (message.createSuccesful.success) {
@@ -128,8 +151,11 @@ export class PdrHost {
         }
       }
     }
-    if (message.serviceWorkerMessage === "runPDR") this.#running = message.startSuccesful === true;
-    this.#send({ type: "message", client, message });
+    if (message.serviceWorkerMessage === "runPDR") {
+      this.#running ||= message.startSuccesful === true;
+      this.#starting?.resolve();
+    }
+    return message;
   }
 
   async receive(client, message) {
@@ -154,6 +180,7 @@ export class PdrHost {
       if (request === "runPDR") {
         if (this.#file.state !== "complete") throw new Error("The installation is not complete");
         this.#requireAccount(message.username, message.pouchdbuser);
+        if (!this.#running) this.#starting ??= Promise.withResolvers();
       }
     }
     this.#pdr.handleClientRequest(this.#pdr, this.#channels, { data: message });
@@ -181,16 +208,31 @@ export class PdrHost {
     if (name !== this.#identity.account || user?.perspectivesUser !== this.#identity.account) throw new Error("The keys belong to another account");
   }
 
-  // Saves what the PDR still holds in memory and closes the file.
+  // Finishes and saves all accepted work, records that and closes the file. The caller must not hand
+  // over new work meanwhile. After a failure nothing has been closed and stopping can be tried again.
   async stop() {
     if (!this.#file) return;
-    try {
-      if (this.#running) await this.#save();
-      if (this.#file.failure) throw this.#file.failure;
-    } finally {
-      this.#file.close();
-      this.#file = undefined;
+    this.#file.retry();
+    await this.#starting?.promise;
+    if (this.#running) {
+      // This request is handled after all earlier ones; whether it succeeds is for stopPDR to say.
+      await this.#save().catch(() => {});
+      await new Promise((resolve, reject) => {
+        this.#pdr.stopPDR(({ success, reason }) => () => success ? resolve() : reject(new Error(reason)))();
+      });
+      this.#running = false;
     }
+    if (this.#file.failure) throw this.#file.failure;
+    this.#file.markStopped();
+    this.#file.close();
+    this.#file = undefined;
+  }
+
+  // Tries to save after a failure of the file.
+  async retry() {
+    this.#requireOpen();
+    this.#file.retry();
+    if (this.#running) await this.#save();
   }
 
   #save() {

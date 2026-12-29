@@ -9,6 +9,7 @@
     "test:m1": "pnpm --dir ../perspectives-core exec spago build && pnpm --dir ../perspectives-proxy run build && pnpm run build:host && node --no-warnings test/record-models.mjs && node --no-warnings --test --test-reporter=spec test/storage.test.mjs test/frames.test.mjs test/m1.test.mjs",
     "build:development": "pnpm --dir ../perspectives-core exec spago build && pnpm --dir ../perspectives-proxy run build && pnpm --dir ../mycontexts run build:root && pnpm run build:host && pnpm run build:window && tauri build --debug --no-bundle --config '{\"build\":{\"beforeBuildCommand\":\"\"}}'",
     "test:m2": "pnpm run build:development && node --no-warnings test/record-models.mjs && node --no-warnings --test --test-reporter=spec test/m2.test.mjs",
+    "test:m3": "pnpm run build:development && node --no-warnings test/record-models.mjs && cargo test --manifest-path src-tauri/Cargo.toml && node --no-warnings --test --test-reporter=spec test/m3.test.mjs",
     "dev:desktop": "tauri dev",
     "build:desktop": "tauri build --no-bundle",
     "build:diagnostic": "tauri build --debug --bundles app --config src-tauri/tauri.diagnostic.conf.json",

@@ -223,6 +223,11 @@ test("a missing, foreign or damaged installation is refused and left as it was",
     db.exec("DELETE FROM entries WHERE db = (SELECT id FROM databases WHERE name = 'user_models')");
     db.close();
   }, /missing data in user_models/);
+  await refused("newer", copy => {
+    const db = new DatabaseSync(copy);
+    db.exec("PRAGMA user_version = 99");
+    db.close();
+  }, /made by a newer version/);
   await refused("shared", copy => chmod(copy, 0o644), /accessible to other users/);
 
   await symlink(path, `${path}-link`);
@@ -232,7 +237,7 @@ test("a missing, foreign or damaged installation is refused and left as it was",
 test("an installation cannot be opened twice at the same time", async t => {
   const path = await completeInstallation(t);
   const file = InstallationFile.open(path);
-  assert.throws(() => InstallationFile.open(path), /locked/);
+  assert.throws(() => InstallationFile.open(path), /in use by another copy/);
   file.close();
   InstallationFile.open(path).close();
 });

@@ -64,6 +64,7 @@ export async function startApp({ directory, repository }) {
       MYCONTEXTS_TEST_DOWNLOADS: paths.downloads,
       MYCONTEXTS_TEST_NODE_IMPORT: new URL("./fixture-network.mjs", import.meta.url).href,
       MYCONTEXTS_TEST_FIXTURE_PORT: String(repository.port),
+      MYCONTEXTS_TEST_FAULTS: directory,
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -75,6 +76,7 @@ export async function startApp({ directory, repository }) {
   });
   child.stdin.on("error", () => { /* Reported through the exit of the process. */ });
   const waiting = new Map();
+  const questions = [];
   const exited = once(child, "exit").then(([code, signal]) => {
     running.delete(child);
     for (const { reject } of waiting.values()) reject(new Error(`The application ended (${signal ?? code})\n${log.slice(-3000)}`));
@@ -82,7 +84,8 @@ export async function startApp({ directory, repository }) {
     return { code, signal };
   });
   createInterface({ input: child.stdout }).on("line", line => {
-    const { id, value, error } = JSON.parse(line);
+    const { id, value, error, question } = JSON.parse(line);
+    if (question) return void questions.push(question);
     const request = waiting.get(id);
     waiting.delete(id);
     if (error) request?.reject(new Error(error));
@@ -137,6 +140,8 @@ export async function startApp({ directory, repository }) {
       // Uses the connection that MyContexts itself uses in this window.
       pdr: (method, ...parameters) => run(async (name, values) => (await window.pdr)[name](...values), method, parameters),
       close: () => command({ type: "close", window: label }),
+      minimize: () => command({ type: "minimize", window: label }),
+      isMinimized: () => command({ type: "minimized", window: label }),
     };
     return window;
   }
@@ -148,9 +153,22 @@ export async function startApp({ directory, repository }) {
     window: windowClient,
     windows: () => command({ type: "windows" }),
     status: () => command({ type: "status" }),
-    // Quits as the user does; the application stops the PDR first.
-    async quit() {
+    pid: child.pid,
+    kill: () => child.kill("SIGKILL"),
+    // The next question to the user, outside the windows.
+    async question(limit = 40_000) {
+      for (const end = Date.now() + limit; Date.now() < end; await delay(50)) {
+        if (questions.length > 0) return questions.shift();
+      }
+      throw new Error(`No question within ${limit} ms\n${log.slice(-2000)}`);
+    },
+    choose: button => command({ type: "choose", button }),
+    // As the Quit command in the menu. Does not wait until the application has ended.
+    startQuitting() {
       child.stdin.write(`${JSON.stringify({ id: ++nextId, type: "quit" })}\n`);
+    },
+    async quit() {
+      this.startQuitting();
       const result = await Promise.race([exited, delay(45_000, undefined, { ref: false }).then(() => { throw new Error("The application does not quit"); })]);
       if (result.code !== 0) throw new Error(`The application ended with ${result.signal ?? result.code}\n${log.slice(-3000)}`);
     },

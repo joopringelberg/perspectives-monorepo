@@ -6,9 +6,10 @@
 //
 // Received, with an id if a result is wanted: { type: "open", path, mode, identity }, { type: "identity", userId, keys },
 //   { type: "connect" | "disconnect", client }, { type: "message", client, message },
-//   { type: "keyValue", client, operation, key, value }, { type: "status" } and { type: "stop" }.
+//   { type: "keyValue", client, operation, key, value }, { type: "status" }, { type: "retry" } and { type: "stop" }.
+//   After a failed stop the process goes on; a successful one ends it.
 // Sent: { type: "ready" }, { type: "result", id, client, result }, { type: "error", id, client, error },
-//   { type: "message", client, message } and { type: "installed" }.
+//   { type: "message", client, message }, { type: "installed" } and { type: "saveFailed", error }.
 
 import console from "node:console";
 import process from "node:process";
@@ -24,7 +25,10 @@ const host = new PdrHost(pdr, send);
 
 let stopping;
 function stop() {
-  stopping ??= host.stop();
+  stopping ??= host.stop().catch(error => {
+    stopping = undefined;
+    throw error;
+  });
   return stopping;
 }
 
@@ -43,6 +47,7 @@ function perform(command) {
     case "connect": return host.connect(command.client);
     case "disconnect": return host.disconnect(command.client);
     case "message": return host.receive(command.client, command.message);
+    case "retry": return host.retry();
     case "stop": return stop();
     default: throw new Error(`Unknown command ${command.type}`);
   }
@@ -59,7 +64,6 @@ function receive(command) {
     } catch (error) {
       console.error(`Command ${command.type} failed:`, error);
       send({ type: "error", id: command.id, client: command.client, error: error.message });
-      if (command.type === "stop") exit(1);
     }
   });
 }

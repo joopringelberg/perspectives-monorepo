@@ -4,6 +4,8 @@ pub mod binary_transfer;
 #[cfg(target_os = "macos")]
 mod desktop;
 #[cfg(target_os = "macos")]
+mod dialog;
+#[cfg(target_os = "macos")]
 mod frames;
 #[cfg(unix)]
 pub mod installation_store;
@@ -14,6 +16,8 @@ pub mod keychain_vault;
 mod network_probe;
 mod restricted_sidecar;
 mod sidecar_probe;
+#[cfg(target_os = "macos")]
+mod single_copy;
 #[cfg(target_os = "macos")]
 mod test_driver;
 
@@ -44,8 +48,14 @@ pub fn run() {
     builder
     .on_window_event(|window, event| {
       #[cfg(target_os = "macos")]
-      if matches!(event, tauri::WindowEvent::Destroyed) {
-        desktop::window_closed(window.app_handle(), window.label());
+      match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+          if desktop::closing(window.app_handle(), window.label()) {
+            api.prevent_close();
+          }
+        }
+        tauri::WindowEvent::Destroyed => desktop::window_closed(window.app_handle(), window.label()),
+        _ => {}
       }
       if matches!(event, tauri::WindowEvent::Destroyed)
         && matches!(window.label(), "sidecar-a" | "sidecar-b")
@@ -124,8 +134,14 @@ pub fn run() {
     .expect("error while building tauri application")
     .run(|_app, _event| {
       #[cfg(target_os = "macos")]
-      if matches!(_event, tauri::RunEvent::Exit) {
-        desktop::exiting(_app);
+      match _event {
+        tauri::RunEvent::ExitRequested { api, .. } => {
+          if desktop::quit(_app) {
+            api.prevent_exit();
+          }
+        }
+        tauri::RunEvent::Exit => desktop::exiting(_app),
+        _ => {}
       }
     });
 }

@@ -7,7 +7,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { encodeFrame, FrameReader } from "../host/frames.mjs";
 
-const { console, Event, MessageChannel, Uint8Array, window } = globalThis;
+const { console, document, FocusEvent, MessageChannel, setTimeout, Uint8Array, URL, window } = globalThis;
 const PIECE = 1024 * 1024;
 const waiting = new Map();
 let nextId = 0;
@@ -23,10 +23,9 @@ function receive(frame) {
       else early.push(frame.message);
       return;
     case "stopped":
-      for (const { reject } of waiting.values()) reject(new Error("MyContexts has stopped working"));
-      waiting.clear();
-      window.dispatchEvent(new Event("mycontexts-host-stopped"));
-      return;
+      return reload();
+    case "finish":
+      return finish();
     case "result":
     case "error": {
       const request = waiting.get(frame.id);
@@ -36,6 +35,31 @@ function receive(frame) {
       else request.reject(new Error(frame.error));
     }
   }
+}
+
+// The PDR has ended and is started again. All connections and subscriptions are gone, so the page
+// starts again too; it waits until the PDR is ready, or shows why that fails.
+function reload() {
+  const { history, location } = window;
+  const url = new URL(location.href);
+  const shown = history.state?.selectedContext;
+  // A window that was opened for one context can show another one by now.
+  if (shown && url.searchParams.has("opencontext")) url.searchParams.set("opencontext", shown);
+  if (url.href === location.href) location.reload();
+  else location.replace(url);
+}
+
+// The window or the application is about to close.
+async function finish() {
+  // Fields hand over their content when they lose the focus. That takes a moment to arrive here.
+  const field = document.activeElement;
+  let left = false;
+  field?.addEventListener("focusout", () => { left = true; }, { once: true });
+  field?.blur();
+  // A window in the background does not report this by itself.
+  if (!left) field?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  await new Promise(resolve => { setTimeout(resolve, 50); });
+  await send({ type: "finished" });
 }
 
 function connect() {

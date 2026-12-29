@@ -3,11 +3,24 @@
 
 use crate::desktop::{status, test_setting};
 use serde_json::{json, Value};
-use std::io::{stdin, BufRead};
+use std::{
+    io::{stdin, BufRead},
+    sync::{mpsc, Mutex},
+};
 use tauri::{AppHandle, Manager};
 
 fn answer(value: Value) {
     println!("{value}");
+}
+
+static CHOICE: Mutex<Option<mpsc::Sender<usize>>> = Mutex::new(None);
+
+/// Lets the test answer a question to the user: the position of the chosen button.
+pub fn ask(text: &str, buttons: &[&str]) -> usize {
+    let (sender, receiver) = mpsc::channel();
+    *CHOICE.lock().unwrap() = Some(sender);
+    answer(json!({ "question": { "text": text, "buttons": buttons } }));
+    receiver.recv().unwrap_or(1)
 }
 
 pub fn start(app: &AppHandle) {
@@ -38,7 +51,35 @@ fn perform(app: &AppHandle, command: &Value) {
             }
             Err(error) => answer(json!({ "id": id, "error": error })),
         },
-        (Some("quit"), _) => app.exit(0),
+        // As the Quit command in the menu does.
+        (Some("quit"), _) => {
+            // Not from within the event handling of Tauri, which would then wait for itself.
+            use objc2::{class, msg_send, runtime::AnyObject, sel};
+            unsafe {
+                let application: *mut AnyObject =
+                    msg_send![class!(NSApplication), sharedApplication];
+                let none: *mut AnyObject = std::ptr::null_mut();
+                let _: () = msg_send![
+                    application,
+                    performSelectorOnMainThread: sel!(terminate:),
+                    withObject: none,
+                    waitUntilDone: false
+                ];
+            }
+        }
+        (Some("choose"), _) => {
+            let sender = CHOICE.lock().unwrap().take();
+            let button = command["button"].as_u64().unwrap_or_default() as usize;
+            let sent = sender.is_some_and(|sender| sender.send(button).is_ok());
+            answer(json!({ "id": id, "value": sent }));
+        }
+        (Some("minimize"), Some(window)) => {
+            let error = window.minimize().err().map(|error| error.to_string());
+            answer(json!({ "id": id, "error": error }));
+        }
+        (Some("minimized"), Some(window)) => {
+            answer(json!({ "id": id, "value": window.is_minimized().ok() }));
+        }
         (Some("close"), Some(window)) => {
             let error = window.close().err().map(|error| error.to_string());
             answer(json!({ "id": id, "error": error }));

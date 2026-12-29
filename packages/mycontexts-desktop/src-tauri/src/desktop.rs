@@ -1,21 +1,30 @@
 //! The desktop application: starts the PDR host and connects its windows to it.
 
 use crate::{
+    dialog::{ask, local, Question},
     frames::{read_frame, Assembler, Frame},
     keychain_vault::KeychainVault,
+    single_copy::SingleCopy,
 };
+use objc2::{
+    ffi::class_addMethod,
+    msg_send,
+    runtime::{AnyClass, AnyObject, Imp, Sel},
+    sel, MainThreadMarker,
+};
+use objc2_app_kit::{NSApplication, NSApplicationTerminateReply};
 use security_framework::os::macos::keychain::SecKeychain;
 use serde_json::value::RawValue;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs,
     io::Write,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
-        atomic::{AtomicU64, Ordering},
-        mpsc, Arc, Condvar, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc, Arc, Condvar, Mutex, OnceLock,
     },
     thread,
     time::{Duration, Instant},
@@ -32,7 +41,13 @@ const INSTALLATION: &str = "installation.mycontexts";
 /// Its presence means that an installation was completed here, so that a missing file is an error.
 const INSTALLED: &str = "installed";
 const PIECE: usize = 1024 * 1024;
+/// After this time the user decides whether to go on waiting.
 const STOP_LIMIT: Duration = Duration::from_secs(30);
+/// A window that does not answer cannot keep the application open.
+const FINISH_LIMIT: Duration = Duration::from_secs(3);
+/// More failures than this within the period are not solved by starting the PDR again.
+const RESTARTS: usize = 3;
+const RESTART_PERIOD: Duration = Duration::from_secs(300);
 const STOPPED: &str = "MyContexts has stopped working";
 
 type Answer = Result<Box<RawValue>, String>;
@@ -43,6 +58,12 @@ struct Window {
     assembler: Assembler,
 }
 
+struct Launch {
+    node: PathBuf,
+    script: PathBuf,
+    arguments: Vec<String>,
+}
+
 enum Phase {
     Starting,
     Ready,
@@ -51,36 +72,51 @@ enum Phase {
 
 pub struct Desktop {
     directory: PathBuf,
+    launch: Launch,
+    copy: SingleCopy,
     keychain: Mutex<KeychainVault>,
     phase: Mutex<Phase>,
     phase_changed: Condvar,
     child: Mutex<Option<Child>>,
     // Never locked while holding another lock, because writing can take as long as the PDR is busy.
+    // Only start() does, when nobody can write yet.
     input: Mutex<Option<ChildStdin>>,
     windows: Mutex<HashMap<String, Window>>,
+    /// The clients that have been asked to send what they still have.
+    finishing: Mutex<Vec<String>>,
+    finished: Condvar,
+    failures: Mutex<VecDeque<Instant>>,
+    stopping: AtomicBool,
+    /// Everything has been saved, or the user chose not to wait for that.
+    may_exit: AtomicBool,
+    /// macOS waits for an answer before it ends the application.
+    system_waits: AtomicBool,
     // Questions of this application. Their ids are texts; those of windows are numbers.
     waiting: Mutex<HashMap<String, mpsc::Sender<Answer>>>,
     next: AtomicU64,
 }
 
 impl Desktop {
-    fn new(directory: PathBuf, keychain: KeychainVault) -> Self {
+    fn new(directory: PathBuf, launch: Launch, copy: SingleCopy, keychain: KeychainVault) -> Self {
         Self {
             directory,
+            launch,
+            copy,
             keychain: Mutex::new(keychain),
             phase: Mutex::new(Phase::Starting),
             phase_changed: Condvar::new(),
             child: Mutex::new(None),
             input: Mutex::new(None),
             windows: Mutex::new(HashMap::new()),
+            finishing: Mutex::new(Vec::new()),
+            finished: Condvar::new(),
+            failures: Mutex::new(VecDeque::new()),
+            stopping: AtomicBool::new(false),
+            may_exit: AtomicBool::new(false),
+            system_waits: AtomicBool::new(false),
             waiting: Mutex::new(HashMap::new()),
             next: AtomicU64::new(1),
         }
-    }
-
-    fn set_phase(&self, phase: Phase) {
-        *self.phase.lock().unwrap() = phase;
-        self.phase_changed.notify_all();
     }
 
     fn wait_until_ready(&self) -> Result<(), String> {
@@ -108,6 +144,12 @@ impl Desktop {
 
     /// Asks the PDR host something. Must not be used by the thread that reads its answers.
     fn request(&self, frame: Frame) -> Answer {
+        self.question(frame)?
+            .recv()
+            .unwrap_or_else(|_| Err(STOPPED.into()))
+    }
+
+    fn question(&self, frame: Frame) -> Result<mpsc::Receiver<Answer>, String> {
         let id = self.next.fetch_add(1, Ordering::Relaxed).to_string();
         let (sender, receiver) = mpsc::channel();
         self.waiting.lock().unwrap().insert(id.clone(), sender);
@@ -115,19 +157,46 @@ impl Desktop {
             self.waiting.lock().unwrap().remove(&id);
             return Err(error);
         }
-        receiver.recv().unwrap_or_else(|_| Err(STOPPED.into()))
+        Ok(receiver)
     }
 
-    fn start(
-        self: &Arc<Self>,
-        node: &Path,
-        script: &Path,
-        arguments: &[String],
-    ) -> Result<(), String> {
-        let mut child = Command::new(node)
+    /// Starts the PDR and opens the installation. Windows wait for this.
+    fn start(self: &Arc<Self>) {
+        loop {
+            let reader = self.start_process();
+            let result = reader
+                .as_ref()
+                .map_err(String::clone)
+                .and_then(|_| self.open());
+            let mut phase = self.phase.lock().unwrap();
+            // ended() removes the input before it looks at the phase, so a failure is not missed.
+            let running = self.input.lock().unwrap().is_some();
+            *phase = match result {
+                Ok(()) if running => Phase::Ready,
+                Err(error) if !error.starts_with(STOPPED) => Phase::Failed(error),
+                _ if self.may_restart() => {
+                    drop(phase);
+                    self.kill();
+                    // Otherwise it could still disconnect the next process.
+                    let _ = reader.map(thread::JoinHandle::join);
+                    continue;
+                }
+                _ => Phase::Failed(STOPPED.into()),
+            };
+            return self.phase_changed.notify_all();
+        }
+    }
+
+    fn may_restart(&self) -> bool {
+        !self.stopping.load(Ordering::SeqCst)
+            && may_restart(&mut self.failures.lock().unwrap(), Instant::now())
+    }
+
+    fn start_process(self: &Arc<Self>) -> Result<thread::JoinHandle<()>, String> {
+        let mut child = Command::new(&self.launch.node)
             .arg("--no-warnings")
-            .args(arguments)
-            .arg(script)
+            .args(&self.launch.arguments)
+            .arg(&self.launch.script)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -137,7 +206,7 @@ impl Desktop {
         *self.input.lock().unwrap() = child.stdin.take();
         *self.child.lock().unwrap() = Some(child);
         let desktop = self.clone();
-        thread::spawn(move || {
+        Ok(thread::spawn(move || {
             loop {
                 match read_frame(&mut output) {
                     Ok(Some(frame)) => desktop.handle(frame),
@@ -149,8 +218,7 @@ impl Desktop {
                 }
             }
             desktop.ended();
-        });
-        self.open()
+        }))
     }
 
     fn open(&self) -> Result<(), String> {
@@ -166,6 +234,9 @@ impl Desktop {
         )?;
         let opened: serde_json::Value =
             serde_json::from_str(answer.get()).map_err(|error| error.to_string())?;
+        if opened["stoppedCleanly"] == false {
+            eprintln!("The PDR did not stop cleanly the last time");
+        }
         if opened["state"] == "complete" {
             let account = opened["account"]
                 .as_str()
@@ -213,7 +284,7 @@ impl Desktop {
         }
     }
 
-    fn handle(&self, frame: Frame) {
+    fn handle(self: &Arc<Self>, frame: Frame) {
         let kind = frame.text("type");
         if let (Some("result" | "error"), Some(id)) = (kind.as_deref(), frame.text("id")) {
             if let Some(sender) = self.waiting.lock().unwrap().remove(&id) {
@@ -229,6 +300,41 @@ impl Desktop {
             if let Err(error) = fs::write(self.directory.join(INSTALLED), "") {
                 eprintln!("Could not record the installation: {error}");
             }
+        } else if kind.as_deref() == Some("saveFailed") {
+            let desktop = self.clone();
+            let reason = frame.text("error").unwrap_or_default();
+            thread::spawn(move || desktop.save_failed(reason));
+        }
+    }
+
+    /// The PDR cannot use the installation file. Lets the user solve that.
+    fn save_failed(&self, mut reason: String) {
+        // While stopping, stop() asks this question.
+        while !self.stopping.load(Ordering::SeqCst) {
+            if !ask(&not_saved(&reason)) {
+                return self.end_now();
+            }
+            match self.request(Frame::new("retry")) {
+                Ok(_) => return,
+                Err(error) => reason = error,
+            }
+        }
+    }
+
+    /// The user chose to lose what is not saved.
+    fn end_now(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        self.may_exit.store(true, Ordering::SeqCst);
+        self.kill();
+        if let Some(app) = APP.get() {
+            app.exit(1);
+        }
+    }
+
+    fn kill(&self) {
+        if let Some(mut child) = self.child.lock().unwrap().take() {
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 
@@ -245,24 +351,72 @@ impl Desktop {
         }
     }
 
-    fn ended(&self) {
+    /// The PDR process is gone. Unless that is on purpose, starts it again and lets the windows reconnect.
+    fn ended(self: &Arc<Self>) {
         *self.input.lock().unwrap() = None;
         self.waiting.lock().unwrap().clear();
-        let mut phase = self.phase.lock().unwrap();
-        if matches!(*phase, Phase::Ready) {
-            *phase = Phase::Failed(STOPPED.into());
+        if self.stopping.load(Ordering::SeqCst) {
+            return;
         }
+        let mut phase = self.phase.lock().unwrap();
+        // While it is starting, start() deals with it.
+        if !matches!(*phase, Phase::Ready) {
+            return;
+        }
+        let again = self.may_restart();
+        *phase = if again {
+            Phase::Starting
+        } else {
+            Phase::Failed(STOPPED.into())
+        };
         drop(phase);
-        let channels: Vec<_> = self
+        self.kill();
+        let windows = std::mem::take(&mut *self.windows.lock().unwrap());
+        if again {
+            eprintln!("The PDR ended unexpectedly and is started again");
+            let desktop = self.clone();
+            thread::spawn(move || desktop.start());
+        }
+        for window in windows.values() {
+            send_in_pieces(&window.channel, &Frame::new("stopped"));
+        }
+    }
+
+    /// Lets windows send what the user has entered but what has not been sent yet.
+    fn finish(&self, label: Option<&str>) {
+        let asked: Vec<_> = self
             .windows
             .lock()
             .unwrap()
-            .values()
-            .map(|window| window.channel.clone())
+            .iter()
+            .filter(|(name, _)| label.is_none_or(|label| label == name.as_str()))
+            .map(|(_, window)| (window.client.clone(), window.channel.clone()))
             .collect();
-        for channel in channels {
-            send_in_pieces(&channel, &Frame::new("stopped"));
+        self.finishing
+            .lock()
+            .unwrap()
+            .extend(asked.iter().map(|(client, _)| client.clone()));
+        for (_, channel) in &asked {
+            send_in_pieces(channel, &Frame::new("finish"));
         }
+        let busy =
+            |waiting: &mut Vec<String>| asked.iter().any(|(client, _)| waiting.contains(client));
+        let (mut waiting, result) = self
+            .finished
+            .wait_timeout_while(self.finishing.lock().unwrap(), FINISH_LIMIT, busy)
+            .unwrap();
+        if result.timed_out() {
+            eprintln!("A window did not finish in time");
+        }
+        waiting.retain(|client| asked.iter().all(|(other, _)| other != client));
+    }
+
+    fn has_finished(&self, client: &str) {
+        self.finishing
+            .lock()
+            .unwrap()
+            .retain(|other| other != client);
+        self.finished.notify_all();
     }
 
     fn connect(&self, label: &str, channel: Channel<InvokeResponseBody>) -> Result<(), String> {
@@ -285,6 +439,7 @@ impl Desktop {
     fn disconnect(&self, label: &str) {
         let window = self.windows.lock().unwrap().remove(label);
         if let Some(window) = window {
+            self.has_finished(&window.client);
             let command = Frame::new("disconnect").with("client", &window.client);
             if let Err(error) = self.write(command) {
                 eprintln!("Could not disconnect a window: {error}");
@@ -316,37 +471,94 @@ impl Desktop {
                     };
                     self.deliver(&client, &answer.with("id", &frame.number("id")));
                 }
+                Some("finished") => self.has_finished(&client),
                 _ => return Err("Windows cannot send this message".into()),
             }
         }
         Ok(())
     }
 
-    /// Lets the PDR save its data and ends it.
+    /// Lets the PDR finish and save its work and ends it. Goes on until that has succeeded or the user
+    /// chooses to quit anyway.
     fn stop(&self) {
-        let Some(mut child) = self.child.lock().unwrap().take() else {
-            return;
-        };
-        if self.input.lock().unwrap().is_some() {
-            if let Err(error) = self.write(Frame::new("stop")) {
-                eprintln!("{error}");
-            }
-        }
-        let start = Instant::now();
-        while start.elapsed() < STOP_LIMIT {
-            match child.try_wait() {
-                Ok(Some(status)) if status.success() => return,
-                Ok(Some(status)) => return eprintln!("The PDR did not stop cleanly: {status}"),
-                Ok(None) => thread::sleep(Duration::from_millis(20)),
-                Err(error) => {
-                    eprintln!("Could not wait for the PDR: {error}");
-                    break;
+        // The PDR may be starting again after a failure.
+        let _ = self.wait_until_ready();
+        self.stopping.store(true, Ordering::SeqCst);
+        while let Ok(answer) = self.question(Frame::new("stop")) {
+            let question = loop {
+                match answer.recv_timeout(STOP_LIMIT) {
+                    Ok(Ok(_)) => return self.wait_for_end(),
+                    Ok(Err(reason)) => break not_saved(&reason),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if !ask(&still_busy()) {
+                            return self.kill();
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        eprintln!("The PDR ended before it had saved everything");
+                        return self.kill();
+                    }
                 }
+            };
+            if !ask(&question) {
+                return self.kill();
             }
         }
-        eprintln!("The PDR did not stop in time and is ended");
-        let _ = child.kill();
-        let _ = child.wait();
+        self.kill();
+    }
+
+    fn wait_for_end(&self) {
+        let start = Instant::now();
+        while start.elapsed() < FINISH_LIMIT {
+            match self.child.lock().unwrap().as_mut().map(Child::try_wait) {
+                Some(Ok(None)) => {}
+                _ => break,
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        self.kill();
+    }
+}
+
+fn may_restart(failures: &mut VecDeque<Instant>, now: Instant) -> bool {
+    failures.retain(|failure| now.duration_since(*failure) < RESTART_PERIOD);
+    failures.push_back(now);
+    failures.len() <= RESTARTS
+}
+
+fn not_saved(reason: &str) -> Question {
+    let text = local(
+        "Check whether there is room on the disk and try again. If you quit anyway, your latest changes are lost.",
+        "Kijk of er ruimte is op de schijf en probeer het opnieuw. Als u toch stopt, gaan uw laatste wijzigingen verloren.",
+    );
+    Question {
+        title: local(
+            "MyContexts cannot save your changes",
+            "MyContexts kan uw wijzigingen niet opslaan",
+        ),
+        text: format!("{text}\n\n{reason}"),
+        buttons: [
+            local("Try Again", "Probeer opnieuw"),
+            local("Quit Anyway", "Stop toch"),
+        ],
+    }
+}
+
+fn still_busy() -> Question {
+    Question {
+        title: local(
+            "MyContexts is still saving your changes",
+            "MyContexts is nog bezig uw wijzigingen op te slaan",
+        ),
+        text: local(
+            "If you quit now, your latest changes can be lost.",
+            "Als u nu stopt, kunnen uw laatste wijzigingen verloren gaan.",
+        )
+        .into(),
+        buttons: [
+            local("Keep Waiting", "Wacht nog even"),
+            local("Quit Anyway", "Stop toch"),
+        ],
     }
 }
 
@@ -408,6 +620,8 @@ fn open_keychain() -> Result<SecKeychain, Box<dyn std::error::Error>> {
     let Some(path) = test_setting("KEYCHAIN") else {
         return Ok(SecKeychain::default()?);
     };
+    // A test must fail instead of asking the user for a password that only the test knows.
+    std::mem::forget(SecKeychain::disable_user_interaction()?);
     if !Path::new(&path).exists() {
         return Ok(CreateOptions::new().password(TEST_PASSWORD).create(&path)?);
     }
@@ -415,6 +629,8 @@ fn open_keychain() -> Result<SecKeychain, Box<dyn std::error::Error>> {
     keychain.unlock(Some(TEST_PASSWORD))?;
     Ok(keychain)
 }
+
+static APP: OnceLock<AppHandle> = OnceLock::new();
 
 pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let directory = match test_setting("DIRECTORY") {
@@ -427,24 +643,27 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .create(&directory)?;
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
 
+    let Some(copy) = SingleCopy::claim(&directory)? else {
+        std::process::exit(0);
+    };
+    let shown = app.clone();
+    copy.listen(move || show(&shown))?;
+
     let vault = KeychainVault::for_service(open_keychain()?, IDENTIFIER);
-    let desktop = Arc::new(Desktop::new(directory, vault));
-    app.manage(desktop.clone());
     let arguments = match test_setting("NODE_IMPORT") {
         Some(module) => vec!["--import".to_string(), module],
         None => vec![],
     };
-    thread::spawn(move || {
-        let started = desktop.start(
-            Path::new(env!("MYCONTEXTS_NODE")),
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist/host/pdr-host.mjs"),
-            &arguments,
-        );
-        desktop.set_phase(match started {
-            Ok(()) => Phase::Ready,
-            Err(error) => Phase::Failed(error),
-        });
-    });
+    let launch = Launch {
+        node: env!("MYCONTEXTS_NODE").into(),
+        script: Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist/host/pdr-host.mjs"),
+        arguments,
+    };
+    let desktop = Arc::new(Desktop::new(directory, launch, copy, vault));
+    app.manage(desktop.clone());
+    let _ = APP.set(app.clone());
+    decide_on_termination()?;
+    thread::spawn(move || desktop.start());
 
     let menu = Menu::default(app)?;
     for item in menu.items()? {
@@ -558,9 +777,122 @@ pub fn window_closed(app: &AppHandle, label: &str) {
     }
 }
 
+/// Lets a window send its last changes before it closes. Returns whether that is still going on.
+pub fn closing(app: &AppHandle, label: &str) -> bool {
+    let Some(desktop) = app.try_state::<Arc<Desktop>>() else {
+        return false;
+    };
+    let (desktop, app, label) = (desktop.inner().clone(), app.clone(), label.to_owned());
+    thread::spawn(move || {
+        desktop.finish(Some(&label));
+        if let Some(window) = app.get_webview_window(&label) {
+            if let Err(error) = window.destroy() {
+                eprintln!("Could not close a window: {error}");
+            }
+        }
+    });
+    true
+}
+
+/// Saves everything and then ends the application. Returns whether that is still going on.
+pub fn quit(app: &AppHandle) -> bool {
+    let Some(desktop) = app.try_state::<Arc<Desktop>>() else {
+        return false;
+    };
+    if desktop.may_exit.load(Ordering::SeqCst) {
+        return false;
+    }
+    static QUITTING: AtomicBool = AtomicBool::new(false);
+    if QUITTING.swap(true, Ordering::SeqCst) {
+        return true;
+    }
+    let (desktop, app) = (desktop.inner().clone(), app.clone());
+    thread::spawn(move || {
+        desktop.finish(None);
+        desktop.copy.stop_listening();
+        desktop.stop();
+        desktop.may_exit.store(true, Ordering::SeqCst);
+        if desktop.system_waits.load(Ordering::SeqCst) {
+            let _ = app.run_on_main_thread(|| {
+                if let Some(thread) = MainThreadMarker::new() {
+                    NSApplication::sharedApplication(thread)
+                        .replyToApplicationShouldTerminate(true);
+                }
+            });
+        } else {
+            app.exit(0);
+        }
+    });
+    true
+}
+
+/// The last moment; there is only something to do if macOS ended the application without asking.
 pub fn exiting(app: &AppHandle) {
     if let Some(desktop) = app.try_state::<Arc<Desktop>>() {
-        desktop.stop();
+        if !desktop.may_exit.swap(true, Ordering::SeqCst) {
+            desktop.stop();
+        }
+    }
+}
+
+/// Quitting from the menu or the Dock, and logging out, do not go through Tauri. This adds the method
+/// with which macOS asks an application whether it can end.
+fn decide_on_termination() -> Result<(), String> {
+    type Method =
+        extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> NSApplicationTerminateReply;
+    extern "C-unwind" fn should_terminate(
+        _delegate: &AnyObject,
+        _method: Sel,
+        _application: *mut AnyObject,
+    ) -> NSApplicationTerminateReply {
+        let Some(app) = APP.get() else {
+            return NSApplicationTerminateReply::TerminateNow;
+        };
+        if let Some(desktop) = app.try_state::<Arc<Desktop>>() {
+            desktop.system_waits.store(true, Ordering::SeqCst);
+        }
+        if quit(app) {
+            NSApplicationTerminateReply::TerminateLater
+        } else {
+            NSApplicationTerminateReply::TerminateNow
+        }
+    }
+    let thread = MainThreadMarker::new().ok_or("Not on the main thread")?;
+    let delegate = NSApplication::sharedApplication(thread)
+        .delegate()
+        .ok_or("The application has no delegate")?;
+    let added = unsafe {
+        let class: *const AnyClass = msg_send![&*delegate, class];
+        class_addMethod(
+            class.cast_mut(),
+            sel!(applicationShouldTerminate:),
+            std::mem::transmute::<Method, Imp>(should_terminate),
+            c"Q@:@".as_ptr(),
+        )
+    };
+    if added.as_bool() {
+        Ok(())
+    } else {
+        Err("Quitting cannot be controlled".into())
+    }
+}
+
+/// Brings the running application to the front.
+fn show(app: &AppHandle) {
+    let windows = app.webview_windows();
+    let window = windows
+        .values()
+        .find(|window| window.is_focused().unwrap_or(false))
+        .or_else(|| windows.get("main"))
+        .or_else(|| windows.values().next());
+    if let Some(window) = window {
+        let shown = window
+            .unminimize()
+            .and_then(|_| window.show())
+            .and_then(|_| window.set_focus());
+        if let Err(error) = shown {
+            eprintln!("Could not show a window: {error}");
+        }
     }
 }
 
@@ -579,6 +911,16 @@ mod tests {
             unused_path(directory.path(), name),
             directory.path().join("report (1).pdf")
         );
+    }
+
+    #[test]
+    fn a_pdr_that_keeps_failing_is_not_started_again() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut failures = VecDeque::new();
+        let restarts = [0, 10, 20, 30, 40].map(|time| may_restart(&mut failures, at(time)));
+        assert_eq!(restarts, [true, true, true, false, false]);
+        assert!(may_restart(&mut failures, at(341)));
     }
 
     #[test]

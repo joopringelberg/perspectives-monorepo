@@ -11,14 +11,19 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 
 const APPLICATION_ID = 0x4d594358; // "MYCX"
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const SCHEMA = `
-  CREATE TABLE installation (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL CHECK (state IN ('installing', 'complete')));
-  INSERT INTO installation VALUES (1, 'installing');
+  CREATE TABLE installation (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL CHECK (state IN ('installing', 'complete')), clean INTEGER NOT NULL DEFAULT 1);
+  INSERT INTO installation VALUES (1, 'installing', 1);
   CREATE TABLE databases (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, required INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE entries (id INTEGER PRIMARY KEY, db INTEGER NOT NULL REFERENCES databases (id), key BLOB NOT NULL, value BLOB NOT NULL, UNIQUE (db, key));
   CREATE TABLE keyval (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
+// UPGRADES[n] brings a file of version n to version n + 1.
+const UPGRADES = {
+  1: "ALTER TABLE installation ADD COLUMN clean INTEGER NOT NULL DEFAULT 1;",
+};
+const SQLITE_BUSY = 5;
 const ITERATOR_PAGE = 100;
 const VIEW_MARK = "-mrview-";
 
@@ -43,6 +48,8 @@ export class InstallationFile {
   #statements = new Map();
   #ids = new Map();
   #failure;
+  // Called when the file can no longer be read or written.
+  onFailure = () => {};
 
   // Creating refuses an existing file; opening refuses a missing or damaged one.
   static create(path) {
@@ -75,10 +82,14 @@ export class InstallationFile {
       this.#db.exec("PRAGMA locking_mode = EXCLUSIVE");
       if (creating) this.#initialise();
       else this.#validate();
+      // Until markStopped is called, this use of the file has not ended well.
+      this.stoppedCleanly = this.#db.prepare("SELECT clean FROM installation").get()?.clean === 1;
+      this.#db.exec("UPDATE installation SET clean = 0");
     } catch (error) {
       this.#db.close();
       this.#db = undefined;
       if (creating) throw error;
+      if (error.errcode === SQLITE_BUSY) throw Object.assign(new Error("The installation is in use by another copy of MyContexts", { cause: error }), { inUse: true });
       throw new Error(`The installation file is damaged or not recognised: ${error.message}`, { cause: error });
     }
   }
@@ -98,10 +109,14 @@ export class InstallationFile {
       throw new Error("it is not a MyContexts installation");
     }
     const version = this.#db.prepare("PRAGMA user_version").get().user_version;
-    if (version !== SCHEMA_VERSION) throw new Error(`unsupported version ${version}`);
+    if (version > SCHEMA_VERSION) throw new Error("it was made by a newer version of MyContexts");
+    if (version < 1) throw new Error(`unsupported version ${version}`);
     this.#configure();
     const [check] = this.#db.prepare("PRAGMA integrity_check(1)").all();
     if (check.integrity_check !== "ok") throw new Error(check.integrity_check);
+    for (let current = version; current < SCHEMA_VERSION; current++) {
+      this.#db.exec(`BEGIN IMMEDIATE; ${UPGRADES[current]} PRAGMA user_version = ${current + 1}; COMMIT;`);
+    }
     if (this.state === "complete") {
       const required = this.#db.prepare(
         "SELECT name, EXISTS (SELECT 1 FROM entries WHERE db = databases.id) AS filled FROM databases WHERE required = 1",
@@ -143,6 +158,13 @@ export class InstallationFile {
     return this.#failure;
   }
 
+  // Tries whether the file can be used again, for example because there is room on the disk again.
+  retry() {
+    if (!this.#failure) return;
+    this.#failure = undefined;
+    this.transaction(() => this.#db.exec("UPDATE installation SET clean = 0"));
+  }
+
   #guard(action) {
     if (this.#failure) throw this.#failure;
     if (!this.#db) throw new Error("The installation file is closed");
@@ -150,6 +172,7 @@ export class InstallationFile {
       return action();
     } catch (error) {
       this.#failure = new Error(`Installation storage failed: ${error.message}`, { cause: error });
+      this.onFailure(this.#failure);
       throw this.#failure;
     }
   }
@@ -252,6 +275,11 @@ export class InstallationFile {
 
   clearValues() {
     this.#guard(() => this.#statement("DELETE FROM keyval").run());
+  }
+
+  // Records that everything was saved. Nothing may be written after this.
+  markStopped() {
+    this.transaction(() => this.#db.exec("UPDATE installation SET clean = 1"));
   }
 
   close() {

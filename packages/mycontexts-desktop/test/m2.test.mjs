@@ -16,6 +16,7 @@ import { after, afterEach, before, test } from "node:test";
 import { stableNames } from "./account.mjs";
 import { killRemainingApps, startApp } from "./desktop-app.mjs";
 import { startModelRepository } from "./model-repository.mjs";
+import { openContext } from "./screens.mjs";
 
 const FILE_SIZE = 32 * 1024 * 1024;
 const SOCIAL_ENVIRONMENT = "def:#TheSocialEnvironment";
@@ -72,14 +73,6 @@ const readDownload = async (app, window, matches) => {
   });
   return { name, content };
 };
-
-// Opens a context as MyContexts itself does: in a new window.
-async function openContext(app, window, externalRole) {
-  const known = await app.windows();
-  await window.run(role => { window.open(`${location.href.split("?")[0]}?opencontext=${encodeURIComponent(role)}`); }, externalRole);
-  const label = await window.waitFor("a new window", async () => (await app.windows()).find(name => !known.includes(name)));
-  return app.window(label);
-}
 
 // Follows a property in a window, as a screen does.
 const follow = (window, name, role, property, roleType) => window.run(async (name, role, property, roleType) => {

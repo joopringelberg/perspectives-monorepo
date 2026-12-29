@@ -3,12 +3,16 @@
 
 // Test only: loaded into the PDR host with --import. Reads of the public repositories go to
 // the local fixture server; every other connection is refused and reported on standard error.
+// While there is a file "disk-full" in the directory for faults, nothing can be written.
 
+import { existsSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
 import net from "node:net";
+import { join } from "node:path";
 import process from "node:process";
+import { DatabaseSync } from "node:sqlite";
 import { URL } from "node:url";
 
 const port = Number(process.env.MYCONTEXTS_TEST_FIXTURE_PORT);
@@ -55,3 +59,14 @@ net.Socket.prototype.connect = function (...parameters) {
   return connect.apply(this, parameters);
 };
 syncBuiltinESMExports();
+
+const faults = process.env.MYCONTEXTS_TEST_FAULTS;
+if (faults) {
+  const { exec } = DatabaseSync.prototype;
+  DatabaseSync.prototype.exec = function (sql) {
+    if (sql.startsWith("BEGIN") && existsSync(join(faults, "disk-full"))) {
+      throw Object.assign(new Error("database or disk is full"), { code: "ERR_SQLITE_ERROR", errcode: 13 });
+    }
+    return exec.call(this, sql);
+  };
+}
