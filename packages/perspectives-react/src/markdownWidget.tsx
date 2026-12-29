@@ -28,7 +28,7 @@
 
 
 import React, { Component } from "react";
-import {ContextInstanceT, PDRproxy, RoleInstanceT, RoleType} from "perspectives-proxy";
+import {ContextInstanceT, PDRproxy, RoleType} from "perspectives-proxy";
 
 import markdownit from 'markdown-it'
 const md = markdownit();
@@ -47,44 +47,30 @@ md.use(mila, {
   },
 });
 
-interface PerspectivesEntryPoint {
-  opencontext: (event: Event, roleIdentifier: RoleInstanceT) => void;
-  runaction: (event: Event, actionName: string, readableActionName: string, contextid: ContextInstanceT, myroletype: RoleType) => void;
-}
-
-declare global {
-  interface Window {
-    $perspectives_entry_point_for_markdown$: PerspectivesEntryPoint;
+// Follows a link that perspectives-markdown.ts has made. Other links are left to the browser.
+export function followPerspectivesLink(event: React.MouseEvent, contextid?: ContextInstanceT, myroletype?: RoleType) {
+  const link = (event.target as Element).closest<HTMLElement>("a[data-perspectives-context], a[data-perspectives-action]");
+  if (!link) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const { perspectivesContext, perspectivesAction } = link.dataset;
+  if (perspectivesContext !== undefined) {
+    // NOTICE dependency on MyContexts App.js! Instead, put handlers in the screen component.
+    (document.getElementById(__MyContextsContainer__) as HTMLElement).dispatchEvent(new CustomEvent('OpenContext', { detail: perspectivesContext, bubbles: true }));
   }
-}
-
-
-if (!window.$perspectives_entry_point_for_markdown$)
-{
-  window.$perspectives_entry_point_for_markdown$ = {
-    opencontext: function(event: Event, roleIdentifier: string) {
-      event.preventDefault();
-      event.stopPropagation();
-      // NOTICE dependency on MyContexts App.js! Instead, put handlers in the screen component.
-      (document.getElementById(__MyContextsContainer__) as HTMLElement).dispatchEvent(new CustomEvent('OpenContext', { detail: roleIdentifier, bubbles: true }));
-    },
-    runaction: function(event: Event, actionName: string, readableActionName: string, contextid: ContextInstanceT, myroletype: RoleType) {
-      event.preventDefault();
-      event.stopPropagation();
-
-      PDRproxy.then(function(pproxy) {
-        pproxy.contextAction(contextid, myroletype, actionName).catch(e =>
-          UserMessagingPromise .then(um =>
-            um.addMessageForEndUser({
-              title: i18next.t("action_title", { ns: 'preact' }),
-              message: i18next.t("action_message", { ns: 'preact', action: readableActionName }),
-              error: e.toString()
-            })
-          )
-        );
-      });
-    }
-  };
+  else if (perspectivesAction !== undefined && contextid && myroletype) {
+    PDRproxy.then(function(pproxy) {
+      pproxy.contextAction(contextid, myroletype, perspectivesAction).catch(e =>
+        UserMessagingPromise .then(um =>
+          um.addMessageForEndUser({
+            title: i18next.t("action_title", { ns: 'preact' }),
+            message: i18next.t("action_message", { ns: 'preact', action: link.textContent }),
+            error: e.toString()
+          })
+        )
+      );
+    });
+  }
 }
 
 interface MarkDownWidgetProps {
@@ -102,11 +88,8 @@ export class MarkDownWidget extends Component<MarkDownWidgetProps>
   }
   render()
   {
-    const component = this;
-    const htmlString = md.render( component.props.markdown );
-    const htmlString_ = htmlString.replace(/__contextid__/g, component.props.contextid).replace( /__myroletype__/g, component.props.myroletype);
-
-    return <div dangerouslySetInnerHTML={{ __html: htmlString_ }} />
+    const { markdown, contextid, myroletype } = this.props;
+    return <div onClick={event => followPerspectivesLink(event, contextid, myroletype)} dangerouslySetInnerHTML={{ __html: md.render( markdown ) }} />
   }
 
 }
@@ -126,7 +109,6 @@ export class UnboundMarkDownWidget extends Component<UnboundMarkDownWidgetProps>
   }
   render()
   {
-    const component = this;
-    return <div dangerouslySetInnerHTML={{ __html: md.render( component.props.markdown ) }} />
+    return <div onClick={event => followPerspectivesLink(event)} dangerouslySetInnerHTML={{ __html: md.render( this.props.markdown ) }} />
   }
 }

@@ -58,26 +58,22 @@ export default function (md: any) {
   // Add a renderer function.
   md.renderer.rules.perspectives = function(tokens: Token[], idx: number): string | undefined {
     // Render appropriate content for each of the extensions.
-    return render(tokens[idx].content);
+    return render(tokens[idx].content, md.utils.escapeHtml);
   };
 };
 
-
-function render (s : string) : string | undefined
+// The text can come from another user. So everything in it is escaped, and the link has no script of its own:
+// markdownWidget.tsx handles the click.
+function render (s : string, escapeHtml: (text: string) => string) : string | undefined
 {
-  let matchResult;
-  matchResult = s.match(linkRegEx)
-  if (matchResult) {
-    const roleIdentifier = matchResult[1];
-    const readableText = matchResult[2];
-    return `<a href="#" onclick="$perspectives_entry_point_for_markdown$.opencontext(event, '${roleIdentifier}')">${readableText}</a>`
+  const link = s.match(linkRegEx);
+  if (link) {
+    return `<a href="#" data-perspectives-context="${escapeHtml(link[1])}">${escapeHtml(link[2])}</a>`
   }
 
-  matchResult = s.match(actionRegEx);
-  if (matchResult) {
-    const action = matchResult[1];
-    const readableText = matchResult[2];
-    return `<a href="#" onclick="$perspectives_entry_point_for_markdown$.runaction(event, '${action}', '${readableText}', '__contextid__', '__myroletype__')">${readableText}</a>`
+  const action = s.match(actionRegEx);
+  if (action) {
+    return `<a href="#" data-perspectives-action="${escapeHtml(action[1])}">${escapeHtml(action[2])}</a>`
   }
 
 }
