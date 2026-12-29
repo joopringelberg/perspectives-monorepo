@@ -36,6 +36,8 @@ The parameter `--port` gives the port on which the service should listen.
 
 The parameter `--maxfiles` gives the maximum number of files any user can upload.
 
+The parameter `--maxfilesize` gives the maximum size of a file in megabytes; the default is 50. Each file is held in memory while it is relayed, so the server needs a multiple of this.
+
 The parameter `--maxkeys` gives the maximum number of keys any keyholder can request.
 
 The parameter `--userid` gives the name of the Mega account that is used to access the cloud, while `--password` gives the corresponding password. Obviously, these two credentials are never shared with clients!

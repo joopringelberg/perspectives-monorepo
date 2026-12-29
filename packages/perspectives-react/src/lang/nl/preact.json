@@ -84,6 +84,7 @@
 , "ppsharedfilestorage_nokey": "De perspectives sharedfilestorage service ontving geen sleutel."
 , "ppsharedfilestorage_keyunknown": "De perspectives sharedfilestorage service ontving een sleutel die niet door de service zelf werd uitgegeven."
 , "ppsharedfilestorage_maxfilesreached": "De perspectives sharedfilestorage accepteert niet meer bestanden."
+, "ppsharedfilestorage_filetoolarge": "Dit bestand is te groot om te delen via de perspectives sharedfilestorage service."
 , "ppsharedfilestorage_serviceerror": "De perspectives sharedfilestorage functioneert niet goed. Zie de console voor technische informatie."
 , "chatcomponent_nostorageservice_title": "Bestandsdelen niet mogelijk"
 , "chatcomponent_nostorageservice": "Voor deze installatie kan geen gedeelde opslag van bestanden worden geconfigureerd. Helaas kun je geen media bestanden met anderen delen."

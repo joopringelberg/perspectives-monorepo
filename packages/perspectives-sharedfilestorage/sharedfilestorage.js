@@ -32,6 +32,8 @@ const argv = require('yargs/yargs')(process.argv.slice(2)).parse();
 const port = argv.port;
 const maxfiles = argv.maxfiles || 10
 const maxkeys = argv.maxkeys | 100;
+// In megabytes.
+const maxfilesize = argv.maxfilesize || 50;
 const userid = argv.userid;
 const password = argv.password;
 // The path to the file in which we save `providedKeys`.
@@ -52,7 +54,8 @@ app.use(express.json());
 
 // Set up multer to store files in memory (useful for relaying them to another service)
 const storage = multer.memoryStorage();
-const upload = multer({ storage: storage });
+// Files are read into memory before we can see whether they come with a valid key.
+const upload = multer({ storage: storage, limits: { fileSize: maxfilesize * 1024 * 1024, files: 1, fields: 5, fieldSize: 1024 } });
 
 // E.g.:
 // 
@@ -168,6 +171,19 @@ function newKeyAllowed( key, {nrOfUploadedFiles, nrOfRequestedKeys} )
   }
 }
 
+// Requests that cannot be read end here, for example because the file is too large.
+app.use((error, req, res, next) => {
+  if (res.headersSent) {
+    next(error);
+  }
+  else if (error.code === 'LIMIT_FILE_SIZE') {
+    res.status(413).json({error: FILETOOLARGE, message: `A file can be at most ${maxfilesize} MB.`});
+  }
+  else {
+    res.status(400).json({error: BADREQUEST, message: 'The request cannot be read.'});
+  }
+});
+
 // Error types
 const NOKEY = 1;
 const NOFILE = 2;
@@ -176,6 +192,8 @@ const MAXFILESREACHED = 4;
 const MEGAERROR = 5;
 const MAXKEYSREACHED = 6;
 const UNAUTHORIZED = 7;
+const FILETOOLARGE = 8;
+const BADREQUEST = 9;
 
 // The init function returns a custom createId function with the specified
 // configuration. All configuration properties are optional.

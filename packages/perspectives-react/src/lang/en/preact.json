@@ -84,6 +84,7 @@
 , "ppsharedfilestorage_nokey": "The perspectives sharedfilestorage service did not receive a key."
 , "ppsharedfilestorage_keyunknown": "The perspectives sharedfilestorage service did not receive a key that has not been given out by the service itself."
 , "ppsharedfilestorage_maxfilesreached": "The perspectives sharedfilestorage does not accept more files."
+, "ppsharedfilestorage_filetoolarge": "This file is too large to share with the perspectives sharedfilestorage service."
 , "ppsharedfilestorage_serviceerror": "The perspectives sharedfilestorage does not function correctly. See the console for technical information."
 , "chatcomponent_nostorageservice_title": "No file sharing"
 , "chatcomponent_nostorageservice": "For this installation, no functioning shared file storage could be configured. This means you cannot share media files."

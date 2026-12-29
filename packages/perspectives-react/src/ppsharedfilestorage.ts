@@ -23,7 +23,6 @@
 // We use it as a drop-in replacement for new users who can upload a limited number of 
 // files to the courtesy shared file storage offered by Perspectives.
 
-// @ts-ignore
 const ppStorageUrl = __PPSTORAGEURL__;
 import i18next from "i18next";
 
@@ -82,6 +81,13 @@ export default class PPStorage
                   case MAXFILESREACHED:
                     reject({ error: result.error, message: i18next.t("ppsharedfilestorage_maxfilesreached", { ns: "preact" }) });
                     break;
+
+                  case FILETOOLARGE:
+                    reject({ error: result.error, message: i18next.t("ppsharedfilestorage_filetoolarge", { ns: "preact" }) });
+                    break;
+
+                  default:
+                    reject({ error: result.error, message: i18next.t("ppsharedfilestorage_serviceerror", { ns: "preact" }) });
                 }
               });
             }
@@ -102,3 +108,4 @@ const KEYUNKNOWN = 3;
 const MAXFILESREACHED = 4;
 const MEGAERROR = 5;
 const MAXKEYSREACHED = 6;
+const FILETOOLARGE = 8;
