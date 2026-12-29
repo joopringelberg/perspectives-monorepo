@@ -58,7 +58,12 @@ async function finish() {
   field?.blur();
   // A window in the background does not report this by itself.
   if (!left) field?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
-  await new Promise(resolve => { setTimeout(resolve, 50); });
+  let relayed;
+  do {
+    relayed = relayedMessages;
+    await new Promise(resolve => { setTimeout(resolve, 50); });
+    await sending;
+  } while (relayed !== relayedMessages);
   await send({ type: "finished" });
 }
 
@@ -104,7 +109,9 @@ const refusals = {
   runPDR: () => ({ startSuccesful: false }),
 };
 
+let relayedMessages = 0;
 function relay({ data }) {
+  relayedMessages += 1;
   const refusal = refusals[data.proxyRequest];
   const sent = refusal ? request({ type: "message", message: data }) : send({ type: "message", message: data });
   sent.catch(error => {

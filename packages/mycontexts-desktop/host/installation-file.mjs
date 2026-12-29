@@ -48,6 +48,9 @@ export class InstallationFile {
   #statements = new Map();
   #ids = new Map();
   #failure;
+  // While writes are grouped, they become permanent when commit is called, as one whole.
+  #grouping = false;
+  #groupOpen = false;
   // Called when the file can no longer be read or written.
   onFailure = () => {};
 
@@ -150,6 +153,7 @@ export class InstallationFile {
       this.#db.exec("UPDATE installation SET state = 'complete' WHERE id = 1");
       for (const [key, value] of Object.entries(values)) this.setValue(key, JSON.stringify(value));
     });
+    this.commit();
   }
 
   // PouchDB's LevelDB layer reports every read error as a missing document. After a failure
@@ -159,10 +163,39 @@ export class InstallationFile {
   }
 
   // Tries whether the file can be used again, for example because there is room on the disk again.
+  // The file is then as it was at the last commit. Whoever wrote after that must start again.
   retry() {
     if (!this.#failure) return;
     this.#failure = undefined;
-    this.transaction(() => this.#db.exec("UPDATE installation SET clean = 0"));
+    this.#grouping = false;
+    this.#rollBack();
+    // Whoever tries this hears of a failure from the exception.
+    const report = this.onFailure;
+    this.onFailure = () => {};
+    try {
+      this.transaction(() => this.#db.exec("UPDATE installation SET clean = 0"));
+    } finally {
+      this.onFailure = report;
+    }
+  }
+
+  groupWrites() {
+    this.#grouping = true;
+  }
+
+  commit() {
+    if (this.#failure) throw this.#failure;
+    if (!this.#groupOpen) return;
+    this.#guard(() => {
+      this.#db.exec("COMMIT");
+      this.#groupOpen = false;
+    });
+  }
+
+  #rollBack() {
+    this.#groupOpen = false;
+    // After some errors SQLite has already done this itself.
+    try { this.#db.exec("ROLLBACK"); } catch { /* There is no transaction. */ }
   }
 
   #guard(action) {
@@ -185,15 +218,15 @@ export class InstallationFile {
 
   transaction(action) {
     return this.#guard(() => {
-      this.#db.exec("BEGIN IMMEDIATE");
+      if (!this.#groupOpen) this.#db.exec("BEGIN IMMEDIATE");
+      this.#groupOpen = this.#grouping;
       try {
         const result = action();
-        this.#db.exec("COMMIT");
+        if (!this.#groupOpen) this.#db.exec("COMMIT");
         return result;
       } catch (error) {
-        if (this.#db.isTransaction !== false) {
-          try { this.#db.exec("ROLLBACK"); } catch { /* The original error is reported. */ }
-        }
+        // An error makes the file unusable until retry, so the rest of the group is lost as well.
+        this.#rollBack();
         throw error;
       }
     });
@@ -280,6 +313,7 @@ export class InstallationFile {
   // Records that everything was saved. Nothing may be written after this.
   markStopped() {
     this.transaction(() => this.#db.exec("UPDATE installation SET clean = 1"));
+    this.commit();
   }
 
   close() {

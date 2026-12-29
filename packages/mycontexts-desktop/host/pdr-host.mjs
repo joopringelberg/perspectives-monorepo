@@ -67,6 +67,7 @@ export class PdrHost {
     this.#databases = createDatabaseFactory(file);
     this.#pdr.configureNodeKeyValueStore(values);
     this.#pdr.configureNodeLocalDatabaseFactory(this.#databases);
+    this.#pdr.configureGroupedStorage(() => file.commit());
     this.#pdr.receivePDRStatusMessageChannel((action, message, target = "overlay") => {
       for (const [index, channel] of Object.entries(this.#channels)) {
         if (Number(index) !== this.#ownIndex) channel.postMessage({ responseType: "PDRMessage", action, message, target });
@@ -176,11 +177,13 @@ export class PdrHost {
         this.#requireAccount(message.perspectivesUser, message.pouchdbuser);
         this.#creating = true;
         await this.#removeFailedAttempt();
+        this.#file.groupWrites();
       }
       if (request === "runPDR") {
         if (this.#file.state !== "complete") throw new Error("The installation is not complete");
         this.#requireAccount(message.username, message.pouchdbuser);
         if (!this.#running) this.#starting ??= Promise.withResolvers();
+        this.#file.groupWrites();
       }
     }
     this.#pdr.handleClientRequest(this.#pdr, this.#channels, { data: message });
@@ -212,7 +215,11 @@ export class PdrHost {
   // over new work meanwhile. After a failure nothing has been closed and stopping can be tried again.
   async stop() {
     if (!this.#file) return;
-    this.#file.retry();
+    if (this.#file.failure) {
+      // What the PDR has in memory no longer fits what is in the file; the file is right.
+      this.#file.retry();
+      return this.#close();
+    }
     await this.#starting?.promise;
     if (this.#running) {
       // This request is handled after all earlier ones; whether it succeeds is for stopPDR to say.
@@ -223,16 +230,13 @@ export class PdrHost {
       this.#running = false;
     }
     if (this.#file.failure) throw this.#file.failure;
+    this.#close();
+  }
+
+  #close() {
     this.#file.markStopped();
     this.#file.close();
     this.#file = undefined;
-  }
-
-  // Tries to save after a failure of the file.
-  async retry() {
-    this.#requireOpen();
-    this.#file.retry();
-    if (this.#running) await this.#save();
   }
 
   #save() {

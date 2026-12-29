@@ -16,8 +16,6 @@ import { generateKeys, killRemainingHosts, startHost } from "./host-client.mjs";
 import { startModelRepository } from "./model-repository.mjs";
 
 const KILLS = 20;
-// The PDR saves changed roles and contexts every 10 seconds; allow for the save itself.
-const SAVE_INTERVAL = 12_000;
 const userId = "m1account";
 let directory, repository, keys, path;
 const start = (mode = "open", file = path) => Session.start({ repository, path: file, mode, userId, keys });
@@ -76,7 +74,8 @@ test("an account cannot be installed twice or opened with other keys", async () 
 });
 
 test(`after ${KILLS} forced kills during writes the PDR starts, has what was saved and can write`, async t => {
-  // number: the last value sent; safe: the highest value that must still be there after a kill.
+  // number: the last value sent; safe: the highest value that must still be there after a kill. That is
+  // the last one that the PDR confirmed.
   const counter = { invitation: undefined, number: 0, safe: 0 };
   const confirmed = new Map(); // Contexts that must still be there, with their message.
   let session = await start();
@@ -85,40 +84,28 @@ test(`after ${KILLS} forced kills during writes the PDR starts, has what was sav
   await session.save();
 
   for (let kill = 1; kill <= KILLS; kill++) {
-    const confirmations = [];
-    const unsaved = new Map();
     let killed = false;
     const writing = (async () => {
       while (!killed) {
         const number = ++counter.number;
         await session.setMessage(counter.invitation, String(number));
-        confirmations.push({ number, at: Date.now() });
+        if (!killed) counter.safe = number;
         if (number % 5 === 0) {
           const { invitation, role } = await session.createInvitation();
           await session.setMessage(invitation, `context ${number}`);
           const bytes = randomBytes(randomInt(1, 200_000));
           await session.saveFile(invitation, bytes, `${number}.bin`, "application/octet-stream");
-          unsaved.set(invitation, { role, bytes, message: `context ${number}` });
-        }
-        if (number % 11 === 0) {
-          const before = [...unsaved];
-          await session.save();
-          counter.safe = number;
-          for (const [invitation, content] of before) confirmed.set(invitation, content);
+          if (!killed) confirmed.set(invitation, { role, bytes, message: `context ${number}` });
         }
       }
     })().catch(error => {
       if (!killed) throw error;
     });
-    // Three of the runs last long enough for the periodic save, without which no value is safe.
+    // Some of the runs last long enough for the periodic save.
     await Promise.race([writing, delay(kill % 7 === 0 ? 13_000 + randomInt(3000) : randomInt(20, 2500))]);
-    const killedAt = Date.now();
     killed = true;
     await session.kill();
     await writing;
-    for (const { number, at } of confirmations) {
-      if (killedAt - at > SAVE_INTERVAL) counter.safe = Math.max(counter.safe, number);
-    }
 
     session = await start();
     const value = Number(await session.getMessage(counter.invitation));

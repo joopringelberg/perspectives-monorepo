@@ -5,7 +5,7 @@
 // It replays recorded responses. While recording, an unknown read is fetched anonymously
 // from the real repository and added; writes are never forwarded.
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname } from "node:path";
@@ -29,9 +29,16 @@ export async function startModelRepository({ record = false, purpose } = {}) {
   if (purpose) record = !recording[recorded];
   let answersLeft = Infinity;
   const missing = new Set();
+  const published = new Map();
 
   async function answer(method, host, address) {
     const path = requestKey(address);
+    const [, database, document] = new URL(path, "http://localhost").pathname.split("/");
+    if (host === "perspectives.domains" && published.has(database)) {
+      const documents = published.get(database);
+      const content = document ? documents[decodeURIComponent(document)] : { db_name: database, doc_count: Object.keys(documents).length, update_seq: 1 };
+      if (content && (method === "GET" || method === "HEAD")) return { status: 200, type: "application/json", body: JSON.stringify(content) };
+    }
     const key = host === "perspectives.domains" ? path : `//${host}${path}`;
     if (method !== "GET" && method !== "HEAD") return { status: 405, type: "application/json", body: '{"error":"method_not_allowed"}' };
     if (!recording[key] && record && READABLE.test(new URL(path, "http://localhost").pathname)) {
@@ -56,12 +63,19 @@ export async function startModelRepository({ record = false, purpose } = {}) {
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   return {
     port: server.address().port,
+    answer,
+    // Serves a small database from test/fixtures instead of the recording.
+    publish(database, change) {
+      const documents = JSON.parse(readFileSync(new URL(`./fixtures/${database}.json`, import.meta.url), "utf8"));
+      change(documents);
+      published.set(database, documents);
+    },
     // Reads that were not in the recording.
     missing,
-    // How the readable names in model System correspond to the stable ones.
-    mapping() {
-      const key = Object.keys(recording).find(name => /-tiodn6tcyc%40.*\/stableIdMapping\.json/.test(name));
-      if (!key) throw new Error("The recording does not contain model System");
+    // How the readable names in a model, normally System, correspond to the stable ones.
+    mapping(model = "tiodn6tcyc") {
+      const key = Object.keys(recording).find(name => name.includes(`-${model}%40`) && name.includes("/stableIdMapping.json"));
+      if (!key) throw new Error(`The recording does not contain model ${model}`);
       return JSON.parse(recording[key].body);
     },
     // Fails every request after the given number of answers, as when the connection is lost.

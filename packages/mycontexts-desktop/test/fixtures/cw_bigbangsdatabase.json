@@ -1,0 +1,294 @@
+{
+ "BigBangsBrokerService": {
+  "_id": "BigBangsBrokerService",
+  "_rev": "4-55579450d7274225937db307e17ad02d",
+  "states": [
+   "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp"
+  ],
+  "rolInContext": {
+   "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp$wsdav9jq9l": [
+    "pub:https://perspectives.domains/cw_bigbangsdatabase/#ou5u5x7a5j"
+   ],
+   "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp$utoojoj7kt": [
+    "def:#f21yaixxfe"
+   ]
+  },
+  "pspType": "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp",
+  "id": "pub:https://perspectives.domains/cw_bigbangsdatabase/#BigBangsBrokerService",
+  "displayName": "pub:https://perspectives.domains/cw_bigbangsdatabase/#BigBangsBrokerService",
+  "buitenRol": "pub:https://perspectives.domains/cw_bigbangsdatabase/#BigBangsBrokerService$External",
+  "allTypes": [
+   "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp"
+  ]
+ },
+ "BigBangsBrokerService$External": {
+  "_id": "BigBangsBrokerService$External",
+  "_rev": "2-16bda6a2ec22cb00569207f8600a8c1c",
+  "states": [
+   "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp$External"
+  ],
+  "roleAliases": {},
+  "pspType": "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp$External",
+  "properties": {
+   "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp$External$oaakaqfcwt": [
+    "https://perspectives.domains/cw_bigbangsdatabase/"
+   ],
+   "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp$External$cwvylcqyfy": [
+    "Big Bangs BrokerService"
+   ],
+   "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp$External$g27edej5sx": [
+    "mycontexts"
+   ],
+   "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp$External$ncr77pkxia": [
+    "wss://mycontexts.com:15673/ws"
+   ],
+   "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp$External$safypuqms7": [
+    "https://mycontexts.com/rbsr/"
+   ]
+  },
+  "occurrence": 0,
+  "isMe": false,
+  "id": "pub:https://perspectives.domains/cw_bigbangsdatabase/#BigBangsBrokerService$External",
+  "filledRoles": {},
+  "contextAliases": {},
+  "context": "pub:https://perspectives.domains/cw_bigbangsdatabase/#BigBangsBrokerService",
+  "allTypes": [
+   "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp$External"
+  ]
+ },
+ "ou5u5x7a5j": {
+  "_id": "ou5u5x7a5j",
+  "_rev": "1-f1356c1f82451c488a33b45adf1075c0",
+  "states": [
+   "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp$wsdav9jq9l"
+  ],
+  "roleAliases": {},
+  "pspType": "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp$wsdav9jq9l",
+  "properties": {},
+  "occurrence": 0,
+  "isMe": false,
+  "id": "pub:https://perspectives.domains/cw_bigbangsdatabase/#ou5u5x7a5j",
+  "filledRoles": {},
+  "contextAliases": {},
+  "context": "pub:https://perspectives.domains/cw_bigbangsdatabase/#BigBangsBrokerService",
+  "binding": "pub:https://perspectives.domains/cw_bigbangsdatabase/#ip62p4g7lb",
+  "allTypes": [
+   "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp$wsdav9jq9l"
+  ]
+ },
+ "ip62p4g7lb": {
+  "_id": "ip62p4g7lb",
+  "_rev": "7-13632300d432a81eb23247c3f45cb4b2",
+  "states": [
+   "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa$i1vm2kn9bh",
+   "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa$i1vm2kn9bh$xb7ac3twkw",
+   "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa$i1vm2kn9bh$ns9yj2e4lu",
+   "model://perspectives.domains#tiodn6tcyc$x96ouy1wig"
+  ],
+  "roleAliases": {
+   "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c$auftu9ldl2": "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c$auftu9ldl2",
+   "model://perspectives.domains#tiodn6tcyc$pl2u8t8nih": "model://perspectives.domains#xyfxpg3lzq$bhyejgccf1$miojy0e7ey",
+   "model://perspectives.domains#tiodn6tcyc$w5l42i0gk4$wc1jaepo61": "model://perspectives.domains#xyfxpg3lzq$bhyejgccf1$miojy0e7ey",
+   "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c$dfznphx78w": "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c$dfznphx78w",
+   "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp$wsdav9jq9l": "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp$wsdav9jq9l",
+   "model://joopringelberg.nl#p80ohyse8t$lmh2w5xarl$puvshvliu3": "model://joopringelberg.nl#p80ohyse8t$lmh2w5xarl$puvshvliu3",
+   "model://joopringelberg.nl#ncr77pkxia$abr933rbaj$ja5705mquz": "model://joopringelberg.nl#p80ohyse8t$ske8br61hg$g1napk63op",
+   "model://joopringelberg.nl#p80ohyse8t$xk3ezbz5nb$h8qrtyf7b7": "model://joopringelberg.nl#p80ohyse8t$xk3ezbz5nb$h8qrtyf7b7",
+   "model://perspectives.domains#xyfxpg3lzq$bhyejgccf1$miojy0e7ey": "model://perspectives.domains#xyfxpg3lzq$bhyejgccf1$miojy0e7ey",
+   "model://perspectives.domains#bxxptg50jp$h1w296q1dl$r5djw0oddb": "model://perspectives.domains#xyfxpg3lzq$bhyejgccf1$miojy0e7ey",
+   "model://joopringelberg.nl#p80ohyse8t$ske8br61hg$g1napk63op": "model://joopringelberg.nl#p80ohyse8t$ske8br61hg$g1napk63op"
+  },
+  "pspType": "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa$i1vm2kn9bh",
+  "properties": {
+   "model://perspectives.domains#tiodn6tcyc$x96ouy1wig$iakqeqsarz": [
+    "Bang"
+   ]
+  },
+  "occurrence": 1,
+  "isMe": false,
+  "id": "pub:https://perspectives.domains/cw_bigbangsdatabase/#ip62p4g7lb",
+  "filledRoles": {
+   "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c": {
+    "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c$auftu9ldl2": [
+     "pub:https://perspectives.domains/cw_bigbangsdatabase/#jaaqn6bu22macbook$auftu9ldl2"
+    ],
+    "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c$dfznphx78w": [
+     "pub:https://perspectives.domains/cw_bigbangsdatabase/#yvm7jvvc0j"
+    ]
+   },
+   "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp": {
+    "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp$wsdav9jq9l": [
+     "pub:https://perspectives.domains/cw_bigbangsdatabase/#ou5u5x7a5j"
+    ]
+   },
+   "model://joopringelberg.nl#p80ohyse8t$lmh2w5xarl": {
+    "model://joopringelberg.nl#p80ohyse8t$lmh2w5xarl$puvshvliu3": [
+     "pub:https://perspectives.domains/cw_bigbangsdatabase/#kpv301binp"
+    ]
+   },
+   "model://joopringelberg.nl#p80ohyse8t$xk3ezbz5nb": {
+    "model://joopringelberg.nl#p80ohyse8t$xk3ezbz5nb$h8qrtyf7b7": [
+     "pub:https://perspectives.domains/cw_bigbangsdatabase/#n79km8ilj3"
+    ]
+   },
+   "model://perspectives.domains#xyfxpg3lzq$bhyejgccf1": {
+    "model://perspectives.domains#xyfxpg3lzq$bhyejgccf1$miojy0e7ey": [
+     "pub:https://perspectives.domains/cw_servers_and_repositories/#g23t2pn7hk"
+    ]
+   },
+   "model://joopringelberg.nl#p80ohyse8t$ske8br61hg": {
+    "model://joopringelberg.nl#p80ohyse8t$ske8br61hg$g1napk63op": [
+     "pub:https://perspectives.domains/cw_bigbangsdatabase/#w5jzpmwlv2"
+    ]
+   }
+  },
+  "contextAliases": {
+   "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c": "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c",
+   "model://perspectives.domains#tiodn6tcyc$ld353u5zzp": "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c",
+   "model://perspectives.domains#tiodn6tcyc$w5l42i0gk4": "model://perspectives.domains#xyfxpg3lzq$bhyejgccf1",
+   "model://perspectives.domains#tiodn6tcyc$z7jzcnhx0j": "model://perspectives.domains#tiodn6tcyc$gu4otpfq9c",
+   "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp": "model://perspectives.domains#zjuzxbqpgc$ou26ew3npp",
+   "model://joopringelberg.nl#p80ohyse8t$lmh2w5xarl": "model://joopringelberg.nl#p80ohyse8t$lmh2w5xarl",
+   "model://joopringelberg.nl#ncr77pkxia$abr933rbaj": "model://joopringelberg.nl#p80ohyse8t$ske8br61hg",
+   "model://joopringelberg.nl#p80ohyse8t$xk3ezbz5nb": "model://joopringelberg.nl#p80ohyse8t$xk3ezbz5nb",
+   "model://perspectives.domains#xyfxpg3lzq$bhyejgccf1": "model://perspectives.domains#xyfxpg3lzq$bhyejgccf1",
+   "model://perspectives.domains#bxxptg50jp$h1w296q1dl": "model://perspectives.domains#xyfxpg3lzq$bhyejgccf1",
+   "model://joopringelberg.nl#p80ohyse8t$ske8br61hg": "model://joopringelberg.nl#p80ohyse8t$ske8br61hg"
+  },
+  "context": "pub:https://perspectives.domains/cw_bigbangsdatabase/#TheSocialEnvironment",
+  "binding": "pub:https://perspectives.domains/cw_bigbangsdatabase/#jaaqn6bu22",
+  "allTypes": [
+   "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa$i1vm2kn9bh",
+   "model://perspectives.domains#tiodn6tcyc$x96ouy1wig"
+  ]
+ },
+ "jaaqn6bu22": {
+  "_id": "jaaqn6bu22",
+  "_rev": "9-972697fa6b8e6c5d143445708cd39e9b",
+  "states": [
+   "model://perspectives.domains#tiodn6tcyc$xzummxis57$v8palo8w28",
+   "model://perspectives.domains#tiodn6tcyc$hu6g5rruss",
+   "model://perspectives.domains#tiodn6tcyc$tcq7q8m17b",
+   "model://perspectives.domains#tiodn6tcyc$xku8d2dtb7"
+  ],
+  "roleAliases": {
+   "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa$i1vm2kn9bh": "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa$i1vm2kn9bh",
+   "model://perspectives.domains#tiodn6tcyc$x96ouy1wig": "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa$i1vm2kn9bh"
+  },
+  "pspType": "model://perspectives.domains#tiodn6tcyc$xzummxis57$v8palo8w28",
+  "properties": {
+   "model://perspectives.domains#tiodn6tcyc$xku8d2dtb7$atijsr67hl": [
+    "{\"crv\":\"P-384\",\"ext\":true,\"key_ops\":[\"verify\"],\"kty\":\"EC\",\"x\":\"sNS3EeRYk7YpQV3eZaNiYxSoTDzNmnJnewB9KW3wKlpc1HdfOywIdHX41CLIYqeT\",\"y\":\"Ao6ZYCm4KFBA5FcppCjuVYC-q_mLoEEE2FGlLYY9e8jEvweFwXYegbOrp3nxQ_Vn\"}"
+   ],
+   "model://perspectives.domains#tiodn6tcyc$xku8d2dtb7$l6efjjgjpi": [
+    "{\"alg\":\"RSA-OAEP-256\",\"e\":\"AQAB\",\"ext\":true,\"key_ops\":[\"encrypt\"],\"kty\":\"RSA\",\"n\":\"xsx6zzZtjVERpEEdCFvsVFyYTk1dU-7SLSGQ_Yj7cMg5YCBQ9hWWilVyScRh4nsRYIHhER4Ea7THmCIPVaxqFD0N3nEkCDxAUjWv3zYJBrzkCwTHIuscvCO2zAfdf9iRcqi9GIqBN210RTIdLlFTmIwvFgiVW4TEPysb4Iz5UpXbY8lTt9fc2UG-FtSVScE2_kJ2cktoWFcGfC1XFgHTLJLGrznGinMwP9tLPmHtBNfOoBAzzYgIzPKPNfgYf0qlfiIQjytqAYyRMfYPvl4UP0u7gw99WOgOZ0TbZCn7Z3ihnxRE4ariN_3KDYoIPYgYZNwvwqhL3pK-tUASxGEzLgfZ0Zdsmtih4LL8nHt0DeiuIKCyUHhUJzhHmhvVrVAaqduL4mE660np8YImHqEunwEgZSt6lwSPHZEq2TpSfUZ6jYD_FPOVSzseKSwjLI1iXw9rC-6wQlTgImeiAU3uiZ2MGTirGZ3zdimBRqn9rCpGFDNvHqevy0VRx6yQeoDWo_Trg-DO3AKc8UewlB30qirivyoLGE5E5oQtwqjMzezMDs7QmKvJgFPCZVXKrlFK73l4UBLJDopIqE0xqOYSYaLA0L9mPiToJ6EV_u_PE_rDVlUI1GjlGgdWvuBKi9dTN7Um07ASZweZbViXcFaJEzBThjU9ZYYOWeiK8IBRcFM\"}"
+   ],
+   "model://perspectives.domains#tiodn6tcyc$xku8d2dtb7$iyg9tyrxkt": [
+    "Big"
+   ],
+   "model://perspectives.domains#tiodn6tcyc$xku8d2dtb7$xdi1iix1mm": [
+    "Bang"
+   ]
+  },
+  "occurrence": 0,
+  "isMe": false,
+  "id": "pub:https://perspectives.domains/cw_bigbangsdatabase/#jaaqn6bu22",
+  "filledRoles": {
+   "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa": {
+    "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa$i1vm2kn9bh": [
+     "pub:https://perspectives.domains/cw_bigbangsdatabase/#ip62p4g7lb"
+    ]
+   }
+  },
+  "contextAliases": {
+   "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa": "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa",
+   "model://perspectives.domains#tiodn6tcyc$z7jzcnhx0j": "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa"
+  },
+  "context": "pub:https://perspectives.domains/cw_bigbangsdatabase/#TheWorld",
+  "allTypes": [
+   "model://perspectives.domains#tiodn6tcyc$xzummxis57$v8palo8w28",
+   "model://perspectives.domains#tiodn6tcyc$hu6g5rruss",
+   "model://perspectives.domains#tiodn6tcyc$tcq7q8m17b",
+   "model://perspectives.domains#tiodn6tcyc$xku8d2dtb7"
+  ]
+ },
+ "TheSocialEnvironment": {
+  "_id": "TheSocialEnvironment",
+  "_rev": "7-5c9e67740688cb57e345d1f24a439682",
+  "states": [
+   "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa",
+   "model://perspectives.domains#tiodn6tcyc$z7jzcnhx0j"
+  ],
+  "rolInContext": {},
+  "pspType": "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa",
+  "id": "pub:https://perspectives.domains/cw_bigbangsdatabase/#TheSocialEnvironment",
+  "displayName": "pub:https://perspectives.domains/cw_bigbangsdatabase/#TheSocialEnvironment",
+  "buitenRol": "pub:https://perspectives.domains/cw_bigbangsdatabase/#TheSocialEnvironment$External",
+  "allTypes": [
+   "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa",
+   "model://perspectives.domains#tiodn6tcyc$z7jzcnhx0j"
+  ]
+ },
+ "TheSocialEnvironment$External": {
+  "_id": "TheSocialEnvironment$External",
+  "_rev": "1-c16daf4f684804675c153447cf6dce8a",
+  "states": [
+   "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa$External",
+   "model://perspectives.domains#tiodn6tcyc$z7jzcnhx0j$External"
+  ],
+  "roleAliases": {},
+  "pspType": "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa$External",
+  "properties": {},
+  "occurrence": 0,
+  "isMe": false,
+  "id": "pub:https://perspectives.domains/cw_bigbangsdatabase/#TheSocialEnvironment$External",
+  "filledRoles": {},
+  "contextAliases": {},
+  "context": "pub:https://perspectives.domains/cw_bigbangsdatabase/#TheSocialEnvironment",
+  "allTypes": [
+   "model://perspectives.domains#tiodn6tcyc$v39ynwzgqa$External",
+   "model://perspectives.domains#tiodn6tcyc$z7jzcnhx0j$External"
+  ]
+ },
+ "TheWorld": {
+  "_id": "TheWorld",
+  "_rev": "2-360412c9e118a8321452122f0c373c42",
+  "states": [
+   "model://perspectives.domains#tiodn6tcyc$xzummxis57"
+  ],
+  "rolInContext": {
+   "model://perspectives.domains#tiodn6tcyc$xzummxis57$v8palo8w28": [
+    "pub:https://perspectives.domains/cw_bigbangsdatabase/#jaaqn6bu22"
+   ]
+  },
+  "pspType": "model://perspectives.domains#tiodn6tcyc$xzummxis57",
+  "id": "pub:https://perspectives.domains/cw_bigbangsdatabase/#TheWorld",
+  "displayName": "TheWorld",
+  "buitenRol": "pub:https://perspectives.domains/cw_bigbangsdatabase/#TheWorld$External",
+  "allTypes": [
+   "model://perspectives.domains#tiodn6tcyc$xzummxis57",
+   "model://perspectives.domains#tiodn6tcyc$z7jzcnhx0j"
+  ]
+ },
+ "TheWorld$External": {
+  "_id": "TheWorld$External",
+  "_rev": "1-e0f24890235e645aea8c5b61fec4f66b",
+  "states": [
+   "model://perspectives.domains#tiodn6tcyc$xzummxis57$External",
+   "model://perspectives.domains#tiodn6tcyc$z7jzcnhx0j$External"
+  ],
+  "roleAliases": {},
+  "pspType": "model://perspectives.domains#tiodn6tcyc$xzummxis57$External",
+  "properties": {},
+  "occurrence": 0,
+  "isMe": false,
+  "id": "pub:https://perspectives.domains/cw_bigbangsdatabase/#TheWorld$External",
+  "filledRoles": {},
+  "contextAliases": {},
+  "context": "pub:https://perspectives.domains/cw_bigbangsdatabase/#TheWorld",
+  "allTypes": [
+   "model://perspectives.domains#tiodn6tcyc$xzummxis57$External",
+   "model://perspectives.domains#tiodn6tcyc$z7jzcnhx0j$External"
+  ]
+ }
+}

@@ -4,8 +4,6 @@
 // Starts the real desktop application with its own data, keychain and model repository, and operates
 // its windows. Needs a macOS desktop session.
 
-/* global DataTransfer, document, Event, File -- in functions that run in a window */
-
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir } from "node:fs/promises";
@@ -15,6 +13,7 @@ import { createInterface } from "node:readline";
 import { clearTimeout, setTimeout } from "node:timers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, URL } from "node:url";
+import { windowClient } from "./window-client.mjs";
 
 const target = process.env.CARGO_TARGET_DIR ?? fileURLToPath(new URL("../src-tauri/target", import.meta.url));
 const running = new Set();
@@ -23,36 +22,8 @@ export function killRemainingApps() {
   for (const child of running) child.kill("SIGKILL");
 }
 
-// Functions that run in a window. They can only use what they receive.
-const actions = {
-  text: () => document.body.innerText,
-  // Clicks what a user would recognise by its text.
-  click(text, selector) {
-    const found = [...document.querySelectorAll(selector)].find(element => element.textContent.trim().includes(text) && element.offsetParent !== null);
-    if (!found) return false;
-    found.click();
-    return true;
-  },
-  fill(selector, value) {
-    const input = document.querySelector(selector);
-    if (!input) return false;
-    // React only notices a value that is set past its own bookkeeping.
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    return true;
-  },
-  choose(selector, name, type, content) {
-    const input = document.querySelector(selector);
-    if (!input) return false;
-    const transfer = new DataTransfer();
-    transfer.items.add(new File([content], name, { type }));
-    input.files = transfer.files;
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-    return true;
-  },
-};
-
-export async function startApp({ directory, repository }) {
+// line is the connection of this installation to the network of test-network.mjs, if there is one.
+export async function startApp({ directory, repository, line }) {
   const paths = { data: join(directory, "data"), keychain: join(directory, "test.keychain"), downloads: join(directory, "downloads") };
   await mkdir(paths.downloads, { recursive: true });
   const child = spawn(join(target, "debug", "mycontexts-desktop-spike"), [], {
@@ -65,6 +36,7 @@ export async function startApp({ directory, repository }) {
       MYCONTEXTS_TEST_NODE_IMPORT: new URL("./fixture-network.mjs", import.meta.url).href,
       MYCONTEXTS_TEST_FIXTURE_PORT: String(repository.port),
       MYCONTEXTS_TEST_FAULTS: directory,
+      ...line && { MYCONTEXTS_TEST_LINE: String(line.port), NODE_EXTRA_CA_CERTS: line.certificatePath },
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -109,48 +81,18 @@ export async function startApp({ directory, repository }) {
     });
   }
 
-  function windowClient(label) {
-    const run = (script, ...parameters) => command({ type: "run", window: label, script: String(script), parameters });
-    const act = (name, ...parameters) => run(`({ ${actions[name].toString().replace(/^(?!async |function|\w+\()/, `${name}: `)} }).${name}`, ...parameters);
-    const window = {
-      label,
-      run,
-      text: () => act("text"),
-      async waitFor(what, attempt, limit = 30_000) {
-        const end = Date.now() + limit;
-        let last;
-        while (Date.now() < end) {
-          try {
-            const result = await attempt();
-            if (result) return result;
-            last = undefined;
-          } catch (error) {
-            last = error;
-          }
-          await delay(100);
-        }
-        const text = await window.text().catch(String);
-        throw new Error(`${label}: waited ${limit} ms for ${what}${last ? ` (${last.message})` : ""}. The window shows:\n${text}\n${log.slice(-2000)}`);
-      },
-      // A theme can show texts in capitals.
-      waitForText: (text, limit) => window.waitFor(`"${text}"`, async () => (await window.text()).toLowerCase().includes(text.toLowerCase()), limit),
-      click: (text, selector = "button, a, [role=button], label", limit) => window.waitFor(`"${text}" to click`, () => act("click", text, selector), limit),
-      fill: (selector, value) => window.waitFor(`${selector} to fill`, () => act("fill", selector, value)),
-      choose: (selector, name, type, content) => window.waitFor(`${selector} to choose a file`, () => act("choose", selector, name, type, content)),
-      // Uses the connection that MyContexts itself uses in this window.
-      pdr: (method, ...parameters) => run(async (name, values) => (await window.pdr)[name](...values), method, parameters),
-      close: () => command({ type: "close", window: label }),
-      minimize: () => command({ type: "minimize", window: label }),
-      isMinimized: () => command({ type: "minimized", window: label }),
-    };
-    return window;
-  }
+  const window = label => ({
+    ...windowClient(label, (script, parameters) => command({ type: "run", window: label, script, parameters }), () => log),
+    close: () => command({ type: "close", window: label }),
+    minimize: () => command({ type: "minimize", window: label }),
+    isMinimized: () => command({ type: "minimized", window: label }),
+  });
 
   return {
     paths,
     log: () => log,
     exited,
-    window: windowClient,
+    window,
     windows: () => command({ type: "windows" }),
     status: () => command({ type: "status" }),
     pid: child.pid,
@@ -162,6 +104,7 @@ export async function startApp({ directory, repository }) {
       }
       throw new Error(`No question within ${limit} ms\n${log.slice(-2000)}`);
     },
+    openQuestions: () => questions.length,
     choose: button => command({ type: "choose", button }),
     // As the Quit command in the menu. Does not wait until the application has ended.
     startQuitting() {

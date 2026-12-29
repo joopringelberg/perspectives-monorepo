@@ -6,7 +6,7 @@
 //
 // Received, with an id if a result is wanted: { type: "open", path, mode, identity }, { type: "identity", userId, keys },
 //   { type: "connect" | "disconnect", client }, { type: "message", client, message },
-//   { type: "keyValue", client, operation, key, value }, { type: "status" }, { type: "retry" } and { type: "stop" }.
+//   { type: "keyValue", client, operation, key, value }, { type: "status" } and { type: "stop" }.
 //   After a failed stop the process goes on; a successful one ends it.
 // Sent: { type: "ready" }, { type: "result", id, client, result }, { type: "error", id, client, error },
 //   { type: "message", client, message }, { type: "installed" } and { type: "saveFailed", error }.
@@ -47,7 +47,6 @@ function perform(command) {
     case "connect": return host.connect(command.client);
     case "disconnect": return host.disconnect(command.client);
     case "message": return host.receive(command.client, command.message);
-    case "retry": return host.retry();
     case "stop": return stop();
     default: throw new Error(`Unknown command ${command.type}`);
   }

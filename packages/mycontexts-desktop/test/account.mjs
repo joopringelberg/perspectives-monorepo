@@ -18,9 +18,9 @@ function within(milliseconds, what, promise) {
 }
 
 // Model names change to stable identifiers when a model is published; clients send the latter.
-export function stableNames(mapping) {
+export function stableNames(mapping, model = SYSTEM) {
   return name => {
-    let readable = SYSTEM;
+    let readable = model;
     let stable = mapping.modelIdentifier;
     for (const part of name.split("$")) {
       readable += `$${part}`;

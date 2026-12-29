@@ -4,7 +4,7 @@
 // Acceptance test of milestone M2 in PLAN.md: MyContexts can be installed and used in the desktop app.
 // Everything happens in the real application: its windows, the PDR process and a separate keychain.
 
-/* global crypto, document, File, FocusEvent, indexedDB, localStorage, location, sessionStorage, setTimeout -- in functions that run in a window */
+/* global crypto, document, File, indexedDB, localStorage, location, sessionStorage, setTimeout -- in functions that run in a window */
 
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
@@ -16,7 +16,7 @@ import { after, afterEach, before, test } from "node:test";
 import { stableNames } from "./account.mjs";
 import { killRemainingApps, startApp } from "./desktop-app.mjs";
 import { startModelRepository } from "./model-repository.mjs";
-import { openContext } from "./screens.mjs";
+import { chooseFurtherInstallation, exportIdentity, finishInstallation, follow, followed, leaveField, openContext, openInstaller, typeText } from "./screens.mjs";
 
 const FILE_SIZE = 32 * 1024 * 1024;
 const SOCIAL_ENVIRONMENT = "def:#TheSocialEnvironment";
@@ -43,19 +43,6 @@ async function quit(app) {
   logs.push(app.log());
 }
 
-async function openInstaller(app, deviceName) {
-  const window = app.window("main");
-  await window.waitForText("Welcome to MyContexts!");
-  await window.click("Install");
-  await window.fill("#formDeviceName", deviceName);
-  return window;
-}
-
-async function finishInstallation(window) {
-  await window.click("Start using MyContexts", "button", 90_000);
-  await window.waitForText("History", 60_000);
-}
-
 const readDownload = async (app, window, matches) => {
   const name = await window.waitFor("the downloaded file", async () => {
     const names = (await readdir(app.paths.downloads)).filter(matches);
@@ -74,16 +61,9 @@ const readDownload = async (app, window, matches) => {
   return { name, content };
 };
 
-// Follows a property in a window, as a screen does.
-const follow = (window, name, role, property, roleType) => window.run(async (name, role, property, roleType) => {
-  window[name] = [];
-  await (await window.pdr).getProperty(role, property, roleType, values => window[name].push(values[0]));
-}, name, role, property, roleType);
-const followed = (window, name) => window.run(name => window[name], name);
-
 test("a new account is installed through the screens", async () => {
   const app = await start("first");
-  const window = await openInstaller(app, "firstmac");
+  const window = await openInstaller(app.window("main"), "firstmac");
   await window.click("Install", ".modal-footer button");
   await window.waitForText("MyContexts is being installed on this computer");
   await window.click("Download your MyContexts-passport");
@@ -128,8 +108,8 @@ test("work done in the screens is there after reopening", async () => {
   });
   const invitation = await openContext(app, window, shared.invitation);
   shared.messageField = `[id="${id("Invitation$External$Message")}_${shared.invitation}"]`;
-  await invitation.fill(shared.messageField, "Written in the form");
-  await invitation.run(selector => { document.querySelector(selector).dispatchEvent(new FocusEvent("focusout", { bubbles: true })); }, shared.messageField);
+  await typeText(invitation, shared.messageField, "Written in the form");
+  await leaveField(invitation, shared.messageField);
   const readMessage = target => target.run(async (role, property, roleType) => {
     const pdr = await window.pdr;
     return new Promise((resolve, reject) => pdr.getProperty(role, property, roleType, values => resolve(values[0]), true, reject));
@@ -231,25 +211,14 @@ test("an existing account is installed with its identity and key files", async (
   let app = await start("first");
   let window = app.window("main");
   await window.waitForText("History");
-  // The action "Export for another installation" of the Address Book.
-  const identity = await window.run(async (context, role, external, property) => {
-    const pdr = await window.pdr;
-    const perspectives = await new Promise((resolve, reject) => pdr.getPerspectives(context, role, resolve, true, reject));
-    const perspective = perspectives.find(({ actions }) => Object.values(actions).includes("Export for another installation"));
-    const [action] = Object.entries(perspective.actions).find(([, name]) => name === "Export for another installation");
-    await pdr.action(external, context, perspective.id, action, role);
-    const file = await pdr.getFile(external, property);
-    return { name: file.name, isFile: file instanceof File, text: await file.text() };
-  }, SOCIAL_ENVIRONMENT, id("SocialEnvironment$Me"), `${SOCIAL_ENVIRONMENT}$External`, id("SocialEnvironment$External$MyIdentity"));
+  const identity = await exportIdentity(window, id);
   assert.ok(identity.isFile);
   assert.match(identity.name, /^identity_of_.*\.json$/);
   await quit(app);
 
   app = await start("second");
-  window = await openInstaller(app, "secondmac");
-  await window.click("Not my first installation", "label, .form-check, .row");
-  await window.run(() => { document.querySelector(".modal-body input[type=checkbox]").click(); });
-  await window.choose("#formIdentityFileUpload", identity.name, "application/json", identity.text);
+  window = await openInstaller(app.window("main"), "secondmac");
+  await chooseFurtherInstallation(window, identity);
 
   // Keys that do not form a pair are refused with an explanation.
   const mixed = { ...shared.keys, publicKey: { ...shared.keys.publicKey, x: shared.keys.publicKey.y } };
@@ -282,7 +251,7 @@ test("an existing account is installed with its identity and key files", async (
 
 test("an installation that fails halfway can be tried again", async () => {
   const app = await start("third");
-  const window = await openInstaller(app, "thirdmac");
+  const window = await openInstaller(app.window("main"), "thirdmac");
   repository.failAfter(20);
   try {
     await window.click("Install", ".modal-footer button");

@@ -87,6 +87,8 @@ pub struct Desktop {
     finished: Condvar,
     failures: Mutex<VecDeque<Instant>>,
     stopping: AtomicBool,
+    /// The PDR process ends on purpose, to be replaced by a new one.
+    replacing: AtomicBool,
     /// Everything has been saved, or the user chose not to wait for that.
     may_exit: AtomicBool,
     /// macOS waits for an answer before it ends the application.
@@ -112,6 +114,7 @@ impl Desktop {
             finished: Condvar::new(),
             failures: Mutex::new(VecDeque::new()),
             stopping: AtomicBool::new(false),
+            replacing: AtomicBool::new(false),
             may_exit: AtomicBool::new(false),
             system_waits: AtomicBool::new(false),
             waiting: Mutex::new(HashMap::new()),
@@ -307,17 +310,20 @@ impl Desktop {
         }
     }
 
-    /// The PDR cannot use the installation file. Lets the user solve that.
+    /// The PDR could not write the installation file, which now is as it was before the last change. Lets
+    /// the user solve that. Then a new PDR goes on from there, because this one remembers more.
     fn save_failed(&self, mut reason: String) {
         // While stopping, stop() asks this question.
         while !self.stopping.load(Ordering::SeqCst) {
             if !ask(&not_saved(&reason)) {
                 return self.end_now();
             }
-            match self.request(Frame::new("retry")) {
+            self.replacing.store(true, Ordering::SeqCst);
+            match self.request(Frame::new("stop")) {
                 Ok(_) => return,
                 Err(error) => reason = error,
             }
+            self.replacing.store(false, Ordering::SeqCst);
         }
     }
 
@@ -363,7 +369,7 @@ impl Desktop {
         if !matches!(*phase, Phase::Ready) {
             return;
         }
-        let again = self.may_restart();
+        let again = self.replacing.swap(false, Ordering::SeqCst) || self.may_restart();
         *phase = if again {
             Phase::Starting
         } else {
@@ -373,7 +379,7 @@ impl Desktop {
         self.kill();
         let windows = std::mem::take(&mut *self.windows.lock().unwrap());
         if again {
-            eprintln!("The PDR ended unexpectedly and is started again");
+            eprintln!("The PDR has ended and is started again");
             let desktop = self.clone();
             thread::spawn(move || desktop.start());
         }
@@ -528,8 +534,8 @@ fn may_restart(failures: &mut VecDeque<Instant>, now: Instant) -> bool {
 
 fn not_saved(reason: &str) -> Question {
     let text = local(
-        "Check whether there is room on the disk and try again. If you quit anyway, your latest changes are lost.",
-        "Kijk of er ruimte is op de schijf en probeer het opnieuw. Als u toch stopt, gaan uw laatste wijzigingen verloren.",
+        "Your last change was not saved; everything before it was. Check whether there is room on the disk and try again.",
+        "Uw laatste wijziging is niet opgeslagen, alles daarvoor wel. Kijk of er ruimte is op de schijf en probeer het opnieuw.",
     );
     Question {
         title: local(

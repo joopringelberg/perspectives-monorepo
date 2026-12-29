@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Joop Ringelberg (joopringelberg@gmail.com), Cor Baars
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/* global document, Event -- in functions that run in a window */
+/* global document -- in functions that run in a window */
 
 // Acceptance test of milestone M3 in PLAN.md: quitting, crashing, sleeping and upgrading are safe.
 // Works in the real application, with an installation that was made by the version of milestone M2.
@@ -21,7 +21,7 @@ import { stableNames } from "./account.mjs";
 import { killRemainingApps, startApp } from "./desktop-app.mjs";
 import { killRemainingHosts, startHost } from "./host-client.mjs";
 import { startModelRepository } from "./model-repository.mjs";
-import { openContext } from "./screens.mjs";
+import { openContext, typeText } from "./screens.mjs";
 
 const fixture = fileURLToPath(new URL("./fixtures/made-by-m2.tar.xz", import.meta.url));
 let root, file, repository, id, contents;
@@ -115,15 +115,9 @@ test("quitting directly after a change loses nothing, and nothing is written aft
   let { app, window } = await open();
   for (let round = 1; round <= 10; round++) {
     const invitation = await openContext(app, window, contents.invitation);
-    await invitation.waitFor("the form", async () => await shownMessage(invitation) !== undefined);
     // Typed, but the field still has the focus.
     const typed = `typed in round ${round}`;
-    await invitation.run((selector, text) => {
-      const input = document.querySelector(selector);
-      input.focus();
-      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set.call(input, text);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    }, field(), typed);
+    await typeText(invitation, field(), typed);
     // Sent, but not yet carried out.
     const created = `last name ${round}`;
     await window.run(async (person, property, role, text, system, ctype, roleType, user) => {
@@ -166,20 +160,29 @@ test("a failed save is shown, can be tried again, and is not a clean stop", asyn
   const full = join(root, "disk-full");
 
   // While working.
+  const before = await readMessage(window);
   await writeFile(full, "");
-  setMessage(window, "refused").catch(() => {});
+  const refused = setMessage(window, "refused").then(() => "accepted", () => "refused");
   let question = await app.question();
   assert.match(question.text, /disk is full/);
   assert.equal(question.buttons.length, 2);
   await app.choose(0);
   question = await app.question();
   assert.match(question.text, /disk is full/, "it is still full");
+  assert.equal(await refused, "refused");
+  assert.equal(app.openQuestions(), 0, "one question at a time");
+  // A new PDR goes on with everything before the change that failed.
+  const { pid } = await app.status().catch(() => ({}));
   await rm(full);
   await app.choose(0);
-  await window.waitFor("saving to work again", async () => {
-    await setMessage(window, "saved again");
-    return await readMessage(window) === "saved again";
+  await window.waitFor("another PDR", async () => {
+    const status = await app.status();
+    return status.pid !== pid && Object.keys(status.clients).length === 1;
   });
+  await window.waitForText("History");
+  assert.equal(await readMessage(window), before);
+  await setMessage(window, "saved again");
+  assert.equal(await readMessage(window), "saved again");
 
   // While quitting.
   await writeFile(full, "");
