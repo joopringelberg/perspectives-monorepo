@@ -8,7 +8,7 @@ const KEY_NAMES = new Map([
   ["_transportPrivateKey", "transportPrivateKey"],
 ]);
 
-function identityKey(key) {
+export function identityKey(key) {
   if (typeof key !== "string" || !key) throw new TypeError("Expected a string key");
   for (const [suffix, name] of KEY_NAMES) {
     if (key.endsWith(suffix)) return { account: key.slice(0, -suffix.length), name };
@@ -16,7 +16,7 @@ function identityKey(key) {
   return undefined;
 }
 
-function holdsKeyMaterial(value) {
+export function holdsKeyMaterial(value) {
   if (value instanceof globalThis.CryptoKey) return true;
   if (!value || typeof value !== "object") return false;
   return ("kty" in value && "d" in value) || Object.values(value).some(holdsKeyMaterial);

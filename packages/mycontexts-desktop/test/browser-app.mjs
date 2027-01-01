@@ -99,6 +99,10 @@ export async function startBrowser({ directory, line }) {
   // Includes the shared worker with the PDR, for its messages.
   await send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "browser", exclude: true }, { type: "tab", exclude: true }, {}] });
 
+  const downloads = join(directory, "downloads");
+  await mkdir(downloads, { recursive: true });
+  await send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+
   const window = target => windowClient(target, async (script, parameters) => {
     const expression = `(${script})(...${JSON.stringify(parameters)})`;
     const session = sessions.get(target);
@@ -113,6 +117,7 @@ export async function startBrowser({ directory, line }) {
 
   return {
     log: () => log,
+    downloads,
     window,
     windows: async () => [...sessions.keys()],
     async open(address = "https://mycontexts.com/") {

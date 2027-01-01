@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Joop Ringelberg (joopringelberg@gmail.com), Cor Baars
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The encrypted file that holds one backup: an installation file with the keys of its account.
+// The encrypted file that holds one backup: an installation file with the keys of its account. An
+// installation that moves from a browser has its documents instead of an installation file (format 2).
 //
 //   mark (16 bytes), stage (1 byte), header length (4 bytes), header (JSON), SHA-256 of the header, pieces
 //
@@ -18,10 +19,12 @@ import { open } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { createGunzip, createGzip } from "node:zlib";
+import { importDocuments } from "./browser-documents.mjs";
 import { SCHEMA_VERSION } from "./installation-file.mjs";
 
 const MARK = Buffer.from("MyContextsBackup");
 const FORMAT = 1;
+const DOCUMENTS_FORMAT = 2;
 export const STAGE = { usable: 0, used: 1, unfinished: 2 };
 const PIECE = 1024 * 1024;
 const TAG = 16;
@@ -145,7 +148,7 @@ async function readHeader(file) {
   const header = bytes.subarray(0, length);
   if (!createHash("sha256").update(header).digest().equals(bytes.subarray(length))) throw damaged();
   const details = JSON.parse(header);
-  if (details.format > FORMAT || details.schema > SCHEMA_VERSION) throw new BackupError("newer");
+  if (details.format > DOCUMENTS_FORMAT || details.schema > SCHEMA_VERSION) throw new BackupError("newer");
   const { N, r, p } = details.passphrase;
   // Others can write a file that takes all memory.
   if (N > 2 ** 20 || r > 16 || p > 4) throw damaged();
@@ -198,12 +201,17 @@ export async function readBackup({ source, target, passphrase, secret }) {
         yield chunk;
       }
     }
-    const output = await open(target, "wx", 0o600);
-    try {
-      await pipeline(decrypted, createGunzip(), installation, source => output.writeFile(source));
-      await output.sync();
-    } finally {
-      await output.close();
+    if (details.format === DOCUMENTS_FORMAT) {
+      const account = await pipeline(decrypted, createGunzip(), installation, source => importDocuments(source, target));
+      if (account !== manifest.account) throw damaged();
+    } else {
+      const output = await open(target, "wx", 0o600);
+      try {
+        await pipeline(decrypted, createGunzip(), installation, source => output.writeFile(source));
+        await output.sync();
+      } finally {
+        await output.close();
+      }
     }
     if (!manifest) throw damaged();
     const { kind, made, device } = details;

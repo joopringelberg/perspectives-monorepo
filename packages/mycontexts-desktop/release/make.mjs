@@ -67,7 +67,7 @@ try {
   run("/bin/cp", "-cR", app, join(staging, "MyContexts.app"));
   if (testing) {
     run(process.execPath, "--no-warnings", "test/record-models.mjs");
-    for (const milestone of ["m2", "m3", "m4", "m5", "m7"]) {
+    for (const milestone of ["m2", "m3", "m4", "m5", "m7", "m8"]) {
       execFileSync(process.execPath, ["--no-warnings", "--test", "--test-force-exit", "--test-reporter=spec", `test/${milestone}.test.mjs`], {
         cwd: root, stdio: "inherit", env: { ...process.env, MYCONTEXTS_TEST_APP: join(staging, "MyContexts.app") },
       });

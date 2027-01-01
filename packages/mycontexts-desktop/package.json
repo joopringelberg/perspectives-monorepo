@@ -14,6 +14,7 @@
     "test:m4": "pnpm run build:development && node --no-warnings test/record-models.mjs && node --no-warnings --test --test-force-exit --test-reporter=spec test/m4.test.mjs",
     "test:m5": "pnpm run build:development && node --no-warnings test/record-models.mjs && cargo test --manifest-path src-tauri/Cargo.toml && node --no-warnings --test --test-force-exit --test-reporter=spec test/backup.test.mjs test/m5.test.mjs",
     "test:m7": "pnpm --dir ../perspectives-core run build && pnpm --dir ../perspectives-pageworker run build && pnpm --dir ../perspectives-sharedworker run build && pnpm run build:development && node --no-warnings test/record-models.mjs && node --no-warnings --test --test-force-exit --test-reporter=spec test/storage.test.mjs test/m7.test.mjs",
+    "test:m8": "pnpm --dir ../perspectives-core run build && pnpm --dir ../perspectives-proxy run build && pnpm --dir ../perspectives-pageworker run build && pnpm --dir ../perspectives-sharedworker run build && pnpm run build:development && node --no-warnings test/record-models.mjs && node --no-warnings --test --test-force-exit --test-reporter=spec test/browser-documents.test.mjs test/m8.test.mjs",
     "make:release": "node --no-warnings release/make.mjs",
     "test:release": "node --no-warnings release/make.mjs --test",
     "dev:desktop": "tauri dev",
