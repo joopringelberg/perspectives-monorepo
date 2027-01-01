@@ -6,7 +6,7 @@ order, this one applies.
 
 ## Milestones
 
-**Current milestone: M7**
+**Current milestone: M8**
 
 - [x] ~~**M1 — The real PDR runs on durable storage, without a window**~~ — reached 2026-12-28;
   `test:m1` passed (29 tests, including 20 forced kills); commit ebb135064
@@ -20,7 +20,8 @@ order, this one applies.
   `test:m5` passed (13 tests, 8 of them with the real PDR, app, Chrome and RabbitMQ); commit 4883c6e49
 - [x] ~~**M6 — An app to hand to a co-worker**~~ — reached 2026-12-29;
   `test:release` passed (30 tests of M2 to M5 with the packaged app); commit eb0be5efb
-- [ ] **M7 — Recovery after losing a computer**
+- [x] ~~**M7 — Recovery after losing a computer**~~ — reached 2027-01-01;
+  `test:m7` passed (30 tests, 8 of them with the real app as five computers, Chrome and RabbitMQ); commit 416a02d78
 - [ ] **M8 — Moving an existing browser installation to the desktop**
 - [ ] **M9 — Windows and Linux**
 
@@ -236,11 +237,10 @@ the current copy, gets back what peers know, and can write again.
 **Starts from:** the [recovery audit](../perspectives-core/design/recovery-persistence-audit.md),
 peer delivery pages, history requests and the restored-copy block.
 
-**Decided earlier:** the end user decides which copy continues. That decision is an
-ordinary Perspectives context shared with peers, not a central service.
+**Decided earlier:** the end user decides which copy continues, not a central service.
 
 **Work:**
-- Model the takeover context.
+- Share the decision of the user with peers.
 - Let peers return what they received from the lost installation after the backup,
   including the user's own changes. Current history requests skip those.
 - Make sure the restored copy never reuses version numbers or causal counters.
@@ -249,17 +249,17 @@ ordinary Perspectives context shared with peers, not a central service.
 - Remove the read-only block only after these steps succeed.
 
 **Done when** `test:m7` shows, with at least two peers, that:
-- [ ] changes made after the backup and received by a peer come back;
-- [ ] all copies end up equal and no version number or counter is used twice;
-- [ ] waiting messages are neither lost nor applied twice;
-- [ ] a reappearing old copy cannot overwrite newer data, and its changes are kept;
-- [ ] two competing takeover decisions lead to a visible choice, not silent loss;
-- [ ] the user sees which changes cannot be recovered, namely those never shared
-      since the backup;
-- [ ] interrupting recovery at any step leaves the copy read-only and resumable.
+- [x] changes made after the backup and received by a peer come back;
+- [x] all copies end up equal and no version number or counter is used twice;
+- [x] waiting messages are neither lost nor applied twice;
+- [x] a reappearing old copy cannot overwrite newer data, and its changes are kept;
+- [x] two competing takeover decisions lead to a visible choice, not silent loss;
+- [x] the user sees which changes cannot be recovered, namely those never shared
+      since the backup (since when, because nobody can know what they were);
+- [x] interrupting recovery at any step leaves the copy read-only and resumable.
 
-**Needed from Joop:** approval of the takeover model, and one rule: may a user
-continue when a peer stays unreachable? Default: the copy stays read-only.
+**For Joop to judge:** two choices that were made while he was away; see the decision log of
+2026-12-29, "The decision to continue" and "A user may continue".
 
 ## M8 — Moving an existing browser installation to the desktop
 
@@ -313,6 +313,8 @@ These matter, but the desktop milestones do not depend on them.
 - **Speed of a change that is shared.** With a few open windows and one peer, setting a
   property took about 1 second in the desktop and 3 seconds in Chrome on the test computer,
   before and after M4.
+- **After a recovery:** learning from a second installation of the same user; removing the old queue at
+  the broker, which otherwise fills up; linking contexts that came back in the user's own overviews.
 - **Consulting a backup next to the installation in use.** Now this needs a computer, or a macOS
   account, without an installation.
 - **Removing a moved installation** from the old computer. It keeps its data, so that the last
@@ -350,3 +352,8 @@ These matter, but the desktop milestones do not depend on them.
 | 2026-12-29 | M6 is now an app for a co-worker; the public release moved to Later | Joop does not plan a public or commercial release yet and has no Apple Developer account |
 | 2026-12-29 | The app that is handed out has its own, permanent identifier | Its data and keys stay apart from those of the development app, and will still be found by a later signed release |
 | 2026-12-29 | Text in Markdown links is escaped and has no script of its own | A field filled in by another user could run code in the window of the reader, in the browser and on the desktop |
+| 2026-12-29 | The decision to continue with a backup is a signed message between PDRs, not a context in a model | It has to work before the restored copy may share anything, and needs no new version of model System. A context can still show it to others later |
+| 2026-12-29 | A user may continue without contacts who do not answer; what he shares with them then stays locked | One contact who has stopped using MyContexts would otherwise block him for good. The lock makes sure that no version is used twice |
+| 2026-12-29 | Recovered changes do not trigger automatic actions | The lost computer has already carried those out |
+| 2026-12-29 | A restored copy gets its own queue at the broker | Otherwise the old computer could take its messages |
+| 2026-12-29 | Decisions are only accepted with the key that the receiver already has of the user | With a public identifier, a message could bring its own key and retire the installation of somebody else |

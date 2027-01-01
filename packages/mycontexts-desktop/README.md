@@ -20,6 +20,7 @@ pnpm --filter mycontexts-desktop run test:m2            # installing and working
 pnpm --filter mycontexts-desktop run test:m3            # quitting, crashing and upgrading, in the real app
 pnpm --filter mycontexts-desktop run test:m4            # working with a browser user, through a real broker
 pnpm --filter mycontexts-desktop run test:m5            # backups and moving to another computer
+pnpm --filter mycontexts-desktop run test:m7            # going on with a backup after losing the computer
 ```
 
 The program is `src-tauri/target/debug/mycontexts-desktop-spike` (or in `CARGO_TARGET_DIR`).
@@ -59,7 +60,7 @@ them write to the same build directories.
 `test:m3` starts from `test/fixtures/made-by-m2.tar.xz`, an installation with a synthetic
 account that was made by the version of M2. It imitates sleep by suspending the processes.
 
-`test:m4` and `test:m5` also need Google Chrome and a running RabbitMQ on this computer with the web STOMP
+`test:m4`, `test:m5` and `test:m7` also need Google Chrome and a running RabbitMQ on this computer with the web STOMP
 plugin (port 15674), and `rabbitmqctl`. Chrome runs without a window, with a profile that is
 thrown away. `test/test-network.mjs` answers for `perspectives.domains`, `joopringelberg.nl`
 and `mycontexts.com`, so no real server is contacted and `/etc/hosts` does not matter. In
@@ -69,7 +70,7 @@ RabbitMQ the test uses its own virtual host; that and its accounts are named or 
 ## An app to give to someone
 
 ```sh
-pnpm --filter mycontexts-desktop run test:release  # M2 to M5 with the packaged app
+pnpm --filter mycontexts-desktop run test:release  # M2 to M5 and M7 with the packaged app
 pnpm --filter mycontexts-desktop run make:release  # makes dist/MyContexts-<version>.dmg
 ```
 
@@ -114,7 +115,7 @@ notice says that there are no backups. `test:m5` covers this section.
   problem are in `backup.json` in the data directory.
 - **Opening a backup** is possible in an app without an installation, or after a move. It is read-only: the PDR
   refuses every change, does not connect to the broker, and nothing that it writes for itself
-  stays in the file. "Close this backup" removes it and its keys from that computer.
+  stays in the file, unless the user [goes on with it](#going-on-after-losing-the-computer). "Close this backup" removes it and its keys from that computer.
 - **Moving** makes a last backup, `(move)`, that others can write with. First the PDR stops.
   The installation is then `retiring`; if the backup fails, the user can try again or go on.
   When it has been checked the installation becomes `retired`, which cannot be undone, and only
@@ -123,6 +124,28 @@ notice says that there are no backups. `test:m5` covers this section.
 - **One computer.** A move file that has been opened is marked as used and then opens
   read-only. A copy of the file does not know this: using two copies is a mistake that the app
   cannot prevent. It only tells the user.
+
+## Going on after losing the computer
+
+Somebody whose computer is lost opens the last backup elsewhere and chooses "Continue with this backup".
+The PDR then asks all contacts what they know; the
+[protocol](../perspectives-core/docsources/recovery.md) is part of `perspectives-core`. `test:m7` covers this.
+
+- **Until all contacts have answered** the installation is `recovering`: everything can be looked up and
+  nothing changed. It can be interrupted at any moment. A contact answers when he uses MyContexts, in
+  the browser or on the desktop, with a version that has this protocol.
+- **Continuing without some contacts** is possible. What the user shares with them stays locked until
+  they have answered.
+- **The report** in Settings, tab Backup, tells which contexts came back, which changes could not be put
+  back, what the old computer still sent, and since when unshared changes are missing.
+- **The old computer** hears that it has been replaced as soon as it is online. It is then `superseded`:
+  it can be consulted but not changed. The same goes for a second copy that the user went on with by
+  mistake, after he has chosen between the two. "Continue here" reverses that choice.
+- **Nothing is thrown away.** If another backup is opened on a superseded computer, its installation file
+  stays in the data directory as `superseded <time>.mycontexts`.
+
+The access of the installation file (`host/installation-file.mjs`) decides; the PDR reports to the host
+when it has to change, and the host then replaces the process.
 
 ## The PDR host
 

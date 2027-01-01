@@ -223,7 +223,8 @@ that observed later writes. A strict resource flush alone is not that protocol.
 ### Current milestone blockers and next steps
 
 The [desktop milestone plan](../../mycontexts-desktop/PLAN.md) determines the order
-of work. The list below records the requirements for recovery after loss (M7);
+of work. Recovery after loss (M7) is described in [recovery](../docsources/recovery.md). The list
+below records the requirements as they were before that;
 shutdown and backup are covered by M3 and M5.
 
 The native marker now supplies clean-shutdown, restored-profile and local
@@ -302,6 +303,9 @@ incomplete, and equal versions do not rule out conflicting content. No recovery
 or activation decision may be based on this inventory alone.
 
 ### User-directed recovery context (design, not implemented)
+
+> M7 implements recovery with a signed decision between PDRs instead of this context; see
+> [recovery](../docsources/recovery.md). The context below could still be added on top of it.
 
 The proposed register is an ordinary Perspectives context, with the owner as
 the decision maker and explicitly selected peers able to retain and exchange
