@@ -8,6 +8,7 @@ import sharedWorkerUrl from "perspectives-sharedworker?sharedworker&url";
 import PouchDB from "pouchdb-browser";
 import { getInstallationData } from "./installationData";
 import { desktopHost, type DesktopMark } from "./desktopHost";
+import { requireHere } from "./browserMove";
 
 ///////////////////////////////////////////////////////////////////////////////////////////////
 //               options    DEBUGGING ONLY
@@ -146,6 +147,7 @@ export async function startPDR(): Promise<void>
     configurePDRproxy("messagePortChannel", { messagePort: await host.connect(), traceTimings });
     return;
   }
+  await requireHere();
 
   function isIOS() {
     return /iPhone|iPad|iPod/i.test(navigator.userAgent);

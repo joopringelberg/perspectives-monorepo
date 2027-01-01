@@ -5,7 +5,8 @@ import NotificationsSettings from './notificationsSettings';
 import {i18next} from 'perspectives-react';
 import { ModelSettings } from './modelSettings';
 import { BackupSettings } from './desktopBackup';
-import { desktopHost } from './desktopHost';
+import { desktopHost, isDesktop } from './desktopHost';
+import { MoveToDesktop } from './moveToDesktop';
 
 const Settings: React.FC<{ tab?: 'notifications' | 'backup' }> = ({ tab = 'notifications' }) => {
   return (
@@ -18,6 +19,9 @@ const Settings: React.FC<{ tab?: 'notifications' | 'backup' }> = ({ tab = 'notif
       </Tab>
       {desktopHost() && <Tab eventKey="backup" title={i18next.t('settings_backup', { ns: 'mycontexts' })} mountOnEnter unmountOnExit>
         <BackupSettings/>
+      </Tab>}
+      {!isDesktop() && <Tab eventKey="move" title={i18next.t('settings_move', { ns: 'mycontexts' })} mountOnEnter unmountOnExit>
+        <MoveToDesktop/>
       </Tab>}
     </Tabs>
   )

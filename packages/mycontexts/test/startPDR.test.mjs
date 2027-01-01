@@ -13,7 +13,7 @@ const code = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true }
 }).outputText;
 
-function loadStartup({ userAgent, host }) {
+function loadStartup({ userAgent, host, moved }) {
   const calls = [];
   const pageWorker = () => {};
   const mocks = {
@@ -23,6 +23,7 @@ function loadStartup({ userAgent, host }) {
     'pouchdb-browser': {},
     './installationData': {},
     './desktopHost': { desktopHost: () => host },
+    './browserMove': { requireHere: async () => { if (moved) throw new Error('moved'); } },
   };
   const exports = {};
   const context = {
@@ -68,14 +69,20 @@ for (const userAgent of ['iPhone Safari', 'Android Chrome', 'Safari']) {
   });
 }
 
-test('browser retains SharedWorker selection for Chrome', () => {
+test('browser retains SharedWorker selection for Chrome', async () => {
   const { start, calls } = loadStartup({ userAgent: 'Chrome Safari' });
-  start();
+  await start();
   assert.equal(calls[0][0], 'sharedWorkerChannel');
 });
 
-test('browser retains SharedWorker selection for Firefox on Android', () => {
+test('browser retains SharedWorker selection for Firefox on Android', async () => {
   const { start, calls } = loadStartup({ userAgent: 'Android Firefox' });
-  start();
+  await start();
   assert.equal(calls[0][0], 'sharedWorkerChannel');
+});
+
+test('an installation that has moved to the desktop is not started in the browser', async () => {
+  const { start, calls } = loadStartup({ userAgent: 'Chrome Safari', moved: true });
+  await assert.rejects(start(), /moved/);
+  assert.equal(calls.length, 0);
 });

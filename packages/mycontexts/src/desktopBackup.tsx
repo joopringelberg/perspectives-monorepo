@@ -19,7 +19,7 @@ export const showMoment = (moment?: string | number): string =>
   moment ? new Date(moment).toLocaleString(i18next.language, { dateStyle: "long", timeStyle: "short" }) : "";
 
 // The desktop application names the problems that a user can solve; others are shown as they are.
-function explain(problem: unknown): string {
+export function explain(problem: unknown): string {
   const text = problem instanceof Error ? problem.message : String(problem);
   const key = `backup_error_${text.replace(/^backup:/, "")}`;
   return i18next.exists(key, { ns: "mycontexts" }) ? i18next.t(key, { ns: "mycontexts" }) : t("error_other", { reason: text });

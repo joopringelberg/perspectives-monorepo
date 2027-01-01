@@ -6,6 +6,7 @@ import * as ReactDOMClient from 'react-dom/client';
 // keep App from loading when there is no network.
 import 'bootswatch/dist/spacelab/bootstrap.min.css';
 import { desktopHost, type BackupStatus } from './desktopHost';
+import { isMoving, movedToDesktop, whenMoveHasEnded } from './browserMove';
 
 // Add the axe-core integration in development mode only
 if (import.meta.env.DEV && import.meta.env.VITE_DISABLE_AXE !== 'true') {
@@ -38,6 +39,18 @@ async function start(): Promise<void> {
     const [{ prepareDesktopStartError }, { MovedInstallation }] = await Promise.all([import('./desktopStartError'), import('./desktopBackup')]);
     await prepareDesktopStartError();
     root.render(<MovedInstallation status={status} />);
+    return;
+  }
+  const moving = await isMoving();
+  const moved = await movedToDesktop();
+  if (moving || moved) {
+    const [{ initI18next }, { MovedInBrowser, MovingElsewhere }] = await Promise.all([import('./i18next'), import('./moveToDesktop')]);
+    await initI18next();
+    if (moving) {
+      root.render(<MovingElsewhere />);
+      await whenMoveHasEnded();
+      window.location.reload();
+    } else root.render(<MovedInBrowser moved={moved!} />);
     return;
   }
   // App reads settings as soon as it is loaded.

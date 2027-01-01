@@ -22,9 +22,10 @@ import * as React from 'react'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import ManageScreen from './manageScreen.tsx'
+import { movedToDesktop } from './browserMove'
 
-createRoot(document.getElementById('root')!).render(
+void movedToDesktop().then(moved => createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ManageScreen />
+    <ManageScreen hasMoved={moved !== undefined} />
   </StrictMode>,
-)
+))

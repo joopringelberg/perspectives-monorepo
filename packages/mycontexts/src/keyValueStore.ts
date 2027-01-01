@@ -17,6 +17,11 @@ export function del(key: string): Promise<void> {
   return desktopHost()?.keyValues.del(key) ?? browserStore.del(key);
 }
 
+// Only in the browser.
+export function entries(): Promise<[string, unknown][]> {
+  return browserStore.entries<string, unknown>();
+}
+
 export function clear(): Promise<void> {
   if (desktopHost()) return Promise.reject(new Error("The desktop application cannot remove an installation yet."));
   return browserStore.clear();

@@ -62,7 +62,7 @@ export interface KeyPair {
   transportPublicKey: JsonWebKey
 }
 
-export const KeyPairFileUploader: FC<{ setKeyPairFile: (json: KeyPair | null) => void }> = ({ setKeyPairFile: setKeyPairFile }) => {
+export const KeyPairFileUploader: FC<{ setKeyPairFile: (json: KeyPair | null) => void, label?: string }> = ({ setKeyPairFile, label }) => {
   const [feedback, setFeedback] = useState('');
   function handleCryptoKeys(event: ChangeEvent<HTMLInputElement>)
   {
@@ -97,7 +97,7 @@ export const KeyPairFileUploader: FC<{ setKeyPairFile: (json: KeyPair | null) =>
 
   return (
     <Form.Group controlId="formKeyFileUploadNotFirstInstallation" className="mt-3">
-      <Form.Label>{ i18next.t( "uploadkeypairdialog_Title", {ns: "mycontexts"} )}</Form.Label>
+      <Form.Label>{ label ?? i18next.t( "uploadkeypairdialog_Title", {ns: "mycontexts"} )}</Form.Label>
       <Form.Control type="file" required onChange={handleCryptoKeys}/>
     <Form.Control.Feedback type="invalid">{ feedback }</Form.Control.Feedback>
   </Form.Group>

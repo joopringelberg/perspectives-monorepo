@@ -18,6 +18,7 @@
     "publish:root": "pnpm run build:root && BUILD_PATH=/ pnpm --filter arc-editor run build:into-mycontexts && rsync -avz --exclude='/assets/' --exclude='/AppImages/' ./dist/ joop@inplace.works:/var/www/mycontexts.com/ && rsync -avz --delete --itemize-changes ./dist/assets/ joop@inplace.works:/var/www/mycontexts.com/assets/ && rsync -avz --delete --itemize-changes ./dist/AppImages/ joop@inplace.works:/var/www/mycontexts.com/AppImages/"
   },
   "dependencies": {
+    "@noble/hashes": "^1.8.0",
     "@paralleldrive/cuid2": "^2.2.2",
     "@types/pouchdb-browser": "^6.1.5",
     "bootstrap-icons": "^1.13.1",

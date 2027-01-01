@@ -36,7 +36,8 @@ import { constructPouchdbUser, getInstallationData } from "./installationData";
 import { clear, set, del } from './keyValueStore';
 import { startPDR } from "./startPDR";
 
-export default function ManageScreen()
+// An installation that has moved to the desktop application can only be removed.
+export default function ManageScreen({ hasMoved }: { hasMoved: boolean })
 {
   const appLocation = thisAppsLocation();
   return  <div className="introductionSplash text-muted">
@@ -61,6 +62,7 @@ export default function ManageScreen()
                   <Button variant="danger" onClick={deleteAccountFromIndexedDB}>Remove all data from IndexedDB</Button>
                 </Col>
               </Row>
+              {!hasMoved && <>
               <Row>
                 <Col className="alert alert-danger">
                   Removes your installation when you have your data in a Couchdb Database.
@@ -96,6 +98,7 @@ export default function ManageScreen()
                   <Button variant="secondary" onClick={swapToRemoteCouchdb}>SwapToRemoteCouchdb</Button>
                 </Col>
               </Row>
+              </>}
               <Row>
               <Col className="alert alert-light">
                   I have finished here. Just take me to my contexts!
