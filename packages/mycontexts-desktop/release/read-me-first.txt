@@ -16,6 +16,11 @@ Installeren
 Doe dit alleen als u dit bestand rechtstreeks hebt gekregen van iemand die u
 vertrouwt.
 
+Gebruikt u MyContexts al in een browser?
+Installeer dan niet opnieuw, maar verhuis. Ga in de browser naar Settings >
+Desktop-app en volg de aanwijzingen. Open het bestand dat u krijgt in de app met
+"Open een reservekopie". Daarna werkt MyContexts niet meer in die browser.
+
 Belangrijk
 - Dit is een proefversie. Gebruik haar nog niet voor gevoelige gegevens, zoals
   dossiers van cliënten.
@@ -50,6 +55,11 @@ Installing
    MyContexts and click "Open Anyway". Confirm with your password. You only do this
    once for each version.
 Only do this if you got this file directly from someone you trust.
+
+Do you already use MyContexts in a browser?
+Then do not install again, but move. In the browser, go to Settings > Desktop app
+and follow the instructions. Open the file that you get in the app with "Open a
+backup". After that, MyContexts no longer works in that browser.
 
 Important
 - This is a trial version. Do not use it for sensitive data yet, such as client

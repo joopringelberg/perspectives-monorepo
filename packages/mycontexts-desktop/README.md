@@ -1,8 +1,8 @@
 # MyContexts desktop
 
 The order of work and current progress are in the [milestone plan](PLAN.md).
-The first four sections describe the application. The rest of this document
-describes the experiments done before it, all in `diagnostics/`.
+The sections up to and including "The PDR host" describe the application. The rest of this
+document describes the experiments done before it, all in `diagnostics/`.
 
 ## The development app
 
@@ -21,7 +21,18 @@ pnpm --filter mycontexts-desktop run test:m3            # quitting, crashing and
 pnpm --filter mycontexts-desktop run test:m4            # working with a browser user, through a real broker
 pnpm --filter mycontexts-desktop run test:m5            # backups and moving to another computer
 pnpm --filter mycontexts-desktop run test:m7            # going on with a backup after losing the computer
+pnpm --filter mycontexts-desktop run test:m8            # moving from the browser to the desktop
 ```
+
+These scripts in `scripts/` save time and show only the results. If Rust is not installed for your user, set
+`MYCONTEXTS_RUST` to a directory with its `rustup` and `cargo` homes.
+
+- `rebuild.sh` rebuilds the app after a change; `rebuild.sh core` also the PDR for the browser, which the
+  tests with Chrome need after a change in `perspectives-core` or `perspectives-proxy`.
+- `run-one.sh m8` runs one test file against what has been built.
+- `run-all.sh` runs the tests of all milestones and of the shared code; `run-all.sh release` does so with the
+  packaged app and then makes the disk image.
+- `with-rust.sh <command>` runs any other command that needs Rust.
 
 The program is `src-tauri/target/debug/mycontexts-desktop-spike` (or in `CARGO_TARGET_DIR`).
 
@@ -60,7 +71,7 @@ them write to the same build directories.
 `test:m3` starts from `test/fixtures/made-by-m2.tar.xz`, an installation with a synthetic
 account that was made by the version of M2. It imitates sleep by suspending the processes.
 
-`test:m4`, `test:m5` and `test:m7` also need Google Chrome and a running RabbitMQ on this computer with the web STOMP
+`test:m4`, `test:m5`, `test:m7` and `test:m8` also need Google Chrome and a running RabbitMQ on this computer with the web STOMP
 plugin (port 15674), and `rabbitmqctl`. Chrome runs without a window, with a profile that is
 thrown away. `test/test-network.mjs` answers for `perspectives.domains`, `joopringelberg.nl`
 and `mycontexts.com`, so no real server is contacted and `/etc/hosts` does not matter. In
@@ -70,7 +81,7 @@ RabbitMQ the test uses its own virtual host; that and its accounts are named or 
 ## An app to give to someone
 
 ```sh
-pnpm --filter mycontexts-desktop run test:release  # M2 to M5 and M7 with the packaged app
+pnpm --filter mycontexts-desktop run test:release  # M2 to M5, M7 and M8 with the packaged app
 pnpm --filter mycontexts-desktop run make:release  # makes dist/MyContexts-<version>.dmg
 ```
 
@@ -146,6 +157,32 @@ The PDR then asks all contacts what they know; the
 
 The access of the installation file (`host/installation-file.mjs`) decides; the PDR reports to the host
 when it has to change, and the host then replaces the process.
+
+## Moving from the browser
+
+Somebody who uses MyContexts in a browser moves to the app in Settings, tab Desktop app. That makes a file like
+the last backup of a [move](#backups-and-moving), which is opened in the app in the same way. `test:m8` covers this.
+
+- **The keys.** A browser cannot export the private keys that it works with. It does keep a copy of a key pair
+  that it made itself, at the first installation of the user. Otherwise the user has to choose the key file
+  that was saved then ("MyContexts-passport"). Before anything changes, MyContexts says so and checks that the
+  file belongs to this account.
+- **Without the key file** the installation stays in the browser and nothing changes. The user is told how the
+  file is called, and that the browser in which he started can move without it.
+- **What goes along.** All current revisions of all documents with their files, including waiting messages, and the
+  settings. The desktop goes on with the same queue at the broker. Views are made again.
+- **The file** has format 2: documents instead of an installation file, which a browser cannot make.
+  `moveFile.ts` of `mycontexts` writes it and `host/browser-documents.mjs` turns it into an installation file.
+  Versions of the app before 0.1.3 say that they are too old for it.
+- **One page at a time.** The page that moves the installation holds a lock, stops the PDR for all windows, writes
+  the file and reads it back. Only then it records `movedToDesktop`, after which this browser never starts the PDR
+  again. Until then a failure, or closing the page, leaves everything as it was.
+- **Afterwards** the data stay in the browser, with the keys, so that the file can be made again if it got lost.
+  The page `manage.html` can remove them.
+- **Not possible** for an installation with its data in a CouchDB database of the user, or in a browser without
+  `indexedDB.databases` or `CompressionStream` (Firefox before 126, Safari before 16.4). The user is told.
+
+The tests use Chrome. Safari, in which the PDR runs in a page, has to be checked by hand.
 
 ## The PDR host
 

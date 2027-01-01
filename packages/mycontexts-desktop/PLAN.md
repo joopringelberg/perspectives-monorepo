@@ -6,7 +6,7 @@ order, this one applies.
 
 ## Milestones
 
-**Current milestone: M8**
+**Current milestone: M9**
 
 - [x] ~~**M1 — The real PDR runs on durable storage, without a window**~~ — reached 2026-12-28;
   `test:m1` passed (29 tests, including 20 forced kills); commit ebb135064
@@ -22,7 +22,8 @@ order, this one applies.
   `test:release` passed (30 tests of M2 to M5 with the packaged app); commit eb0be5efb
 - [x] ~~**M7 — Recovery after losing a computer**~~ — reached 2027-01-01;
   `test:m7` passed (30 tests, 8 of them with the real app as five computers, Chrome and RabbitMQ); commit 416a02d78
-- [ ] **M8 — Moving an existing browser installation to the desktop**
+- [x] ~~**M8 — Moving an existing browser installation to the desktop**~~ — reached 2027-01-01;
+  `test:m8` passed (9 tests, 6 of them with Chrome, the real app and RabbitMQ); commit 4f1a07028
 - [ ] **M9 — Windows and Linux**
 
 ## Instructions for Copilot
@@ -271,13 +272,15 @@ private keys, so the user supplies the key file saved at installation; use the k
 pair still kept in browser storage where it exists.
 
 **Done when** `test:m8` shows that:
-- [ ] a synthetic browser installation with files and waiting messages moves completely
+- [x] a synthetic browser installation with files and waiting messages moves completely
       and stays connected to its peers;
-- [ ] the browser copy refuses to start after a successful move and is untouched after
+- [x] the browser copy refuses to start after a successful move and is untouched after
       a failed one;
-- [ ] a user without a key file is told so before anything changes.
+- [x] a user without a key file is told so before anything changes.
 
-**Needed from Joop:** what to offer users who no longer have their key file.
+**For Joop to judge:** what users without a key file are offered; see the decision log of 2027-01-01.
+
+**To check by hand:** a move from Safari, where the PDR runs in a page. The test uses Chrome.
 
 ## M9 — Windows and Linux
 
@@ -317,8 +320,10 @@ These matter, but the desktop milestones do not depend on them.
   the broker, which otherwise fills up; linking contexts that came back in the user's own overviews.
 - **Consulting a backup next to the installation in use.** Now this needs a computer, or a macOS
   account, without an installation.
-- **Removing a moved installation** from the old computer. It keeps its data, so that the last
-  backup can be made again.
+- **Removing a moved installation** from the old computer or the browser. It keeps its data, in the browser
+  with the keys, so that the last backup can be made again. In the browser, `manage.html` can already do it.
+- **Saving the key file again** from a browser that still has the key pair, for a user who lost the file.
+- **Moving an installation with its data in CouchDB** to the desktop.
 - **Mobile.** M2's proxy channel and key-value interface are meant to be reused. The
   Node process is not: mobile needs its own way to run the PDR.
 
@@ -357,3 +362,7 @@ These matter, but the desktop milestones do not depend on them.
 | 2026-12-29 | Recovered changes do not trigger automatic actions | The lost computer has already carried those out |
 | 2026-12-29 | A restored copy gets its own queue at the broker | Otherwise the old computer could take its messages |
 | 2026-12-29 | Decisions are only accepted with the key that the receiver already has of the user | With a public identifier, a message could bring its own key and retire the installation of somebody else |
+| 2027-01-01 | Without a key file a browser installation stays where it is, and can be used as before. The user is told which file to look for, and that the browser in which he started can move without it | The browser cannot give its private keys. New keys would be a new identity to all contacts, or need a way to replace keys that others can trust |
+| 2027-01-01 | The file of a browser has the documents of its databases; the app makes the installation file from them | A browser would need SQLite and PouchDB's LevelDB adapter to make that file. The lock, the checks and the use in the app are those of M5 |
+| 2027-01-01 | During a move the browser only holds a lock, and records nothing until the file has been read back | The lock disappears with the page, so that a move that was cut off needs no repair |
+| 2027-01-01 | The browser cannot know whether the user has kept the file, so it can make the file again | Only some browsers can write to a chosen place and read it back |
