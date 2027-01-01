@@ -137,7 +137,7 @@ export class Backups {
 
   // What is not given stays as it is. make tells whether to start with a backup right away.
   configure({ folder, secret, make }) {
-    if (this.#file.access === "readonly") throw new Error("There are no backups of a backup");
+    if (this.#file.access === "readonly" || this.#file.access === "superseded") throw new Error("There are no backups of a backup");
     if (secret) this.#secret = secret;
     if (folder) this.#save({ folder, problem: undefined });
     if (make && this.#file.access === "writable") this.make().catch(() => { /* The status tells. */ });

@@ -12,16 +12,21 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 
 const APPLICATION_ID = 0x4d594358; // "MYCX"
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 // access tells what may be done with this copy of the installation, since accessSince:
 //   writable: everything. readonly: this is an earlier state, opened from a backup; it never changes.
 //   retiring: the last backup is being made, to move to another computer; the PDR no longer runs.
 //   retired: the installation has moved; it can never be used here again.
-const ACCESS = `
-  access TEXT NOT NULL DEFAULT 'writable' CHECK (access IN ('writable', 'readonly', 'retiring', 'retired'))`;
+//   recovering: the user goes on with this backup, but first it has to learn what happened after it was made.
+//   superseded: the user has gone on with a backup of this installation elsewhere. It never changes any more.
+const accessIn = (...values) => `
+  access TEXT NOT NULL DEFAULT 'writable' CHECK (access IN (${values.map(value => `'${value}'`).join(", ")}))`;
+const FIRST_ACCESS = accessIn("writable", "readonly", "retiring", "retired");
+const ACCESS = accessIn("writable", "readonly", "retiring", "retired", "recovering", "superseded");
 const ACCESS_SINCE = "accessSince TEXT";
+const INSTALLATION = `(id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL CHECK (state IN ('installing', 'complete')), clean INTEGER NOT NULL DEFAULT 1, ${ACCESS}, ${ACCESS_SINCE})`;
 const SCHEMA = `
-  CREATE TABLE installation (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL CHECK (state IN ('installing', 'complete')), clean INTEGER NOT NULL DEFAULT 1, ${ACCESS}, ${ACCESS_SINCE});
+  CREATE TABLE installation ${INSTALLATION};
   INSERT INTO installation (id, state) VALUES (1, 'installing');
   CREATE TABLE databases (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, required INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE entries (id INTEGER PRIMARY KEY, db INTEGER NOT NULL REFERENCES databases (id), key BLOB NOT NULL, value BLOB NOT NULL, UNIQUE (db, key));
@@ -30,8 +35,14 @@ const SCHEMA = `
 // UPGRADES[n] brings a file of version n to version n + 1.
 const UPGRADES = {
   1: "ALTER TABLE installation ADD COLUMN clean INTEGER NOT NULL DEFAULT 1;",
-  2: `ALTER TABLE installation ADD COLUMN ${ACCESS}; ALTER TABLE installation ADD COLUMN ${ACCESS_SINCE};`,
+  2: `ALTER TABLE installation ADD COLUMN ${FIRST_ACCESS}; ALTER TABLE installation ADD COLUMN ${ACCESS_SINCE};`,
+  3: `
+    CREATE TABLE nextInstallation ${INSTALLATION};
+    INSERT INTO nextInstallation SELECT id, state, clean, access, accessSince FROM installation;
+    DROP TABLE installation;
+    ALTER TABLE nextInstallation RENAME TO installation;`,
 };
+const UNCHANGING = new Set(["readonly", "superseded"]);
 const SQLITE_BUSY = 5;
 const ITERATOR_PAGE = 100;
 const VIEW_MARK = "-mrview-";
@@ -99,7 +110,7 @@ export class InstallationFile {
       // Until markStopped is called, this use of the file has not ended well.
       const { clean, access, accessSince } = this.#db.prepare("SELECT * FROM installation").get() ?? {};
       Object.assign(this, { stoppedCleanly: clean === 1, access, accessSince });
-      if (access === "writable") this.#db.exec("UPDATE installation SET clean = 0");
+      if (this.#isInUse) this.#db.exec("UPDATE installation SET clean = 0");
     } catch (error) {
       this.#db.close();
       this.#db = undefined;
@@ -127,18 +138,16 @@ export class InstallationFile {
     if (version > SCHEMA_VERSION) throw new Error("it was made by a newer version of MyContexts");
     if (version < 1) throw new Error(`unsupported version ${version}`);
     this.#configure();
-    if (version >= 3 && this.#db.prepare("SELECT access FROM installation").get()?.access === "readonly") {
+    const { access } = version >= 3 && this.#db.prepare("SELECT access FROM installation").get() || {};
+    if (UNCHANGING.has(access)) {
       // The PDR writes while it starts and reads. All of that stays in one transaction that is never committed.
       this.#db.exec("BEGIN IMMEDIATE");
       this.#grouping = this.#groupOpen = true;
-      this.access = "readonly";
+      this.access = access;
     }
     const [check] = this.#db.prepare("PRAGMA integrity_check(1)").all();
     if (check.integrity_check !== "ok") throw new Error(check.integrity_check);
-    for (let current = version; current < SCHEMA_VERSION; current++) {
-      const upgrade = `${UPGRADES[current]} PRAGMA user_version = ${current + 1};`;
-      this.#db.exec(this.#groupOpen ? upgrade : `BEGIN IMMEDIATE; ${upgrade} COMMIT;`);
-    }
+    this.#upgrade();
     if (this.state === "complete") {
       const required = this.#db.prepare(
         "SELECT name, EXISTS (SELECT 1 FROM entries WHERE db = databases.id) AS filled FROM databases WHERE required = 1",
@@ -147,6 +156,22 @@ export class InstallationFile {
       const missing = required.filter(row => !row.filled).map(row => row.name);
       if (missing.length > 0) throw new Error(`missing data in ${missing.join(", ")}`);
     }
+  }
+
+  #upgrade() {
+    const { user_version: version } = this.#db.prepare("PRAGMA user_version").get();
+    for (let current = version; current < SCHEMA_VERSION; current++) {
+      const upgrade = `${UPGRADES[current]} PRAGMA user_version = ${current + 1};`;
+      this.#db.exec(this.#groupOpen ? upgrade : `BEGIN IMMEDIATE; ${upgrade} COMMIT;`);
+    }
+  }
+
+  get #isUnchanging() {
+    return UNCHANGING.has(this.access);
+  }
+
+  get #isInUse() {
+    return this.access === "writable" || this.access === "recovering";
   }
 
   get state() {
@@ -188,7 +213,7 @@ export class InstallationFile {
     this.#failure = undefined;
     this.#grouping = false;
     this.#rollBack();
-    if (this.access === "readonly") return;
+    if (this.#isUnchanging) return;
     // Whoever tries this hears of a failure from the exception.
     const report = this.onFailure;
     this.onFailure = () => {};
@@ -205,7 +230,7 @@ export class InstallationFile {
 
   commit() {
     if (this.#failure) throw this.#failure;
-    if (!this.#groupOpen || this.access === "readonly") return;
+    if (!this.#groupOpen || this.#isUnchanging) return;
     this.#guard(() => {
       this.#db.exec("COMMIT");
       this.#groupOpen = false;
@@ -333,14 +358,27 @@ export class InstallationFile {
 
   // Records that everything was saved. Nothing may be written after this.
   markStopped() {
-    if (this.access !== "writable") return;
+    if (!this.#isInUse) return;
     this.transaction(() => this.#db.exec("UPDATE installation SET clean = 1"));
     this.commit();
   }
 
   setAccess(access, since) {
-    if (this.access === "readonly" || (this.access === "retired" && access !== "retired")) throw new Error(`A ${this.access} installation stays as it is`);
+    if (this.#isUnchanging || (this.access === "retired" && access !== "retired")) throw new Error(`A ${this.access} installation stays as it is`);
     this.#changeAccess(access, since);
+  }
+
+  // Makes a copy that did not change until now ready to go on. The values are for the PDR.
+  startRecovery(since, values) {
+    if (!this.#isUnchanging && this.access !== "recovering") throw new Error(`A ${this.access} installation has nothing to recover`);
+    if (this.#isUnchanging) {
+      this.#grouping = false;
+      this.#rollBack();
+      this.access = "recovering";
+      this.#statements.clear();
+      this.#guard(() => this.#upgrade());
+    }
+    this.#changeAccess("recovering", since, values);
   }
 
   // Only for a copy that has just been restored from a backup.
@@ -348,8 +386,11 @@ export class InstallationFile {
     this.#changeAccess(access, since);
   }
 
-  #changeAccess(access, since) {
-    this.transaction(() => this.#db.prepare("UPDATE installation SET access = ?, accessSince = ?").run(access, since));
+  #changeAccess(access, since, values = {}) {
+    this.transaction(() => {
+      this.#db.prepare("UPDATE installation SET access = ?, accessSince = ?").run(access, since);
+      for (const [key, value] of Object.entries(values)) this.setValue(key, JSON.stringify(value));
+    });
     this.commit();
     // The file must say this even if it gets separated from its log.
     this.#guard(() => this.#db.exec("PRAGMA wal_checkpoint(TRUNCATE)"));

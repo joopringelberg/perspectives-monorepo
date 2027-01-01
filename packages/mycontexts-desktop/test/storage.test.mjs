@@ -242,6 +242,46 @@ test("an installation cannot be opened twice at the same time", async t => {
   InstallationFile.open(path).close();
 });
 
+test("a backup never changes until its user goes on with it, also if it has the previous form", async t => {
+  const path = await completeInstallation(t);
+  const file = InstallationFile.open(path);
+  file.setRestoredAccess("readonly", "2026-12-29T12:00:00.000Z");
+  file.close();
+  const db = new DatabaseSync(path);
+  db.exec(`
+    BEGIN;
+    ALTER TABLE installation RENAME TO present;
+    CREATE TABLE installation (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL, clean INTEGER NOT NULL DEFAULT 1,
+      access TEXT NOT NULL DEFAULT 'writable' CHECK (access IN ('writable', 'readonly', 'retiring', 'retired')), accessSince TEXT);
+    INSERT INTO installation SELECT id, state, clean, access, accessSince FROM present;
+    DROP TABLE present;
+    PRAGMA user_version = 3;
+    COMMIT; PRAGMA wal_checkpoint(TRUNCATE);`);
+  db.close();
+  const before = await readFile(path);
+  const consulted = InstallationFile.open(path);
+  consulted.setValue("written", "true");
+  consulted.commit();
+  assert.throws(() => consulted.setAccess("writable", null), /stays as it is/);
+  consulted.close();
+  assert.ok(before.equals(await readFile(path)));
+
+  const recovering = InstallationFile.open(path);
+  recovering.setValue("written", "true");
+  recovering.startRecovery("2026-12-30T12:00:00.000Z", { request: 1 });
+  recovering.close();
+  const next = InstallationFile.open(path);
+  assert.deepEqual([next.access, next.getValue("written"), next.getValue("request")], ["recovering", undefined, 1]);
+  next.setAccess("superseded", "2026-12-31T12:00:00.000Z");
+  next.close();
+  const superseded = InstallationFile.open(path);
+  superseded.setValue("written", "true");
+  superseded.close();
+  const last = InstallationFile.open(path);
+  assert.deepEqual([last.access, last.getValue("written")], ["superseded", undefined]);
+  last.close();
+});
+
 test("a storage failure is reported, not mistaken for missing data", async t => {
   const path = join(await directory(t), "installation.mycontexts");
   const file = InstallationFile.create(path);

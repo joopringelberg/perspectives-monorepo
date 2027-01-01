@@ -274,7 +274,7 @@ impl Desktop {
             let keys = self.stored_identity(account)?.ok_or("keysMissing")?;
             self.set_identity(account, &keys)?;
             // There are no backups of a backup.
-            if opened["access"] != "readonly" {
+            if opened["access"] != "readonly" && opened["access"] != "superseded" {
                 self.use_backup_key();
             }
         }
@@ -351,6 +351,8 @@ impl Desktop {
             if let Err(error) = fs::write(self.directory.join(INSTALLED), "") {
                 eprintln!("Could not record the installation: {error}");
             }
+        } else if kind.as_deref() == Some("restarting") {
+            self.replacing.store(true, Ordering::SeqCst);
         } else if kind.as_deref() == Some("saveFailed") {
             let desktop = self.clone();
             let reason = frame.text("error").unwrap_or_default();
@@ -510,7 +512,8 @@ impl Desktop {
             "chooseFolder" => self.choose_path(Wanted::Folder, &self.backup_folder),
             "chooseBackup" => self.choose_path(Wanted::File, &self.backup_file),
             "configure" => self.configure_backup(request.text("passphrase")),
-            "move" | "cancelMove" => {
+            "recoveryStatus" | "continueWithout" => self.request(Frame::new(&operation)),
+            "move" | "cancelMove" | "recover" => {
                 self.finish(None);
                 self.last_request(Frame::new(&operation))
             }

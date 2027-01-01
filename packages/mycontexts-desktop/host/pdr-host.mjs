@@ -4,8 +4,8 @@
 // Runs the PDR for one installation and lets clients (windows) talk to it.
 
 import console from "node:console";
-import { existsSync, renameSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, linkSync, renameSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { BackupError, setStage, STAGE } from "./backup-file.mjs";
@@ -44,6 +44,9 @@ export class PdrHost {
   #subscriptions = new Map();
   #ownIndex;
   #ownRequests = 0;
+  // This process is ending because the installation goes on in another way.
+  #ending;
+  #stopping = false;
 
   // send delivers { type: "message", client, message }, { type: "installed" } and
   // { type: "saveFailed", error } to the application.
@@ -77,7 +80,9 @@ export class PdrHost {
     this.#pdr.configureNodeKeyValueStore(values);
     this.#pdr.configureNodeLocalDatabaseFactory(this.#databases);
     this.#pdr.configureGroupedStorage(() => file.commit());
-    if (file.access === "readonly") this.#pdr.configureReadOnly();
+    if (this.#isUnchanging) this.#pdr.configureReadOnly();
+    if (file.access === "recovering") this.#pdr.configureRecovering();
+    this.#pdr.onRecovery(event => this.#onRecovery(event));
     this.#pdr.receivePDRStatusMessageChannel((action, message, target = "overlay") => {
       for (const [index, channel] of Object.entries(this.#channels)) {
         if (Number(index) !== this.#ownIndex) channel.postMessage({ responseType: "PDRMessage", action, message, target });
@@ -216,6 +221,7 @@ export class PdrHost {
 
   #requireOpen() {
     if (!this.#file) throw new Error("No installation is open");
+    if (this.#ending) throw new Error("The PDR is stopping");
   }
 
   #requireAccount(name, user) {
@@ -226,7 +232,13 @@ export class PdrHost {
   // Finishes and saves all accepted work, records that and closes the file. The caller must not hand
   // over new work meanwhile. After a failure nothing has been closed and stopping can be tried again.
   async stop() {
+    if (this.#ending) return this.#ending;
     if (!this.#file) return;
+    this.#stopping = true;
+    await this.#stop().finally(() => { this.#stopping = false; });
+  }
+
+  async #stop() {
     if (this.#file.failure) {
       // What the PDR has in memory no longer fits what is in the file; the file is right.
       await this.#backups.stop();
@@ -239,6 +251,16 @@ export class PdrHost {
   }
 
   async #stopPdr() {
+    this.#stopping = true;
+    try {
+      await this.#endPdr();
+    } catch (error) {
+      this.#stopping = false;
+      throw error;
+    }
+  }
+
+  async #endPdr() {
     await this.#starting?.promise;
     if (this.#running) {
       // This request is handled after all earlier ones; whether it succeeds is for stopPDR to say.
@@ -263,6 +285,10 @@ export class PdrHost {
 
   get #hasMoved() {
     return this.#file.access === "retiring" || this.#file.access === "retired";
+  }
+
+  get #isUnchanging() {
+    return this.#file.access === "readonly" || this.#file.access === "superseded";
   }
 
   get #restoredPath() {
@@ -290,7 +316,7 @@ export class PdrHost {
   // The process has to end after this and the next three.
   async move() {
     this.#requireOpen();
-    if (this.#file.access === "readonly" || this.#file.state !== "complete") throw new Error("There is nothing to move");
+    if ((this.#file.access !== "writable" && !this.#hasMoved) || this.#file.state !== "complete") throw new Error("There is nothing to move");
     if (!this.#backups.isSetUp) throw new BackupError("notSetUp");
     if (this.#file.access === "writable") {
       await this.#stopPdr();
@@ -328,7 +354,10 @@ export class PdrHost {
     const { path } = this.#file;
     const restored = this.#restoredPath;
     if (!existsSync(restored)) throw new Error("No backup has been opened");
+    const hadChanges = this.#file.access === "superseded";
     await this.#leave();
+    // What was changed here and never shared exists nowhere else.
+    if (hadChanges) linkSync(path, join(dirname(path), `superseded ${new Date().toISOString().replaceAll(":", ".")}.mycontexts`));
     renameSync(restored, path);
     // Otherwise a power failure could undo this, but not the next.
     saveDirectory(dirname(path));
@@ -344,6 +373,59 @@ export class PdrHost {
     await this.#leave();
     rmSync(path);
     return { account };
+  }
+
+  // The user goes on with this copy, because the computer that it was made on is lost. The process has to
+  // end after this. The next one does the work; see recovery.md of perspectives-core.
+  async recover() {
+    this.#requireOpen();
+    if (!["readonly", "recovering", "superseded"].includes(this.#file.access)) throw new Error("There is nothing to recover");
+    const backupMade = this.#file.access === "readonly" ? this.#file.accessSince : null;
+    await this.#stopPdr();
+    this.#file.startRecovery(new Date().toISOString(), { beginRecovery: { backupMade } });
+    this.#close();
+  }
+
+  async recoveryStatus() {
+    this.#requireOpen();
+    if (!this.#running) return undefined;
+    return new Promise((resolve, reject) => {
+      this.#pdr.recoveryProgress(({ success, status }) => () =>
+        success ? resolve(status === null ? undefined : JSON.parse(status)) : reject(new Error("The PDR cannot tell how far recovery is")))();
+    });
+  }
+
+  // Go on, although not everybody has told what he knows.
+  continueWithout() {
+    this.#requireOpen();
+    if (this.#file.access !== "recovering" || !this.#running) throw new Error("There is nothing to recover");
+    this.#pdr.continueWithoutContacts();
+  }
+
+  // The PDR has recovered, or has heard that the user went on elsewhere.
+  #onRecovery(event) {
+    const access = { finished: "writable", superseded: "superseded" }[event];
+    // What is missed here is reported again at the next start.
+    if (this.#ending || this.#stopping || !access || access === this.#file?.access || this.#isUnchanging || this.#hasMoved) return;
+    this.#ending = this.#restart(access);
+  }
+
+  // Another process continues with the new access. The PDR may still be starting, and is busy with what it
+  // has just reported; stopping waits for that.
+  async #restart(access) {
+    try {
+      await this.#starting?.promise;
+      this.#send({ type: "restarting" });
+      await this.#backups.stop();
+      await this.#stopPdr();
+      this.#file.markStopped();
+      this.#file.setAccess(access, access === "writable" ? null : new Date().toISOString());
+      this.#close();
+    } catch (error) {
+      // The next process hears the same from the PDR.
+      console.error("Could not end after a change in recovery:", error);
+    }
+    this.#send({ type: "ended" });
   }
 
   #requireReplaceable() {

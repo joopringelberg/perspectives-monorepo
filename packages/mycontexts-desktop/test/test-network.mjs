@@ -171,6 +171,8 @@ export async function startNetwork({ repository }) {
       const text = await rabbit("list_queues", "-p", virtualHost, "--formatter", "json", "name", "messages", "consumers");
       return Object.fromEntries(JSON.parse(text).map(({ name, ...numbers }) => [name, numbers]));
     },
+    // Loses all messages that wait in a queue.
+    purge: queue => rabbit("purge_queue", "-p", virtualHost, queue),
     async close() {
       await Promise.all(lines.map(line => line.close()));
       await removeFromBroker();

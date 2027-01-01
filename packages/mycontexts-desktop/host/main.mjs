@@ -10,9 +10,10 @@
 //   After a failed stop the process goes on; a successful one ends it.
 //   For backups: { type: "createSecret", passphrase }, { type: "configureBackup", folder, secret, make }, "backupStatus", "backupNow",
 //   { type: "restore", source, passphrase } and, which end the process like stop, "move", "cancelMove", "discard" and
-//   { type: "replace", source, access }.
+//   { type: "replace", source, access } and "recover". For recovery also "recoveryStatus" and "continueWithout".
 // Sent: { type: "ready" }, { type: "result", id, client, result }, { type: "error", id, client, error },
-//   { type: "message", client, message }, { type: "installed" } and { type: "saveFailed", error }.
+//   { type: "message", client, message }, { type: "installed" }, { type: "saveFailed", error } and, just before the
+//   process ends because the installation goes on in another way, { type: "restarting" }.
 
 import console from "node:console";
 import process from "node:process";
@@ -25,7 +26,7 @@ console.log = console.info = console.debug = console.warn = console.error;
 globalThis.console = console;
 
 const send = message => process.stdout.write(encodeFrame(message));
-const host = new PdrHost(pdr, send);
+const host = new PdrHost(pdr, message => message.type === "ended" ? exit(host.isOpen ? 1 : 0) : send(message));
 
 let stopping;
 function stop() {
@@ -41,7 +42,7 @@ function exit(code) {
   process.stdout.write("", () => process.exit(code));
 }
 
-const FINAL = new Set(["stop", "move", "cancelMove", "replace", "discard"]);
+const FINAL = new Set(["stop", "move", "cancelMove", "replace", "discard", "recover"]);
 
 function perform(command) {
   if (stopping && command.type !== "stop") throw new Error("The PDR is stopping");
@@ -62,6 +63,9 @@ function perform(command) {
     case "cancelMove": return host.cancelMove();
     case "replace": return host.replace(command);
     case "discard": return host.discard();
+    case "recover": return host.recover();
+    case "recoveryStatus": return host.recoveryStatus();
+    case "continueWithout": return host.continueWithout();
     case "stop": return stop();
     default: throw new Error(`Unknown command ${command.type}`);
   }
