@@ -78,7 +78,7 @@ import Perspectives.Persistence.API (toFile)
 import Perspectives.Persistence.DeltaStore (getDeltasForResourceByDeltaType)
 import Perspectives.Persistence.DeltaStoreTypes (DeltaStoreRecord(..))
 import Perspectives.Persistence.PropertyHistoryStore (storeLocalDeltaWithHistory)
-import Perspectives.Persistence.ResourceVersionStore (incrementResourceVersion)
+import Perspectives.Persistence.ResourceVersionStore (incrementResourceVersion, refuseIfLocked)
 import Perspectives.Persistent (addAttachment, getPerspectContext, getPerspectRol, saveEntiteit_)
 import Perspectives.Persistent (saveEntiteit) as Instances
 import Perspectives.PerspectivesState (getPerspectivesUser)
@@ -556,6 +556,7 @@ saveFile r property arrayBuf mimeType fileName = do
   case parsePerspectivesFile usedVal of
     Left e -> throwError $ error ("Could not parse '" <> usedVal <> "' trying to save file:" <> show e)
     Right rec -> do
+      lift $ refuseIfLocked (unwrap rid <> "#" <> unwrap replacementProperty)
       theFile <- liftEffect $ toFile rec.fileName rec.mimeType arrayBuf
       success <- lift $ addAttachment r (typeUri2couchdbFilename (unwrap replacementProperty)) theFile (MediaType rec.mimeType)
       if success then do

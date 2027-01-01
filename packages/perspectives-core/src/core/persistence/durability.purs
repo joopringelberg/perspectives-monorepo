@@ -16,6 +16,7 @@ module Perspectives.Persistence.Durability
   , afterTransaction
   , concludeTransaction
   , isReadOnly
+  , isRecovering
   , makeDurable
   , outsideTransactions
   ) where
@@ -45,6 +46,10 @@ foreign import commit :: Effect Unit
 -- | the PDR has no connection with the broker, and refuses requests and transactions that change something
 -- | for others. What it writes for itself, for example an index, is up to the host to discard.
 foreign import isReadOnly :: Effect Boolean
+
+-- | Whether this copy is being prepared to go on after its computer was lost (docsources/recovery.md). It is
+-- | read-only for the user, but it is connected with the broker and what it learns is saved.
+foreign import isRecovering :: Effect Boolean
 
 -- | Perform an effect that the outside world can see, such as sending a message, when the changes of the
 -- | current transaction are permanent. Outside a transaction it is performed immediately.

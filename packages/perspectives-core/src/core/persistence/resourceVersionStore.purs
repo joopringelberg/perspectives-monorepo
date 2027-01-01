@@ -27,6 +27,7 @@ module Perspectives.Persistence.ResourceVersionStore
   ( ResourceKey
   , getResourceVersion
   , incrementResourceVersion
+  , refuseIfLocked
   , setResourceVersion
   , resetResourceVersion
   , initResourceVersion
@@ -42,6 +43,7 @@ import LRUCache (defaultGetOptions, get, set) as LRU
 import Perspectives.CoreTypes (MonadPerspectives)
 import Perspectives.Persistence.API (addDocument_, tryGetDocument_)
 import Perspectives.Persistence.DeltaStore (safeKey)
+import Perspectives.Persistence.RecoveryStore (refuseLockedResource)
 import Perspectives.Persistence.State (getSystemIdentifier)
 import Perspectives.Persistence.Types (MonadPouchdb)
 import Simple.JSON (class ReadForeign, class WriteForeign)
@@ -158,6 +160,10 @@ writeResourceVersion allowLower key version = do
           _ <- addDocument_ dbName (ResourceVersionDoc { _id: sk, _rev, resourceVersion: version }) sk
           cacheInsertVersion sk version
 
+-- | Throws if incrementResourceVersion would, for functions that change something else first.
+refuseIfLocked :: ResourceKey -> MonadPerspectives Unit
+refuseIfLocked key = getResourceVersion key >>= refuseLockedResource key
+
 -- | Increment the version for a resource-key by 1 and return the new version.
 -- | If the key does not exist yet, it is created with version 1.
 -- | This is the function to call when constructing a local delta:
@@ -166,6 +172,7 @@ writeResourceVersion allowLower key version = do
 -- | Also updates the in-memory cache with the new version.
 incrementResourceVersion :: ResourceKey -> MonadPerspectives Int
 incrementResourceVersion key = do
+  refuseIfLocked key
   dbName <- resourceVersionDatabaseName
   let sk = safeKey key
   (mDoc :: Maybe ResourceVersionDoc) <- tryGetDocument_ dbName sk

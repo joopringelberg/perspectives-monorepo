@@ -152,8 +152,9 @@ export function connectAndSubscribeImpl (stompClient, params, emitStep, finishSt
     function()
     {
       stompClient.traceTiming("transport.connected", "");
+      // A restored copy also empties the queues that were used before it.
       // result = {id, unsubscribe}
-      stompClient.subscribe(
+      [params.queueId, ...(params.previousQueues ?? [])].forEach(queueId => stompClient.subscribe(
         // publish to amq.topic
         "/topic/" + params.topic,
         // publish to the default exchange.
@@ -162,13 +163,13 @@ export function connectAndSubscribeImpl (stompClient, params, emitStep, finishSt
         { durable: true
         , "auto-delete": false
         // This will be the id that we identify the STOMP-subscription with.
-        , id: params.queueId // As soon as we create more than one subscription within a connection, we'll have to generate ids.
+        , id: queueId
         // Acknowledge each message individually: "client" acknowledgement is cumulative,
         // so a later acknowledgement would also acknowledge an earlier message that we
         // deliberately left unacknowledged because it could not be stored (I-10).
         , ack: "client-individual"
-        , "x-queue-name": params.queueId
-        });
+        , "x-queue-name": queueId
+        }));
         // Defer the connection signal so the STOMP client can finish its own
         // activation work before we try to flush queued outgoing messages.
         setTimeout(function()

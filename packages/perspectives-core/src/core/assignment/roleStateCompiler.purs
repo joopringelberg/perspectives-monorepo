@@ -281,7 +281,7 @@ enteringRoleState roleId stateId = do
   for_ subStates (evaluateRoleState roleId)
 
 whenRightUser :: RoleInstance -> (RoleInstance ~~> ContextInstance) -> RoleType -> (Array RoleInstance -> ContextInstance -> Updater RoleInstance) -> MonadPerspectivesTransaction Unit
-whenRightUser roleId contextGetter allowedUser updater = do
+whenRightUser roleId contextGetter allowedUser updater = unlessM (gets \(Transaction tr) -> tr.isReplaying) do
   contextId <- lift $ (roleId ##>> contextGetter)
   currentactors <- lift $ (contextId ##= (getRoleInstances allowedUser))
   -- Find the actor(s) that the system user ultimately fills.

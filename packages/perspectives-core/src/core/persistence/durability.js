@@ -3,6 +3,7 @@
 
 let commitStorage = null;
 let readOnly = false;
+let recovering = false;
 
 // For a host whose local databases group everything that is written until commit is called.
 // commit must be synchronous and throw if it fails.
@@ -31,4 +32,17 @@ export function configureReadOnly()
 export function isReadOnly()
 {
   return readOnly;
+}
+
+// For a host that continues with a restored backup. Until its peers have told what they know, the user
+// cannot change anything, but the results of recovery are saved.
+export function configureRecovering()
+{
+  readOnly = true;
+  recovering = true;
+}
+
+export function isRecovering()
+{
+  return recovering;
 }

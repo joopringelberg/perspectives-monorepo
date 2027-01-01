@@ -186,6 +186,7 @@ testBrokerService pouchdbUser =
   , login: "test"
   , passcode: "test"
   , vhost: "test"
+  , previousQueues: []
   , url: "ws://localhost:15674/ws"
   }
 

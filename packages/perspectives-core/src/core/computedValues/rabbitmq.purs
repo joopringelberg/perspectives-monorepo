@@ -39,6 +39,7 @@ import Perspectives.ErrorLogging (logPerspectivesError)
 import Perspectives.External.HiddenFunctionCache (HiddenFunctionDescription)
 import Perspectives.Logging (infoBroker)
 import Perspectives.Parsing.Messages (PerspectivesError(..))
+import Perspectives.Persistence.RecoveryStore (queueInUse)
 import Perspectives.PerspectivesState (deleteBrokerService)
 import Perspectives.Representation.InstanceIdentifiers (RoleInstance(..), Value(..))
 import Perspectives.Representation.ThreeValuedLogic (ThreeValuedLogic(..))
@@ -268,7 +269,7 @@ stopReadingPost queueName_ _ =
         head queueName_
         of
         Just queueName -> do
-          lift $ deleteBrokerService queueName
+          lift $ queueInUse queueName >>= deleteBrokerService
           infoBroker $ "Stopped reading post for queue " <> queueName
         _ -> throwError $ error "Missing queue name argument in stopReadingPost."
     )

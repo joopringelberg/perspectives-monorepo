@@ -28,7 +28,7 @@ import Data.Array (catMaybes, cons, filter, foldM, fromFoldable, head, null)
 import Data.Date (Date)
 import Data.DateTime (DateTime, date)
 import Data.DateTime.Instant (Instant, instant, unInstant)
-import Data.Either (Either(..))
+import Data.Either (Either(..), either, hush)
 import Data.Foldable (for_)
 import Data.Function.Uncurried (Fn3, runFn3)
 import Data.Map (delete, insert, member, values)
@@ -51,7 +51,7 @@ import Effect.Ref (modify_, new, read, write) as Ref
 import Effect.Unsafe (unsafePerformEffect)
 import Foreign (Foreign)
 import Foreign.Object (fromFoldable) as Object
-import IDBKeyVal (clear, idbGet, idbSet)
+import IDBKeyVal (clear, idbDel, idbGet, idbSet)
 import Main.RecompileBasicModels (addIndexedNames)
 import Perspectives.AMQP.IncomingPost (retrieveBrokerService, incomingPost)
 import Perspectives.AMQP.Stomp (deactivate)
@@ -81,7 +81,7 @@ import Perspectives.Persistence.API (recoverFromRecoveryPoint) as Persistence
 import Perspectives.Persistence.CausalStore (causalDatabaseName)
 import Perspectives.Persistence.CouchdbFunctions (setSecurityDocument)
 import Perspectives.Persistence.DeltaStore (deltaStoreDatabaseName)
-import Perspectives.Persistence.Durability (isReadOnly, makeDurable)
+import Perspectives.Persistence.Durability (isReadOnly, isRecovering, makeDurable)
 import Perspectives.Persistence.PeerDeliveryStore (peerDeliveryDatabaseName)
 import Perspectives.Persistence.PendingTransactionStore (pendingTransactionDatabaseName)
 import Perspectives.Persistence.QuarantineStore (quarantineDatabaseName)
@@ -110,9 +110,10 @@ import Perspectives.Sync.DateTime (SerializableDateTime(..))
 import Perspectives.Sync.Transaction (UninterpretedTransactionForPeer(..))
 import Perspectives.TransactionQueue (TransactionPriority(..))
 import Perspectives.SystemClocks (forkedSystemClocks)
+import Perspectives.Sync.Recovery (beginRecovery, continueWithoutUnanswered, recoveryStatus, recoveryStep, reportReplaced, resumeRecovery, retryRecovered)
 import Perspectives.Sync.PendingTransactions (DrainMode(..), drainPendingTransactions, showEscalationNotice)
-import Prelude (Unit, bind, discard, map, not, pure, show, unit, unless, void, when, ($), (*>), (+), (-), (<), (<$>), (<<<), (<>), (==), (>), (>=>), (>>=))
-import Simple.JSON (read, write) as JSON
+import Prelude (Unit, bind, const, discard, identity, map, not, pure, show, unit, unless, void, when, ($), (&&), (*>), (+), (-), (<), (<$>), (<<<), (<>), (==), (>), (>=>), (>>=), (<*))
+import Simple.JSON (read, write, writeJSON) as JSON
 import Unsafe.Coerce (unsafeCoerce)
 
 -- | A module-level reference to the active PerspectivesState AVar.
@@ -233,6 +234,7 @@ runPDR_ usr rawPouchdbUser options callback = do
             transportKey <- getTransportPrivateKey
             modify \(s@{ runtimeOptions }) -> s { runtimeOptions = runtimeOptions { privateKey = unsafeCoerce signingKey, transportPrivateKey = unsafeCoerce transportKey } }
             getinstalledModelCuids fromLocalModels >>= setModelUris
+            prepareRecovery
             runDataUpgrades
             retrieveAllCredentials
             retrieveBrokerService
@@ -240,6 +242,7 @@ runPDR_ usr rawPouchdbUser options callback = do
         state
 
       readOnly <- liftEffect isReadOnly
+      recovering <- liftEffect isRecovering
       let forkWritingService service = unless readOnly $ forkService service
 
       remoteBackupUrl <- try $ runPerspectivesWithState getRemoteBackupUrl state
@@ -259,10 +262,18 @@ runPDR_ usr rawPouchdbUser options callback = do
       --       logPerspectivesError $ Custom $ "API stopped and restarted because of: " <> show e
       -- Trial and error shows us that if we apply the pattern used for setupApi to incomingPost,
       -- The application will not run well.
-      forkWritingService
+      unless (readOnly && not recovering) $ forkService
         $ catchError (runPerspectivesWithState incomingPost state)
             \e -> do
               logPerspectivesError $ Custom $ "Stopped handling incoming post because of: " <> show e
+
+      -- Finish a recovery that has been started; this ends when there is nothing more to do.
+      unless (readOnly && not recovering) $ forkService do
+        retried <- try $ runPerspectivesWithState (retryRecovered <* makeDurable) state
+        case retried of
+          Left e -> logPerspectivesError $ Custom $ "Could not retry what was recovered: " <> show e
+          Right _ -> pure unit
+        continueRecovery state
 
       -- Periodically reconsider blocked transactions, so that history requests (§10.6 of
       -- docsources/delta-ordering.md) are sent even when no new post arrives.
@@ -291,6 +302,28 @@ runPDR_ usr rawPouchdbUser options callback = do
         state
 
   where
+
+  -- The host asks with this key to go on with a restored copy (docsources/recovery.md). Everything
+  -- after this has to happen as another installation.
+  prepareRecovery :: MonadPerspectives Unit
+  prepareRecovery = do
+    requested <- liftAff $ idbGet beginRecoveryKey
+    for_ requested \raw -> do
+      beginRecovery $ hush (JSON.read raw) >>= \(request :: { backupMade :: Maybe String }) -> request.backupMade
+      liftAff $ idbDel beginRecoveryKey
+      makeDurable
+    reportReplaced
+    resumeRecovery
+
+  continueRecovery :: AVar PerspectivesState -> Aff Unit
+  continueRecovery state = do
+    more <- try $ runPerspectivesWithState (recoveryStep <* makeDurable) state
+    case more of
+      Left e -> logPerspectivesError $ Custom $ "Recovery failed for now: " <> show e
+      Right _ -> pure unit
+    when (either (const true) identity more) do
+      delay (Milliseconds 3000.0)
+      continueRecovery state
 
   getRemoteBackupUrl :: MonadPerspectives (Maybe String)
   getRemoteBackupUrl = do
@@ -552,6 +585,31 @@ stopPDR callback = void $ runAff handler do
     logPerspectivesError $ Custom $ "Could not stop the PDR: " <> show e
     callback { success: false, reason: toNullable $ Just $ message e }
   handler (Right _) = callback { success: true, reason: toNullable Nothing }
+
+-- | How far the recovery of this copy is, as JSON; null if it has nothing to do with recovery.
+recoveryProgress :: ({ success :: Boolean, status :: Nullable String } -> Effect Unit) -> Effect Unit
+recoveryProgress callback = void $ runAff handler do
+  mstate <- liftEffect $ Ref.read globalStateRef
+  case mstate of
+    Just state -> runPerspectivesWithState recoveryStatus state
+    Nothing -> throwError $ error "The PDR is not running"
+  where
+  handler (Left e) = do
+    logPerspectivesError $ Custom $ "Could not tell how far recovery is: " <> show e
+    callback { success: false, status: toNullable Nothing }
+  handler (Right status) = callback { success: true, status: toNullable $ JSON.writeJSON <$> status }
+
+-- | Go on without the contacts who have not answered. The host hears when it is done.
+continueWithoutContacts :: Effect Unit
+continueWithoutContacts = void $ runAff handler do
+  mstate <- liftEffect $ Ref.read globalStateRef
+  for_ mstate $ runPerspectivesWithState (continueWithoutUnanswered <* makeDurable)
+  where
+  handler (Left e) = logPerspectivesError $ Custom $ "Could not go on without the other contacts: " <> show e
+  handler (Right _) = pure unit
+
+beginRecoveryKey :: String
+beginRecoveryKey = "beginRecovery"
 
 stopRuntime :: AVar PerspectivesState -> Ref RuntimeServices -> Aff Unit
 stopRuntime state servicesRef = do

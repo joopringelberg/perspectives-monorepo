@@ -105,6 +105,7 @@ type ConnectAndSubscriptionParameters p =
   , login :: String -- RabbitMQ login name
   , passcode :: String -- RabbitMQ password
   , vhost :: String -- vhost name on the RabbitMQ server that the user credentials belong to.
+  , previousQueues :: Array QueueId -- other queues to read, only during recovery (docsources/recovery.md).
   | p
   }
 
@@ -147,6 +148,7 @@ connectAndSubscribe stompClient params = runEffectFn5 connectAndSubscribeImpl
   , login: params.login
   , passcode: params.passcode
   , vhost: params.vhost
+  , previousQueues: params.previousQueues
   , traceTiming: traceTimingImpl
   }
   Emit

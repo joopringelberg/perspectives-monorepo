@@ -53,7 +53,9 @@ import Perspectives.Logging (debugBroker, traceBroker, warnBroker)
 import Perspectives.ModelDependencies (accountHolder, accountHolderName, accountHolderPassword, accountHolderQueueName, brokerEndpoint, brokerServiceContractInUse, brokerServiceExchange, connectedToAMQPBroker, myBrokers, sysUser)
 import Perspectives.Names (getMySystem, lookupIndexedContext)
 import Perspectives.Persistence.API (cleanupDeletedDocs, deleteDocument, documentsInDatabase, excludeDocs, getDocument_)
-import Perspectives.Persistence.Durability (acknowledgeWhenDurable, makeDurable, outsideTransactions)
+import Perspectives.Persistence.Durability (acknowledgeWhenDurable, isRecovering, makeDurable, outsideTransactions)
+import Perspectives.Persistence.PendingTransactionStore (storePendingTransaction)
+import Perspectives.Persistence.RecoveryStore (queueInUse, queuesInUseBefore)
 import Perspectives.Performance (ProfileSession, captureSession, countDecrypted, countEncrypted, profile, sessionEnabled, timed, traceTiming)
 import Perspectives.Persistent (postDatabaseName)
 import Perspectives.PerspectivesState (getBrokerService, getCurrentLanguage, getPerspectivesUser, getStompClientFactory, pushMessage, pushSystemMessage, removeMessage, setBrokerService, setStompClient, stompClient, transactionLevel, withTransactionPriority)
@@ -64,12 +66,13 @@ import Perspectives.ResourceIdentifiers (takeGuid)
 import Perspectives.RunMonadPerspectivesTransaction (detectPublicStateChanges, runMonadPerspectivesTransaction')
 import Perspectives.Sync.HandleTransaction (executeTransactionWithOutcome)
 import Perspectives.Sync.HistoryRequest (HistoryRequestMessage(..), answerHistoryRequest)
+import Perspectives.Sync.Recovery (RecoveryMessage, handleRecoveryMessage, isFromReplacedInstallation, refuseReplacedInstallation)
 import Perspectives.Sync.SignedDelta (SignedDelta)
 import Perspectives.Sync.PendingTransactions (DrainMode(..), drainPendingTransactions, settleIncomingTransaction, showEscalationNotice)
 import Perspectives.Sync.OutgoingTransaction (OutgoingTransaction(..))
 import Perspectives.Sync.TransactionForPeer (EncryptedTransactionForPeer(..), TransactionForPeer)
 import Perspectives.TransactionQueue (TransactionPriority(..))
-import Prelude (Unit, bind, pure, show, unit, void, when, ($), (*>), (<$>), (<>), (==), (>), (>>=), (<<<), (>=>), (>>>), discard, map)
+import Prelude (Unit, bind, ifM, pure, show, unit, void, when, ($), (*>), (<$>), (<>), (==), (>), (>>=), (<<<), (>=>), (>>>), discard, map)
 import Simple.JSON (readJSON, writeJSON)
 
 incomingPost :: MonadPerspectives Unit
@@ -80,7 +83,7 @@ incomingPost = do
   debugBroker $ "Cleanup complete. Kept " <> show nrOfKeptDocs <> " non-deleted documents."
   removeMessage "Cleaning up post database"
   setConnectionState false
-  { topic, queueId, login, passcode, vhost, url } <- getBrokerService
+  { topic, queueId, login, passcode, vhost, url, previousQueues } <- getBrokerService
   -- Create a Stomp Client using the factory stored in state (real or test stub).
   factory <- getStompClientFactory
   stpClient <- liftEffect $ factory url
@@ -93,6 +96,7 @@ incomingPost = do
     , login
     , passcode
     , vhost
+    , previousQueues
     }
   -- Retry transactions that were stored as pending in an earlier session.
   drainPendingTransactions AtStartup
@@ -142,26 +146,38 @@ incomingPost = do
                   Left e -> warnBroker $ "Could not answer a history request: " <> show e
                   Right _ -> pure unit
                 timed "consumer.ack" messageId (acknowledge ack)
-              ReadTransaction transaction -> do
-                liftEffect $ traceTiming "incoming.admission.requested" messageId
-                outcome <- try $ withTransactionPriority BackgroundTransaction do
-                  liftEffect $ traceTiming "incoming.admission.granted" messageId
-                  o <- profile profileSession "incomingCascade"
-                    $ timed "incoming.transaction" messageId
-                    $
-                      runMonadPerspectivesTransaction'
-                        false
-                        (ENR $ EnumeratedRoleType sysUser)
-                        (profile profileSession "executeTransaction" (executeTransactionWithOutcome transaction))
-                  profile profileSession "publicStates" $ timed "incoming.public-states" messageId detectPublicStateChanges
-                  pure o
-                -- Acknowledge late (I-10): only once the transaction has been executed, rejected, quarantined
-                -- or durably stored as pending. If even storing it fails, the message stays unacknowledged
-                -- and the broker redelivers it after reconnection; handling a redelivery is idempotent.
-                settled <- try $ settleIncomingTransaction transaction outcome
-                case settled of
-                  Left e -> warnBroker $ "Could not store an incoming transaction; it stays unacknowledged: " <> show e
-                  Right _ -> timed "consumer.ack" messageId (acknowledgeWhenDurable $ runEffectFn1 ack {})
+              -- The protocol repeats what is lost, so this is acknowledged even if it fails.
+              ReadRecoveryMessage message -> do
+                try (handleRecoveryMessage message) >>= case _ of
+                  Left e -> warnBroker $ "Could not handle a message about recovery: " <> show e
+                  Right _ -> pure unit
+                timed "consumer.ack" messageId (acknowledgeWhenDurable $ runEffectFn1 ack {})
+              ReadTransaction transaction ->
+                ifM (isFromReplacedInstallation transaction)
+                  (refuseReplacedInstallation transaction *> acknowledgeWhenDurable (runEffectFn1 ack {})) $
+                  ifM (liftEffect isRecovering)
+                    -- It will be executed when this copy has learned what the lost computer knew.
+                    (storePendingTransaction transaction [] *> acknowledgeWhenDurable (runEffectFn1 ack {}))
+                    do
+                      liftEffect $ traceTiming "incoming.admission.requested" messageId
+                      outcome <- try $ withTransactionPriority BackgroundTransaction do
+                        liftEffect $ traceTiming "incoming.admission.granted" messageId
+                        o <- profile profileSession "incomingCascade"
+                          $ timed "incoming.transaction" messageId
+                          $
+                            runMonadPerspectivesTransaction'
+                              false
+                              (ENR $ EnumeratedRoleType sysUser)
+                              (profile profileSession "executeTransaction" (executeTransactionWithOutcome transaction))
+                        profile profileSession "publicStates" $ timed "incoming.public-states" messageId detectPublicStateChanges
+                        pure o
+                      -- Acknowledge late (I-10): only once the transaction has been executed, rejected, quarantined
+                      -- or durably stored as pending. If even storing it fails, the message stays unacknowledged
+                      -- and the broker redelivers it after reconnection; handling a redelivery is idempotent.
+                      settled <- try $ settleIncomingTransaction transaction outcome
+                      case settled of
+                        Left e -> warnBroker $ "Could not store an incoming transaction; it stays unacknowledged: " <> show e
+                        Right _ -> timed "consumer.ack" messageId (acknowledgeWhenDurable $ runEffectFn1 ack {})
           case handled of
             Left e -> lift $ warnBroker $ "Could not handle an incoming message; it stays unacknowledged: " <> show e
             Right _ -> pure unit
@@ -219,10 +235,12 @@ incomingPost = do
           Right payload -> case readJSON payload of
             Right (HistoryRequestMessage { historyRequest }) -> pure $ ReadHistoryRequest historyRequest
             Left _ -> case readJSON payload of
-              Right (transaction :: TransactionForPeer) -> do
-                when profiling $ liftEffect $ countDecrypted profileSession payload (length (unwrap transaction).deltas) (size $ keys (unwrap transaction).publicKeys)
-                pure $ ReadTransaction transaction
-              Left e -> pure $ Unreadable ("could not decode decrypted transaction payload: " <> show e)
+              Right (message :: RecoveryMessage) -> pure $ ReadRecoveryMessage message
+              Left _ -> case readJSON payload of
+                Right (transaction :: TransactionForPeer) -> do
+                  when profiling $ liftEffect $ countDecrypted profileSession payload (length (unwrap transaction).deltas) (size $ keys (unwrap transaction).publicKeys)
+                  pure $ ReadTransaction transaction
+                Left e -> pure $ Unreadable ("could not decode decrypted transaction payload: " <> show e)
 
 -- | The result of decrypting an incoming message.
 -- | NotYetReadable: we may be able to read it later; it must not be acknowledged.
@@ -231,6 +249,7 @@ data DecryptedMessage
   = NotYetReadable String
   | Unreadable String
   | ReadHistoryRequest SignedDelta
+  | ReadRecoveryMessage RecoveryMessage
   | ReadTransaction TransactionForPeer
 
 -- | Construct the BrokerService from the database, if possible, and set it in PerspectivesState.
@@ -265,7 +284,10 @@ constructBrokerServiceForUser accountHolder = do
   exchangeGetter <- lift $ lift $ getPropertyFunction brokerServiceExchange
   (Value vhost) <- exchangeGetter brokerContractExternal
   queueNameGetter <- lift $ lift $ getPropertyFunction accountHolderQueueName
-  (Value queueId) <- queueNameGetter brokerContractExternal
+  (Value queueName) <- queueNameGetter brokerContractExternal
+  recovering <- liftEffect isRecovering
+  previousQueues <- lift $ lift $ if recovering then queuesInUseBefore queueName else pure []
+  queueId <- lift $ lift $ queueInUse queueName
   -- The topic is the unique identifier of this peer (his PerspectivesUsers instance).
   -- RabbitMQ will forward the messages sent to this topic to the various queues the user has, 
   -- one for each PerspectivesSystem (i.e. one for each installation).
@@ -278,6 +300,7 @@ constructBrokerServiceForUser accountHolder = do
     , passcode
     , vhost
     , url
+    , previousQueues
     }
 
 showPendingIncomingTransactions :: Int -> MonadPerspectives Unit

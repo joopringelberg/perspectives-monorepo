@@ -244,7 +244,7 @@ enteringState contextId stateId = do
   for_ subStates (evaluateContextState contextId)
 
 whenRightUser :: ContextInstance -> RoleType -> (Array RoleInstance -> Updater ContextInstance) -> MonadPerspectivesTransaction Unit
-whenRightUser contextId allowedUser updater = do
+whenRightUser contextId allowedUser updater = unlessM (gets \(Transaction tr) -> tr.isReplaying) do
   currentactors <- lift $ (contextId ##= (getRoleInstances allowedUser))
   actorsThatAreMe <- lift (filterA isMe currentactors)
   if null actorsThatAreMe then pure unit

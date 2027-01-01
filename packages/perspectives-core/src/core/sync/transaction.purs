@@ -105,6 +105,9 @@ newtype Transaction = Transaction
       -- deltas being processed were either already stored (executeTransaction path) or
       -- should not be stored at all (executeDeltas for public roles).
       , isExecutingIncomingDeltas :: Boolean
+      -- True while deltas are executed that this user already handled on an installation that has been lost.
+      -- States are entered and left, but automatic actions and notifications are not carried out again.
+      , isReplaying :: Boolean
       , isSharing :: Boolean
       -- Identifiers of the contexts and roles that are removed locally in this transaction: their removal is not shared with peers.
       , localRemovals :: Set.Set String
@@ -193,6 +196,7 @@ instance ReadForeign Transaction where
       , transactionNumber: 0
       , executedStateKeys: Set.empty
       , isExecutingIncomingDeltas: false
+      , isReplaying: false
       , isSharing: false
       , localRemovals: Set.empty
       , removingLocally: false
@@ -241,6 +245,7 @@ createTransaction authoringRole sharing =
       , transactionNumber: 0
       , executedStateKeys: Set.empty
       , isExecutingIncomingDeltas: false
+      , isReplaying: false
       , isSharing: sharing
       , localRemovals: Set.empty
       , removingLocally: false

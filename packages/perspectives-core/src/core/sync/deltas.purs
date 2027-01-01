@@ -23,11 +23,11 @@
 module Perspectives.Deltas where
 
 import Control.Monad.AvarMonadAsk (modify, gets) as AA
-import Control.Monad.Error.Class (throwError)
+import Control.Monad.Error.Class (throwError, try)
 import Control.Monad.State.Trans (StateT, execStateT, get, lift, modify, put)
-import Data.Array (catMaybes, concat, elem, elemIndex, filter, filterA, foldl, fromFoldable, head, mapWithIndex, nub, nubByEq, null, snoc, sortBy, union, updateAtIndices, zip)
+import Data.Array (catMaybes, concat, drop, elem, elemIndex, filter, filterA, foldl, fromFoldable, head, mapWithIndex, nub, nubByEq, null, snoc, sortBy, take, union, updateAtIndices, zip)
 import Data.DateTime.Instant (toDateTime)
-import Data.Either (Either(..))
+import Data.Either (Either(..), either)
 import Data.Foldable (any)
 import Data.Map (Map, empty, filter, filterKeys, insert, insertWith, lookup, mapMaybeWithKey, toUnfoldable, values) as Map
 import Data.Maybe (Maybe(..), fromJust, isJust, maybe)
@@ -55,12 +55,13 @@ import Perspectives.ErrorLogging (logPerspectivesError)
 import Perspectives.Identifiers (buitenRol)
 import Perspectives.Instances.Me (notIsMe)
 import Perspectives.Instances.ObjectGetters (binding_, deltaAuthor2ResourceIdentifier, getProperty, perspectivesUsersRole_, roleType_)
-import Perspectives.Logging (debugBroker, infoDelta, traceDelta)
+import Perspectives.Logging (debugBroker, infoDelta, traceDelta, warnSync)
 import Perspectives.ModelDependencies (connectedToAMQPBroker, userChannel) as DEP
-import Perspectives.ModelDependencies (perspectivesUsersCancelled, perspectivesUsersPublicKey, perspectivesUsersTransportPublicKey)
+import Perspectives.ModelDependencies (perspectivesUsersCancelled, perspectivesUsersPublicKey, perspectivesUsersTransportPublicKey, sysUser)
 import Perspectives.Names (getMySystem)
 import Perspectives.Parsing.Messages (PerspectivesError(..))
 import Perspectives.Persistence.API (Url, addDocument, addDocument_, tryGetDocument_)
+import Perspectives.Persistence.CausalStore (ensureCausalEpoch)
 import Perspectives.Persistence.DeltaStore (extractDeltaInfo, getDeltasForResource, safeKey)
 import Perspectives.Persistence.DeltaStoreTypes (DeltaStoreRecord(..))
 import Perspectives.Persistence.Durability (afterTransaction)
@@ -72,7 +73,7 @@ import Perspectives.PerspectivesState (getPerspectivesUser, nextTransactionNumbe
 import Perspectives.Query.UnsafeCompiler (getDynamicPropertyGetter)
 import Perspectives.Representation.ADT (ADT(..))
 import Perspectives.Representation.InstanceIdentifiers (ContextInstance(..), PerspectivesUser(..), RoleInstance(..), Value(..), perspectivesUser2RoleInstance)
-import Perspectives.Representation.TypeIdentifiers (EnumeratedPropertyType(..), RoleType(..))
+import Perspectives.Representation.TypeIdentifiers (EnumeratedPropertyType(..), EnumeratedRoleType(..), RoleType(..))
 import Perspectives.ResourceIdentifiers (isInPublicScheme, takeGuid)
 import Perspectives.SideCar.PhantomTypedNewtypes (ModelUri(..))
 import Perspectives.StrippedDelta (addResourceSchemes)
@@ -82,12 +83,12 @@ import Perspectives.Sync.DeltaInTransaction (DeltaInTransaction(..))
 import Perspectives.Sync.OutgoingTransaction (OutgoingTransaction(..))
 import Perspectives.Sync.PropertyHistory (checkpoint)
 import Perspectives.Sync.SignedDelta (SignedDelta(..))
-import Perspectives.Sync.Transaction (PublicKeyInfo, Transaction(..), TransactionDestination(..), appendTransactionDelta)
+import Perspectives.Sync.Transaction (PublicKeyInfo, Transaction(..), TransactionDestination(..), appendTransactionDelta, createTransaction)
 import Perspectives.Sync.TransactionForPeer (EncryptedTransactionForPeer(..), TransactionForPeer(..), addToTransactionForPeer, currentTransactionForPeer, deduplicatePublicKeys, removeUnusedPublicKeys, transactieID, withoutPredefinedContextScaffolding)
 import Perspectives.Sync.VersionedDelta (DeltaEnvelope(..), parseIncomingDelta)
 import Perspectives.Types.ObjectGetters (isPublicProxy)
 import Perspectives.TypesForDeltas (PropertyProvenance, RolePropertyDelta(..))
-import Perspectives.UnschemedIdentifiers (UnschemedResourceIdentifier, unschemePerspectivesUser)
+import Perspectives.UnschemedIdentifiers (UnschemedResourceIdentifier(..), unschemePerspectivesUser)
 import Prelude (Unit, bind, compare, (/=), const, discard, eq, flip, map, not, pure, show, unit, void, when, ($), (&&), (*>), (<$>), (<<<), (<>), (==), (>=), (>=>), (>>=), (>>>), (||))
 import Simple.JSON (readJSON, writeJSON)
 
@@ -234,6 +235,54 @@ savePeerTransactionInOutgoingPost userId messageId encrypted deltas = do
   saveTransactionInOutgoingPost userId messageId encrypted
   recordQueuedPeerDeltas userId deltas
 
+-- | Send a payload that only this peer can read. The deltas are those that he learns from it.
+-- | Returns false if the peer has no transport key.
+sendToPeer :: UnschemedResourceIdentifier -> String -> Array SignedDelta -> MonadPerspectives Boolean
+sendToPeer addressee payload delivered = do
+  me <- unschemePerspectivesUser <$> getPerspectivesUser
+  instant <- liftEffect now
+  let resource = perspectivesUser2RoleInstance $ deltaAuthor2ResourceIdentifier (PerspectivesUser $ unwrap addressee)
+  mtransportKey <- resource ##> getProperty (EnumeratedPropertyType perspectivesUsersTransportPublicKey)
+  case mtransportKey of
+    Just (Value transportKey) -> do
+      encrypted <- liftAff $ encryptForRecipients payload [ { recipient: unwrap addressee, transportKey } ]
+      system <- getMySystem
+      sendTransactieToUserUsingAMQPWithDelivery addressee
+        ( EncryptedTransactionForPeer
+            { author: PerspectivesUser $ unwrap me
+            , perspectivesSystem: ContextInstance system
+            , timeStamp: SerializableDateTime $ toDateTime instant
+            , encryptedDeltas:
+                { ciphertext: encrypted.ciphertext
+                , iv: encrypted.iv
+                , wrappedKeys: map (\{ recipient, wrappedKey } -> { recipient: UnschemedResourceIdentifier recipient, wrappedKey }) encrypted.wrappedKeys
+                }
+            , publicKeys: ENCMAP.empty
+            }
+        )
+        delivered
+      pure true
+    _ -> do
+      warnSync $ "Cannot send a message to " <> show addressee <> ": no transport key"
+      pure false
+
+-- | A transaction with a number of these records, from the given position in the order in which they have to be
+-- | executed. The peer gets everything that he needs to verify them, also if he made them himself.
+historyForPeer :: Int -> Int -> Array DeltaStoreRecord -> MonadPerspectives TransactionForPeer
+historyForPeer offset count records = do
+  sender <- over PerspectivesUser takeGuid <$> getPerspectivesUser
+  system <- getMySystem
+  timeStamp <- SerializableDateTime <<< toDateTime <$> liftEffect now
+  let deltas = take count $ drop offset $ sortSignedDeltas $ map (\(DeltaStoreRecord { signedDelta }) -> signedDelta) records
+  authority <- concat <$> for deltas (try <<< propertyAuthorityForDelta >=> either (const $ pure []) pure)
+  let complete = sortSignedDeltas $ union deltas $ map (\(DeltaStoreRecord { signedDelta }) -> signedDelta) authority
+  Transaction { publicKeys } <- liftAff (createTransaction (ENR $ EnumeratedRoleType sysUser) false)
+    >>= addPublicKeysToTransaction <<< over Transaction _ { deltas = map (\delta -> DeltaInTransaction { users: [], delta }) complete }
+  installation <- ensureCausalEpoch
+  pure $ over TransactionForPeer _ { installation = Just installation }
+    $ withoutPredefinedContextScaffolding
+    $ currentTransactionForPeer { author: sender, perspectivesSystem: ContextInstance system, timeStamp, deltas: complete, publicKeys }
+
 -- | An object of TransactionForPeer where the keys are the string value of RoleInstances, invariably identifying user roles.
 -- | Must be either an instance of sys:PerspectivesSystem$User, or of a RoleInstance of a type with RoleKind Visitor.
 type TransactionPerUser = Map.Map TransactionDestination TransactionForPeer
@@ -248,6 +297,7 @@ type RecipientKey =
 -- | `users` in DeltaInTransaction will not always be model://perspectives.domains#System$PerspectivesSystem$User instances.
 transactieForEachUser :: Transaction -> MonadPerspectives TransactionPerUser
 transactieForEachUser t@(Transaction tr@{ timeStamp, deltas, userRoleBottoms, publicKeys }) = do
+  installation <- ensureCausalEpoch
   sender <- over PerspectivesUser takeGuid <$> getPerspectivesUser
   transactions <- execStateT
     ( void $ for deltas \(DeltaInTransaction { users, delta }) -> do
@@ -263,7 +313,7 @@ transactieForEachUser t@(Transaction tr@{ timeStamp, deltas, userRoleBottoms, pu
           let
             filtered = withoutPredefinedContextScaffolding transaction
           in
-            if null (unwrap filtered).deltas then Nothing else Just filtered
+            if null (unwrap filtered).deltas then Nothing else Just $ over TransactionForPeer _ { installation = Just installation } filtered
         PublicDestination _ -> Just transaction
     )
     transactions

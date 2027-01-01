@@ -63,6 +63,8 @@ newtype TransactionForPeer = TransactionForPeer
   , timeStamp :: SerializableDateTime
   , deltas :: Array SignedDelta
   , publicKeys :: ENCMAP.EncodableMap PerspectivesUser PublicKeyInfo
+  -- The installation that sends this; see docsources/recovery.md. Older runtimes do not tell.
+  , installation :: Maybe String
   }
 
 currentTransactionForPeer
@@ -81,6 +83,7 @@ currentTransactionForPeer r = TransactionForPeer
   , timeStamp: r.timeStamp
   , deltas: r.deltas
   , publicKeys: r.publicKeys
+  , installation: Nothing
   }
 
 derive instance genericRepTransactionForPeer :: Generic TransactionForPeer _

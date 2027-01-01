@@ -46,13 +46,14 @@ module Perspectives.Sync.PendingTransactions
 
 import Prelude
 
+import Control.Monad (unlessM)
 import Control.Monad.AvarMonadAsk (gets)
 import Control.Monad.Error.Class (try)
-import Data.Array (catMaybes, filter, filterA, length, nub, null, sortBy)
+import Data.Array (catMaybes, elem, filter, filterA, length, nub, null, sortBy)
 import Data.DateTime.Instant (unInstant)
 import Data.Either (Either(..))
 import Data.Foldable (any)
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), maybe)
 import Data.Newtype (unwrap)
 import Data.String (take)
 import Data.Traversable (for)
@@ -65,6 +66,8 @@ import Perspectives.Logging (traceSync, warnSync)
 import Perspectives.ModelDependencies (sysUser)
 import Perspectives.Persistence.DeltaStore (extractDeltaInfo, safeKey)
 import Perspectives.Persistence.PendingTransactionStore (MissingDelta, PendingTransactionRecord(..), blockedStatus, failedStatus, getAllPendingTransactions, getPendingTransactionsForResource, pendingTransactionDocId, recordFailedTransaction, removePendingTransactionById, removePendingTransactionFor, restartPendingTransaction)
+import Perspectives.Persistence.Durability (isRecovering)
+import Perspectives.Persistence.RecoveryStore (Recovery(..), getRecovery)
 import Perspectives.Persistence.ResourceVersionStore (getResourceVersion)
 import Perspectives.PerspectivesState (getCurrentLanguage, pushSystemMessage, removeSystemMessage, withTransactionPriority)
 import Perspectives.Representation.TypeIdentifiers (EnumeratedRoleType(..), RoleType(..))
@@ -122,7 +125,7 @@ settleIncomingTransaction t = case _ of
 -- | If a drain is requested while one is running, the running drain makes another pass.
 -- | Finally, history is requested for transactions that have been blocked for too long.
 drainPendingTransactions :: DrainMode -> MonadPerspectives Unit
-drainPendingTransactions mode = do
+drainPendingTransactions mode = unlessM (liftEffect isRecovering) do
   PendingDrainGuard guard <- gets _.pendingTransactionDrain
   { draining } <- liftEffect $ Ref.read guard
   if draining then liftEffect $ Ref.modify_ (_ { dirty = true }) guard
@@ -148,7 +151,9 @@ drainPendingTransactions mode = do
   pass :: Ref.Ref PendingDrainState -> DrainMode -> MonadPerspectives Unit
   pass guard passMode = do
     liftEffect $ Ref.modify_ (_ { dirty = false }) guard
-    records <- getAllPendingTransactions
+    -- Recovered changes are retried by Perspectives.Sync.Recovery, without automatic actions.
+    recovered <- maybe [] (\(Recovery { waiting }) -> waiting) <$> getRecovery
+    records <- filter (\(PendingTransactionRecord { _id }) -> not $ elem _id recovered) <$> getAllPendingTransactions
     candidates <- filterA (eligible passMode) (sortBy byTime records)
     if null candidates then pure unit
     else do

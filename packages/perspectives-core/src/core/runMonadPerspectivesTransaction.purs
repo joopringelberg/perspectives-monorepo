@@ -26,7 +26,7 @@ import Control.Monad.AvarMonadAsk (get, gets, modify) as AA
 import Control.Monad.Error.Class (catchError, throwError, try)
 import Control.Monad.Reader (ReaderT(..), lift, runReaderT)
 import Data.Array (difference, filter, filterA, index, intercalate, length, null, sort, unsafeIndex, cons, reverse)
-import Data.Either (either)
+import Data.Either (Either(..), either)
 import Data.Foldable (foldl, for_)
 import Data.Map as MAP
 import Data.Maybe (Maybe(..), fromJust, isNothing)
@@ -66,6 +66,7 @@ import Perspectives.ModelRemoval (removeModelFromLocalDatabase)
 import Perspectives.Persistent (entityExists, saveMarkedPublicResources)
 import Perspectives.Performance (timed)
 import Perspectives.Persistence.Durability (concludeTransaction, isReadOnly)
+import Perspectives.Persistence.RecoveryStore (isRefusal)
 import Perspectives.PerspectivesState (addBinding, addWarning, clearPublicRolesJustLoaded, getPublicRolesJustLoaded, nextTransactionNumber, pushFrame, restoreFrame, transactionFlag, transactionLevel)
 import Perspectives.Persistence.Types (MonadPouchdb(..), transactionScope, withTransactionOwnership)
 import Perspectives.Query.QueryTypes (Calculation(..))
@@ -128,8 +129,12 @@ runTransaction awaitSettlement share authoringRole action = do
       transaction <- liftAff $ createTransaction authoringRole share
       ref <- liftAff $ new $ over Transaction (\tr -> tr { transactionNumber = transactionNumber }) transaction
       flip runReaderT ref do
-        value <- timed "transaction.action" (show transactionNumber) action
-        timed "transaction.cascade" (show transactionNumber) (phase1 share authoringRole value)
+        try (timed "transaction.action" (show transactionNumber) action) >>= case _ of
+          Right value -> timed "transaction.cascade" (show transactionNumber) (phase1 share authoringRole value)
+          Left e -> do
+            -- What has been done before the refusal stays, so others have to hear of it.
+            when (isRefusal e) $ phase1 share authoringRole unit
+            throwError e
     debugState (padding <> "Ending transaction " <> show transactionNumber)
     pure result
   where
@@ -487,8 +492,12 @@ phase2 share authoringRole r = do
 -- | A read-only copy does not act on behalf of the user at all. It can still run non-sharing transactions, for
 -- | example to upgrade its data or to load a model, but their changes do not last.
 runSharing :: forall o. Boolean -> RoleType -> MonadPerspectivesTransaction o -> MonadPerspectivesTransaction Unit
-runSharing share authoringRole t = liftEffect isReadOnly >>= \readOnly ->
-  if readOnly then pure unit
+runSharing share authoringRole t = do
+  readOnly <- liftEffect isReadOnly
+  isReplaying <- AA.gets \(Transaction tr) -> tr.isReplaying
+  -- States have to follow the data, but without actions there is nothing to share.
+  if isReplaying then void t
+  else if readOnly then pure unit
   -- We already share, just execute the action.
   else if share then void t
   -- Run from within a non-sharing transaction. Run an embedded, sharing transaction.

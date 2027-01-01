@@ -62,7 +62,7 @@ import Control.Monad.AvarMonadAsk (gets, modify)
 import Control.Monad.Error.Class (try)
 import Control.Monad.State (lift)
 import Data.Array (catMaybes, concat, cons, delete, elemIndex, find, null, nub, union)
-import Data.Maybe (Maybe(..), isJust, maybe)
+import Data.Maybe (Maybe(..), isJust, isNothing, maybe)
 import Data.Newtype (over, unwrap)
 import Data.Show (show)
 import Data.Foldable (foldr)
@@ -91,7 +91,7 @@ import Perspectives.Logging (logWhen)
 import Perspectives.Names (findIndexedContextName, findIndexedRoleName, removeIndexedContext, removeIndexedRole)
 import Perspectives.Persistence.DeltaStore (storeDeltaFromSignedDelta)
 import Perspectives.Persistence.DeltaStoreTypes (DeltaStoreRecord(..))
-import Perspectives.Persistence.ResourceVersionStore (incrementResourceVersion)
+import Perspectives.Persistence.ResourceVersionStore (incrementResourceVersion, refuseIfLocked)
 import Perspectives.Persistent (getPerspectContext, getPerspectRol, removeEntiteit, tryGetPerspectContext, tryGetPerspectRol)
 import Perspectives.Query.UnsafeCompiler (getRoleInstances)
 import Perspectives.Representation.Class.Context (userRole)
@@ -112,7 +112,7 @@ import Perspectives.Sync.Transaction (Transaction(..))
 import Perspectives.Types.ObjectGetters (allUnlinkedRoles, isUnlinked_, requiresPublicFiller)
 import Perspectives.TypesForDeltas (RoleBindingDelta(..), RoleBindingDeltaType(..), UniverseRoleDelta(..), UniverseRoleDeltaType(..))
 import Perspectives.Warning (PerspectivesWarning(..))
-import Prelude (Unit, bind, discard, not, pure, unit, void, ($), (&&), (*>), (<$>), (<<<), (<>), (==), (>>=), (||), (/=))
+import Prelude (Unit, bind, discard, not, pure, unit, void, when, ($), (&&), (*>), (<$>), (<<<), (<>), (==), (>>=), (||), (/=))
 
 synchronise :: Boolean
 synchronise = true
@@ -605,6 +605,7 @@ replaceBindingWithMode mode roleId (newBindingId :: RoleInstance) msignedDelta =
           Just _ -> pure newBindingId
       if (rol_binding originalRole == Just actualNewBinding) then pure []
       else do
+        when (isNothing msignedDelta) $ lift $ refuseIfLocked (unwrap roleId <> "#binding")
         users <- removeBinding_ roleId (Just actualNewBinding) msignedDelta
         -- PERSISTENCE
         -- Schedule the replacement of the binding; add it to the end of the stack of destructive effects.
@@ -655,6 +656,7 @@ setFirstBindingWithMode mode filled filler msignedDelta = (lift $ try $ getPersp
   handlePerspectRolError' "setFirstBinding, filled" []
     \(filledRole :: PerspectRol) -> do
       lift $ validatePublicFiller (rol_pspType filledRole) filler
+      when (isNothing msignedDelta) $ lift $ refuseIfLocked (unwrap filled <> "#binding")
       actualFiller <- case mode of
         FillWithProvidedType -> pure filler
         FillWithRequiredType -> case msignedDelta of

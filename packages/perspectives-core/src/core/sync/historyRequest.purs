@@ -52,7 +52,7 @@ import Prelude
 
 import Control.Monad.Error.Class (try)
 import Data.Array (catMaybes, concat, drop, elem, filter, foldl, length, nub, nubByEq, null, sortBy, take)
-import Data.DateTime.Instant (toDateTime, unInstant)
+import Data.DateTime.Instant (unInstant)
 import Data.Either (Either(..), hush)
 import Data.Foldable (all, any, maximumBy, minimum)
 import Data.Int (pow, toNumber)
@@ -61,29 +61,24 @@ import Data.Maybe (Maybe(..), isNothing)
 import Data.Newtype (unwrap)
 import Data.Traversable (for, for_)
 import Data.Tuple (Tuple(..))
-import Effect.Aff.Class (liftAff)
 import Effect.Class (liftEffect)
 import Effect.Now (now)
-import Perspectives.Authenticate (encryptForRecipients, signDeltaMP, verifyDelta)
-import Perspectives.CoreTypes (MonadPerspectives, (##>))
-import Perspectives.Data.EncodableMap as ENCMAP
-import Perspectives.Deltas (addStoredDeltaForInitialVisibility, sendTransactieToUserUsingAMQP)
-import Perspectives.Instances.ObjectGetters (deltaAuthor2ResourceIdentifier, getProperty)
+import Perspectives.Authenticate (signDeltaMP, verifyDelta)
+import Perspectives.CoreTypes (MonadPerspectives)
+import Perspectives.Deltas (addStoredDeltaForInitialVisibility, sendToPeer)
+import Perspectives.Instances.ObjectGetters (deltaAuthor2ResourceIdentifier)
 import Perspectives.Logging (traceSync, warnSync)
-import Perspectives.ModelDependencies (perspectivesUsersTransportPublicKey, sysUser)
-import Perspectives.Names (getMySystem)
+import Perspectives.ModelDependencies (sysUser)
 import Perspectives.Persistence.DeltaStore (extractDeltaInfo, getDeltasForResource, safeKey)
 import Perspectives.Persistence.DeltaStoreTypes (DeltaStoreRecord(..))
 import Perspectives.Persistence.PendingTransactionStore (PendingTransactionRecord(..), blockedStatus, getAllPendingTransactions, recordHistoryRequest)
 import Perspectives.Persistence.PeerDeliveryStore (lowerPeerDeliveryKnowledge, peerDeliveryKnowledge)
 import Perspectives.Persistent (entityExists)
 import Perspectives.PerspectivesState (getPerspectivesUser, withTransactionPriority)
-import Perspectives.Representation.InstanceIdentifiers (ContextInstance(..), PerspectivesUser(..), Value(..), perspectivesUser2RoleInstance)
-import Perspectives.Representation.TypeIdentifiers (EnumeratedPropertyType(..), EnumeratedRoleType(..), RoleType(..))
+import Perspectives.Representation.InstanceIdentifiers (PerspectivesUser(..), perspectivesUser2RoleInstance)
+import Perspectives.Representation.TypeIdentifiers (EnumeratedRoleType(..), RoleType(..))
 import Perspectives.RunMonadPerspectivesTransaction (runMonadPerspectivesTransaction')
-import Perspectives.Sync.DateTime (SerializableDateTime(..))
 import Perspectives.Sync.SignedDelta (SignedDelta(..))
-import Perspectives.Sync.TransactionForPeer (EncryptedTransactionForPeer(..))
 import Perspectives.TransactionQueue (TransactionPriority(..))
 import Perspectives.UnschemedIdentifiers (UnschemedResourceIdentifier(..), unschemePerspectivesUser)
 import Simple.JSON (class ReadForeign, class WriteForeign, readJSON, writeJSON)
@@ -278,30 +273,9 @@ sendHistoryRequest :: UnschemedResourceIdentifier -> Array HistoryRange -> Monad
 sendHistoryRequest addressee requests = do
   me <- unschemePerspectivesUser <$> getPerspectivesUser
   time <- currentMillis
-  instant <- liftEffect now
-  let resource = perspectivesUser2RoleInstance $ deltaAuthor2ResourceIdentifier (PerspectivesUser $ unwrap addressee)
-  mtransportKey <- resource ##> getProperty (EnumeratedPropertyType perspectivesUsersTransportPublicKey)
-  case mtransportKey of
-    Just (Value transportKey) -> do
-      signed <- signDeltaMP $ writeJSON ({ requester: unwrap me, addressee: unwrap addressee, requests, timeStamp: time } :: HistoryRequest)
-      encrypted <- liftAff $ encryptForRecipients (writeJSON $ HistoryRequestMessage { historyRequest: signed }) [ { recipient: unwrap addressee, transportKey } ]
-      system <- getMySystem
-      traceSync $ "Requesting history from " <> show addressee <> " for " <> show (length requests) <> " range(s)"
-      sendTransactieToUserUsingAMQP addressee $ EncryptedTransactionForPeer
-        { author: PerspectivesUser $ unwrap me
-        , perspectivesSystem: ContextInstance system
-        , timeStamp: SerializableDateTime $ toDateTime instant
-        , encryptedDeltas:
-            { ciphertext: encrypted.ciphertext
-            , iv: encrypted.iv
-            , wrappedKeys: map (\{ recipient, wrappedKey } -> { recipient: UnschemedResourceIdentifier recipient, wrappedKey }) encrypted.wrappedKeys
-            }
-        , publicKeys: ENCMAP.empty
-        }
-      pure true
-    _ -> do
-      warnSync $ "Cannot request history from " <> show addressee <> ": no transport key"
-      pure false
+  signed <- signDeltaMP $ writeJSON ({ requester: unwrap me, addressee: unwrap addressee, requests, timeStamp: time } :: HistoryRequest)
+  traceSync $ "Requesting history from " <> show addressee <> " for " <> show (length requests) <> " range(s)"
+  sendToPeer addressee (writeJSON $ HistoryRequestMessage { historyRequest: signed }) []
 
 -----------------------------------------------------------
 -- SENDER

@@ -886,7 +886,7 @@ executeTransaction' verifiedKeys original t@(TransactionForPeer { deltas, public
   executeDeltaWithVersionTracking :: Map.Map String ConstructionBaseline -> SignedDelta -> String -> String -> Int -> PerspectivesUser -> MonadPerspectivesTransaction Unit
   executeDeltaWithVersionTracking baselines s stringified resourceKey resourceVersion author = do
     deltaId <- liftAff $ computeDeltaId (unwrap author) stringified
-    mDuplicate <- lift $ findDeltaByDeltaId deltaId
+    mDuplicate <- lift $ findDeltaByDeltaId resourceKey deltaId
     -- Extract the deltaType and contextKey from the stringified delta content.
     let
       mInfo = extractDeltaInfo stringified

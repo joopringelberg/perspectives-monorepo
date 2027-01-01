@@ -41,6 +41,7 @@ module Perspectives.Persistence.DeltaStore
   , deltaStoreDocIdWithDeltaId
   , findDeltaByDeltaId
   , safeKey
+  , baseRoleInstanceSafeKey
   , pruneDeltasThrough
   ) where
 
@@ -328,17 +329,10 @@ getDeltasForResource resourceKey = do
     Left _ -> Nothing
   decodeDoc _ = Nothing
 
-findDeltaByDeltaId :: String -> MonadPerspectives (Maybe DeltaStoreRecord)
-findDeltaByDeltaId targetDeltaId = do
-  dbName <- deltaStoreDatabaseName
-  result <- documentsInRange dbName "" "\xFFFF"
-  pure $ Arr.head $ Arr.catMaybes $ map (decodeDoc targetDeltaId) result.rows
-  where
-  decodeDoc :: String -> { id :: String, value :: { rev :: String }, doc :: Maybe Foreign } -> Maybe DeltaStoreRecord
-  decodeDoc expected { doc: Just foreignDoc } = case runExcept $ read' foreignDoc of
-    Right rec@(DeltaStoreRecord { deltaId: Just actual }) | actual == expected -> Just rec
-    _ -> Nothing
-  decodeDoc _ _ = Nothing
+-- | The content of a delta determines its resource key, so only the records of that key have to be read.
+findDeltaByDeltaId :: String -> String -> MonadPerspectives (Maybe DeltaStoreRecord)
+findDeltaByDeltaId resourceKey targetDeltaId =
+  Arr.head <<< Arr.filter (\(DeltaStoreRecord { deltaId }) -> deltaId == Just targetDeltaId) <$> getDeltasForResource resourceKey
 
 -- | Retrieve all deltas for a given resource-key, filtered by deltaType.
 -- | Useful for finding e.g. only property deltas or only binding deltas.
