@@ -6,15 +6,16 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { FC, ReactNode } from "react";
 import { Alert, Button, Container, Form, Modal, Spinner } from "react-bootstrap";
 import { i18next } from "perspectives-react";
+import { RecoveryNotice, RecoveryReport, StartRecovery } from "./desktopRecovery";
 import { desktopHost, type BackupOperation, type BackupStatus } from "./desktopHost";
 
 const POLL_INTERVAL = 60_000;
 const POLL_INTERVAL_BUSY = 1_000;
 // Tells everything that shows the status that the user has changed something.
-const CHANGED = "mycontexts-backup-changed";
+export const CHANGED = "mycontexts-backup-changed";
 
-const t = (key: string, values: Record<string, unknown> = {}): string => i18next.t(`backup_${key}`, { ns: "mycontexts", ...values });
-const showMoment = (moment?: string): string =>
+export const t = (key: string, values: Record<string, unknown> = {}): string => i18next.t(`backup_${key}`, { ns: "mycontexts", ...values });
+export const showMoment = (moment?: string | number): string =>
   moment ? new Date(moment).toLocaleString(i18next.language, { dateStyle: "long", timeStyle: "short" }) : "";
 
 // The desktop application names the problems that a user can solve; others are shown as they are.
@@ -48,7 +49,7 @@ function useBackupStatus(): { status?: BackupStatus; refresh: () => Promise<void
 }
 
 // Performs one request at a time and shows why it failed.
-function useRequests() {
+export function useRequests() {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
   async function perform<T>(action: () => Promise<T>): Promise<T | undefined> {
@@ -74,10 +75,10 @@ function useRequests() {
   return { busy, failure, perform, ask };
 }
 
-const Failure: FC<{ children?: ReactNode }> = ({ children }) =>
+export const Failure: FC<{ children?: ReactNode }> = ({ children }) =>
   children ? <Alert variant="danger" className="mt-2">{children}</Alert> : null;
 
-const Working: FC<{ children: ReactNode }> = ({ children }) =>
+export const Working: FC<{ children: ReactNode }> = ({ children }) =>
   <p role="status"><Spinner size="sm" className="me-2" aria-hidden="true" />{children}</p>;
 
 const ChoosePath: FC<{ operation: "chooseFolder" | "chooseBackup"; label: string; path?: string; onChosen: (path: string) => void }> =
@@ -152,6 +153,7 @@ export const BackupSettings: FC = () => {
   const { busy, ask } = useRequests();
   if (!status) return null;
   if (status.access === "readonly") return <Container className="pt-3"><p>{t("readonly", { moment: showMoment(status.since) })}</p></Container>;
+  if (status.access !== "writable") return <Container className="pt-3"><RecoveryReport /></Container>;
 
   const isSetUp = status.folder !== undefined && status.hasPassphrase;
   async function makeNow() {
@@ -176,6 +178,7 @@ export const BackupSettings: FC = () => {
         <MoveInstallation />
       </>
       : <BackupSetup status={status} onDone={() => setChanging(false)} />}
+    <RecoveryReport />
   </Container>;
 };
 
@@ -263,14 +266,16 @@ export const BackupNotice: FC<{ onSetUp: () => void; onResize: () => void }> = (
         ? <>{t("close_confirm")}{" "}
           <Button size="sm" className="me-2" disabled={busy} onClick={() => void ask("discard")}>{t("close_confirm_button")}</Button>
           <Button size="sm" variant="secondary" disabled={busy} onClick={() => setAsking(false)}>{t("cancel")}</Button></>
-        : <Button size="sm" variant="secondary" onClick={() => setAsking(true)}>{t("close")}</Button>}
+        : <><Button size="sm" className="me-2" variant="secondary" onClick={() => setAsking(true)}>{t("close")}</Button><StartRecovery /></>}
       <Failure>{failure}</Failure>
     </Alert>;
   }
-  const { warning, last, problem } = status;
-  if (!warning || warning === hidden) return null;
-  return <Alert ref={notice} variant="warning" className="mb-0 py-2 rounded-0" dismissible closeLabel={t("later")} onClose={() => setHidden(warning)}>
-    {t(`warning_${warning}`, { moment: showMoment(last?.made) })} {warning !== "notSetUp" && problem && explain(problem.code)}{" "}
-    <Button size="sm" onClick={onSetUp}>{t(warning === "notSetUp" ? "set_up" : "show")}</Button>
-  </Alert>;
+  const { warning, last, problem, access } = status;
+  return <div ref={notice}>
+    <RecoveryNotice access={access} onShow={onSetUp} onResize={onResize} />
+    {warning && warning !== hidden && <Alert variant="warning" className="mb-0 py-2 rounded-0" dismissible closeLabel={t("later")} onClose={() => setHidden(warning)}>
+      {t(`warning_${warning}`, { moment: showMoment(last?.made) })} {warning !== "notSetUp" && problem && explain(problem.code)}{" "}
+      <Button size="sm" onClick={onSetUp}>{t(warning === "notSetUp" ? "set_up" : "show")}</Button>
+    </Alert>}
+  </div>;
 };
