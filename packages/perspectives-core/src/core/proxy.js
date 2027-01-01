@@ -235,6 +235,18 @@ export function handleClientRequest( pdr, channels, request )
       case "runPDR":
         runPDROnce( pdr, req, message => channels[corrId2ChannelId(req.channelId)].postMessage(message) );
         break;
+      case "stopPDR":
+        // See stopPDR in Main.purs. After this, the PDR can only be used again in a new worker or page.
+        pdr.stopPDR( ({success, reason}) => () =>
+          {
+            channels[corrId2ChannelId(req.channelId)].postMessage({responseType: "WorkerResponse", serviceWorkerMessage: "stopPDR", stopSuccesful: {success, reason} });
+            // Pages that still use this SharedWorker would otherwise keep it, and a page that opens would get it.
+            if (success && typeof SharedWorkerGlobalScope !== "undefined" && globalThis instanceof SharedWorkerGlobalScope)
+            {
+              globalThis.close();
+            }
+          })();
+        break;
       case "close":
         internalChannelPromise.then( ic => ic.close() );
         break;

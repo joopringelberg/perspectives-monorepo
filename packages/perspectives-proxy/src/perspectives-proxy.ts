@@ -447,7 +447,7 @@ type ResultResponse = {
 
 type WorkerResponse = {
   responseType: "WorkerResponse";
-  serviceWorkerMessage: "channelId" | "pdrStarted" | "isUserLoggedIn" | "runPDR" | "createAccount" | "resetAccount" | "reCreateInstances" | "recompileLocalModels" | "removeAccount" | "recoverFromRecoveryPoint" | "pdrStatusMessage";
+  serviceWorkerMessage: "channelId" | "pdrStarted" | "isUserLoggedIn" | "runPDR" | "createAccount" | "resetAccount" | "reCreateInstances" | "recompileLocalModels" | "removeAccount" | "recoverFromRecoveryPoint" | "stopPDR" | "pdrStatusMessage";
   channelId: number;
   pdrStarted: boolean;  // true if the PDR has started.
   isUserLoggedIn: boolean;  // true if the user has logged in before.
@@ -595,6 +595,10 @@ class SharedWorkerChannel
           // {serviceWorkerMessage: "createAccount", createSuccesful: {success :: Boolean, reason :: Nullable String}}.
           this.valueReceivers.createAccount!( e.data.createSuccesful );
           break;
+        case "stopPDR":
+          // {serviceWorkerMessage: "stopPDR", stopSuccesful: {success :: Boolean, reason :: Nullable String}}.
+          this.valueReceivers.stopPDR!( e.data.stopSuccesful );
+          break;
       }
     }
     else if ( e.data.responseType === "PDRMessage" )
@@ -695,6 +699,33 @@ class SharedWorkerChannel
     else {
       return Promise.resolve( false );
     }
+  }
+
+  // Finishes and saves all accepted work and ends the PDR, for all pages that use it. They have to be loaded
+  // again before they can use the PDR. Rejects with the reason if not everything could be saved; the PDR then
+  // goes on.
+  stopPDR () : Promise<void>
+  {
+    const proxy = this;
+    const p = new Promise<void>(
+      function(resolver, rejecter)
+      {
+        proxy.valueReceivers.stopPDR = function({success, reason})
+          {
+            proxy.valueReceivers.stopPDR = undefined;
+            if (success)
+            {
+              resolver();
+            }
+            else
+            {
+              rejecter( new Error( reason ) );
+            }
+          };
+      }
+    );
+    proxy.channelId.then( channelId => proxy.port.postMessage( {proxyRequest: "stopPDR", channelId } ) );
+    return p;
   }
 
   createAccount (perspectivesUser : string, pouchdbuser : PouchdbUser, runtimeOptions : RuntimeOptions, optionalIdentityDocument : any) : Promise<boolean>  
