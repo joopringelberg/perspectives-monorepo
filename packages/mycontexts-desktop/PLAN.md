@@ -24,7 +24,9 @@ order, this one applies.
   `test:m7` passed (30 tests, 8 of them with the real app as five computers, Chrome and RabbitMQ); commit 416a02d78
 - [x] ~~**M8 — Moving an existing browser installation to the desktop**~~ — reached 2027-01-01;
   `test:m8` passed (9 tests, 6 of them with Chrome, the real app and RabbitMQ); commit 4f1a07028
-- [ ] **M9 — Windows and Linux**
+- [ ] **M9 — The app updates itself**
+- [ ] **M10 — Several profiles, side by side**
+- [ ] **M11 — Windows and Linux**
 
 ## Instructions for Copilot
 
@@ -282,7 +284,83 @@ pair still kept in browser storage where it exists.
 
 **To check by hand:** a move from Safari, where the PDR runs in a page. The test uses Chrome.
 
-## M9 — Windows and Linux
+## M9 — The app updates itself
+
+**Result:** new versions of the PDR, MyContexts and the app reach existing installations without sending disk
+images around. The user hears that there is a new version, agrees, and goes on working in it.
+
+**Starts from:** Tauri's updater, which checks a signature with a key of our own and needs no Apple Developer
+account; `release/make.mjs`; the clean stop of M3; the backups of M5; and the data upgrades of the PDR. Models
+need nothing: the PDR already gets new patches of them from the repository.
+
+**Work:**
+- Find out first, with the packaged app on a Mac, whether macOS asks again for approval of the app and for access
+  to the keys after such an update. Choose the way with the fewest questions, and explain those that remain.
+- Refuse data that a newer PDR has already upgraded. The app now only checks the format of the installation file,
+  so that an older version can open such data and damage it. The same goes for backups and for files from a browser.
+- Look for a new version at the start and once a day, and show what is new. Nothing is installed without consent.
+- Before installing, stop the PDR cleanly and make a verified backup. Without backups set up, keep a copy of the
+  installation file until the new version has started well.
+- Let one command make a version with its signature and the description that the app looks for, ready to be put
+  on the server. The private signing key never comes into this repository.
+
+**Done when** `test:m9` shows, with the packaged app and a local server, that:
+- [ ] an installation finds a newer version, installs it after consent and starts again with all data, settings,
+      keys and waiting messages, also when the new PDR upgrades the data;
+- [ ] an update that is damaged, not signed by us or older than the installed version is refused;
+- [ ] an update that is interrupted at any moment leaves a version that works, with its data;
+- [ ] when the PDR cannot stop or the backup fails, nothing is installed and the user can go on;
+- [ ] an older version refuses data and backups of a newer PDR with a clear message, and leaves them as they are;
+- [ ] without a connection, or when the server does not answer, the app works as usual.
+
+**Not included:** going back to an older version after working in the new one, and updates without asking.
+
+**Needed from Joop:** a place on the server for the versions, and a safe place, with a copy, for the private
+signing key. When that is lost, existing installations can no longer be updated in this way.
+
+**To check by hand:** one real update on the Mac of a co-worker. Versions up to 0.1.3 have no updater and must be
+replaced by hand once more.
+
+## M10 — Several profiles, side by side
+
+**Result:** one person uses several MyContexts accounts on one computer, each in a profile of its own, and
+has them open at the same time. Joop, for example, keeps his own account, BigBang (repositories and models)
+and DirkGently (RabbitMQ) apart, as he now does with profiles in Chrome.
+
+**Starts from:** the host, which opens any installation file that it is given; the lock for one running copy
+(`single_copy.rs`); and the tests, which already run several installations on one Mac.
+
+**Work:**
+- Give each profile its own directory with the installation, lock and backup settings, and its own log and
+  window storage. Separate window storage in WebKit needs macOS 14, and the app supports 13.5: find out what
+  MyContexts keeps there and move what matters to the installation file.
+- Run each open profile as a process of its own, so that a crash, a failed save or quitting affects only that one.
+- Keep the present installation as the first profile, where it is, without moving or converting anything.
+- Let the user add, name, open and recognise profiles: a menu, and the name in the title of each window.
+- Start a new profile as an app without an installation. It offers a new account, a further installation and
+  "Open a backup", so that an account can also move there from a browser.
+- Keep the Keychain entries of profiles apart. Identity keys are now stored for each account: closing a backup
+  in one profile would remove the keys of the same account in another.
+- Put the name of the profile in the names of its backups, so that profiles can share a folder.
+- Let an update of the app (M9) stop all open profiles first, and open them again afterwards.
+
+**Done when** `test:m10` shows that:
+- [ ] two profiles with different accounts are open at the same time, connect through an invitation and see each
+      other's changes;
+- [ ] data, settings, keys, files, logs and backups of one profile never appear in another;
+- [ ] quitting, crashing or a failed save in one profile does not disturb the other, and opening a profile that
+      is already open shows its windows;
+- [ ] an installation made by the previous version opens as the first profile, unchanged;
+- [ ] an account moves from a browser into a new profile while another profile is in use;
+- [ ] a backup can be consulted in a profile of its own next to the installation that it was made from, and
+      closing it leaves the keys of that installation alone;
+- [ ] every window shows to which profile it belongs;
+- [ ] the app updates itself while two profiles are open, and nothing is lost in either.
+
+**Not included:** removing a profile with an installation in it, and a password for each profile. Whoever can
+use the macOS account can open all its profiles.
+
+## M11 — Windows and Linux
 
 **Result:** the same application on Windows, then Linux.
 
@@ -290,7 +368,7 @@ pair still kept in browser storage where it exists.
 platform. The shared code should not need changes.
 
 **Done when:**
-- [ ] `test:m1` to `test:m8` pass on each platform;
+- [ ] `test:m1` to `test:m10` pass on each platform;
 - [ ] each platform has a signed or otherwise verifiable release that updates itself.
 
 **Needed from Joop:** the supported versions, test machines and a Windows certificate.
@@ -304,10 +382,10 @@ These matter, but the desktop milestones do not depend on them.
 - **Alerts about libraries.** Checked and mostly solved for the app on 2026-12-29. Left: `i18next` and
   `uuid`, which need a larger step and which we do not use in the vulnerable way; the build and
   documentation tools; the TCP server; and `rusqlite`, which only the old experiments use.
-- **A public macOS release**: sign and notarise (needs a paid Apple Developer account); updates that
-  make a backup first and can be undone; limited permissions and content sources for the window (the
-  theme fetches its font from Google); a log without private data; licences of all libraries; a
-  security review; a build for Macs with an Intel chip. Before this, no sensitive data.
+- **A public macOS release**: sign and notarise (needs a paid Apple Developer account); limited
+  permissions and content sources for the window (the theme fetches its font from Google); a log
+  without private data; licences of all libraries; a security review; a build for Macs with an Intel
+  chip. Before this, no sensitive data.
 - **Postbox with enough capacity for long offline periods** (PGMQ/PostgreSQL instead
   of RabbitMQ). The desktop does not remove the risk of full queues. This can start
   after M4; see the [messaging handoff](../perspectives-core/design/mycontexts_messaging_supabase_handoff.md).
@@ -318,8 +396,8 @@ These matter, but the desktop milestones do not depend on them.
   before and after M4.
 - **After a recovery:** learning from a second installation of the same user; removing the old queue at
   the broker, which otherwise fills up; linking contexts that came back in the user's own overviews.
-- **Consulting a backup next to the installation in use.** Now this needs a computer, or a macOS
-  account, without an installation.
+- **The ARC editor in the desktop app.** It connects to a SharedWorker, which the app does not have. Until then,
+  an account that maintains models needs the browser for that.
 - **Removing a moved installation** from the old computer or the browser. It keeps its data, in the browser
   with the keys, so that the last backup can be made again. In the browser, `manage.html` can already do it.
 - **Saving the key file again** from a browser that still has the key pair, for a user who lost the file.
@@ -366,3 +444,7 @@ These matter, but the desktop milestones do not depend on them.
 | 2027-01-01 | The file of a browser has the documents of its databases; the app makes the installation file from them | A browser would need SQLite and PouchDB's LevelDB adapter to make that file. The lock, the checks and the use in the app are those of M5 |
 | 2027-01-01 | During a move the browser only holds a lock, and records nothing until the file has been read back | The lock disappears with the page, so that a move that was cut off needs no repair |
 | 2027-01-01 | The browser cannot know whether the user has kept the file, so it can make the file again | Only some browsers can write to a chosen place and read it back |
+| 2027-01-01 | Several profiles come before Windows and Linux | Joop divides responsibilities over several accounts and needs them next to each other for further development. The other platforms then get profiles from the start |
+| 2027-01-01 | Each open profile is a process of its own | Profiles are then as separate as two computers, and the present code for starting, stopping and crashing stays valid |
+| 2027-01-01 | The app updates itself before it gets profiles | The PDR and MyContexts go on changing, and every app that is given out without an updater has to be replaced by hand |
+| 2027-01-01 | Updates carry a signature of our own; an Apple Developer account is not needed for that | The app can then trust a version from the server. What macOS still asks has to be tested |
