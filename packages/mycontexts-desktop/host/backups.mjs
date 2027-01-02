@@ -174,13 +174,15 @@ export class Backups {
     return this.#running;
   }
 
-  // The last one, after which the installation can only go on where this is restored.
-  async makeFinal() {
+  // Makes the last backup of this process, after the PDR has stopped. After one of the kind "final" the
+  // installation can only go on where that is restored.
+  async makeLast(kind) {
     await this.stop();
-    await this.#make("final");
+    await this.#make(kind);
   }
 
   async #make(kind) {
+    const isLast = this.#stopped;
     try {
       if (!this.isSetUp) throw new BackupError("notSetUp");
       const { folder } = this.#settings;
@@ -213,7 +215,7 @@ export class Backups {
       this.#save({ last: backup, problem: undefined, unfinished: this.#settings.unfinished.filter(path => path !== unfinished), backups: kind === "final" ? others : [backup, ...others] });
       this.#removeSuperseded(folder);
     } catch (error) {
-      if (this.#stopped && kind !== "final") throw error;
+      if (this.#stopped && !isLast) throw error;
       console.error("The backup failed:", error);
       this.#removeRemains();
       this.#save({ problem: { code: problemWith(error), when: new Date().toISOString() } });

@@ -31,7 +31,7 @@ function check(path, prepare = () => {}) {
     if (file.state !== "complete") throw new Error("The installation was never completed");
     prepare(file);
   } catch (error) {
-    throw new BackupError("damaged", { cause: error });
+    throw new BackupError(error.newer ? "newer" : "damaged", { cause: error });
   } finally {
     file?.close();
   }

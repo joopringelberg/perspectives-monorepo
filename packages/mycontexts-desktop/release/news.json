@@ -1,0 +1,6 @@
+{
+  "0.1.4": {
+    "en": "MyContexts now updates itself. It looks for a new version once a day and asks before it installs one.",
+    "nl": "MyContexts werkt zichzelf nu bij. Het kijkt eens per dag of er een nieuwe versie is en vraagt het u voordat het die installeert."
+  }
+}

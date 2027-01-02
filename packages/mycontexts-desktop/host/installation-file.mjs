@@ -11,7 +11,13 @@ import { isAbsolute } from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 
+/* global __PDRVersion__ -- filled in by rollup, as in the PDR */
+
 const APPLICATION_ID = 0x4d594358; // "MYCX"
+// Unknown in tests that do not use the built host.
+const pdrVersion = () => typeof __PDRVersion__ === "undefined" ? undefined : __PDRVersion__;
+// The PDR records here which version has upgraded the data.
+const DATA_VERSION = "CurrentPDRVersion";
 export const SCHEMA_VERSION = 4;
 // access tells what may be done with this copy of the installation, since accessSince:
 //   writable: everything. readonly: this is an earlier state, opened from a backup; it never changes.
@@ -46,6 +52,10 @@ const UNCHANGING = new Set(["readonly", "superseded"]);
 const SQLITE_BUSY = 5;
 const ITERATOR_PAGE = 100;
 const VIEW_MARK = "-mrview-";
+
+// Another version has changed the form of the data. This one could damage them.
+const newerVersion = () => Object.assign(new Error("newerVersion"), { newer: true });
+const isHigher = (version, other) => version.localeCompare(other, "en", { numeric: true }) > 0;
 
 function checkFile(path) {
   let info;
@@ -115,6 +125,7 @@ export class InstallationFile {
       this.#db.close();
       this.#db = undefined;
       if (creating) throw error;
+      if (error.newer) throw error;
       if (error.errcode === SQLITE_BUSY) throw Object.assign(new Error("The installation is in use by another copy of MyContexts", { cause: error }), { inUse: true });
       throw new Error(`The installation file is damaged or not recognised: ${error.message}`, { cause: error });
     }
@@ -135,8 +146,10 @@ export class InstallationFile {
       throw new Error("it is not a MyContexts installation");
     }
     const version = this.#db.prepare("PRAGMA user_version").get().user_version;
-    if (version > SCHEMA_VERSION) throw new Error("it was made by a newer version of MyContexts");
+    if (version > SCHEMA_VERSION) throw newerVersion();
     if (version < 1) throw new Error(`unsupported version ${version}`);
+    const { value } = this.#db.prepare("SELECT value FROM keyval WHERE key = ?").get(DATA_VERSION) ?? {};
+    if (value && pdrVersion() && isHigher(JSON.parse(value), pdrVersion())) throw newerVersion();
     this.#configure();
     const { access } = version >= 3 && this.#db.prepare("SELECT access FROM installation").get() || {};
     if (UNCHANGING.has(access)) {

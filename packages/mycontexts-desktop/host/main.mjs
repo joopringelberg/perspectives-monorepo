@@ -10,7 +10,7 @@
 //   After a failed stop the process goes on; a successful one ends it.
 //   For backups: { type: "createSecret", passphrase }, { type: "configureBackup", folder, secret, make }, "backupStatus", "backupNow",
 //   { type: "restore", source, passphrase } and, which end the process like stop, "move", "cancelMove", "discard" and
-//   { type: "replace", source, access } and "recover". For recovery also "recoveryStatus" and "continueWithout".
+//   { type: "replace", source, access }, "recover" and "prepareUpdate". For recovery also "recoveryStatus" and "continueWithout".
 // Sent: { type: "ready" }, { type: "result", id, client, result }, { type: "error", id, client, error },
 //   { type: "message", client, message }, { type: "installed" }, { type: "saveFailed", error } and, just before the
 //   process ends because the installation goes on in another way, { type: "restarting" }.
@@ -42,7 +42,7 @@ function exit(code) {
   process.stdout.write("", () => process.exit(code));
 }
 
-const FINAL = new Set(["stop", "move", "cancelMove", "replace", "discard", "recover"]);
+const FINAL = new Set(["stop", "move", "cancelMove", "replace", "discard", "recover", "prepareUpdate"]);
 
 function perform(command) {
   if (stopping && command.type !== "stop") throw new Error("The PDR is stopping");
@@ -64,6 +64,7 @@ function perform(command) {
     case "replace": return host.replace(command);
     case "discard": return host.discard();
     case "recover": return host.recover();
+    case "prepareUpdate": return host.prepareUpdate();
     case "recoveryStatus": return host.recoveryStatus();
     case "continueWithout": return host.continueWithout();
     case "stop": return stop();

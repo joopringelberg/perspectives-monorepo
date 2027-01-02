@@ -170,6 +170,8 @@ export class PdrHost {
     }
     if (message.serviceWorkerMessage === "runPDR") {
       this.#running ||= message.startSuccesful === true;
+      // This version works with the data, so the copy from before the update is no longer needed.
+      if (this.#running) for (const part of ["", "-wal"]) rmSync(`${this.#file.path}.before-update${part}`, { force: true });
       this.#starting?.resolve();
     }
     return message;
@@ -323,8 +325,24 @@ export class PdrHost {
       this.#file.markStopped();
       this.#file.setAccess("retiring", new Date().toISOString());
     }
-    await this.#backups.makeFinal().catch(() => {});
+    await this.#backups.makeLast("final").catch(() => {});
     this.#close();
+  }
+
+  // Makes way for another version of the application. The process has to end after this. When this is an
+  // exception nothing has ended and the user can go on. backup is "made", "failed", or "none" if there are
+  // no backups of this installation; then the application keeps a copy of the file.
+  async prepareUpdate() {
+    this.#requireOpen();
+    if (this.#creating) throw new Error("The installation is not complete yet");
+    const hasBackups = this.#file.access === "writable" && this.#file.state === "complete" && this.#backups.isSetUp;
+    await this.#stopPdr();
+    this.#file.markStopped();
+    const backup = hasBackups ? await this.#backups.makeLast("ordinary").then(() => "made", () => "failed") : "none";
+    await this.#backups.stop();
+    const account = this.#file.getValue(ACCOUNT_KEY);
+    this.#close();
+    return { backup, account };
   }
 
   async cancelMove() {

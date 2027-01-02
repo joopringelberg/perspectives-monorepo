@@ -211,6 +211,7 @@
   , "help_edit_title": "Conversation editor"
   , "help_edit_cancel": "Cancel"
   , "help_edit_save": "Save"
+  , "desktopStartError_newerVersion": "A newer version of MyContexts has been used with these data. This version could damage them, so it has not opened or changed them. Install the newest version of MyContexts to go on."
   , "desktopStartError_keysMissing": "The keys of this installation are not in the keychain of this Mac. Without them MyContexts cannot use your data."
   , "leftPanel_backup": "Settings"
   , "settings_backup": "Backup"

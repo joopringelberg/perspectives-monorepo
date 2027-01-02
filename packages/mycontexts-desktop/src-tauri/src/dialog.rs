@@ -20,8 +20,10 @@ use tauri::AppHandle;
 pub struct Question {
     pub title: &'static str,
     pub text: String,
-    /// The first one is the default.
-    pub buttons: [&'static str; 2],
+    /// One or two; the first one is the default.
+    pub buttons: Vec<&'static str>,
+    /// Whether the user can lose something.
+    pub serious: bool,
 }
 
 /// The text in the language of the user: Dutch, or English for everyone else.
@@ -48,21 +50,34 @@ pub fn ask(question: &Question) -> bool {
     }
     let title = CFString::new(question.title);
     let text = CFString::new(&question.text);
-    let buttons = question.buttons.map(CFString::new);
-    let none: CFStringRef = null();
+    let buttons: Vec<_> = question
+        .buttons
+        .iter()
+        .map(|text| CFString::new(text))
+        .collect();
+    let button = |number: usize| -> CFStringRef {
+        buttons
+            .get(number)
+            .map_or(null(), |text| text.as_concrete_TypeRef())
+    };
+    let level = if question.serious {
+        kCFUserNotificationCautionAlertLevel
+    } else {
+        kCFUserNotificationNoteAlertLevel
+    };
     let mut response = 0;
     let status = unsafe {
         CFUserNotificationDisplayAlert(
             0.0,
-            kCFUserNotificationCautionAlertLevel,
+            level,
             null(),
             null(),
             null(),
             title.as_concrete_TypeRef(),
             text.as_concrete_TypeRef(),
-            buttons[0].as_concrete_TypeRef(),
-            buttons[1].as_concrete_TypeRef(),
-            none,
+            button(0),
+            button(1),
+            null(),
             &mut response,
         )
     };

@@ -211,6 +211,7 @@
   , "help_edit_title": "Gesprekseditor"
   , "help_edit_cancel": "Annuleren"
   , "help_edit_save": "Opslaan"
+  , "desktopStartError_newerVersion": "Met deze gegevens is gewerkt in een nieuwere versie van MyContexts. Deze versie zou ze kunnen beschadigen en heeft ze daarom niet geopend of gewijzigd. Installeer de nieuwste versie van MyContexts om verder te gaan."
   , "desktopStartError_keysMissing": "De sleutels van deze installatie staan niet in de sleutelhanger van deze Mac. Zonder die sleutels kan MyContexts uw gegevens niet gebruiken."
   , "leftPanel_backup": "Instellingen"
   , "settings_backup": "Reservekopie"

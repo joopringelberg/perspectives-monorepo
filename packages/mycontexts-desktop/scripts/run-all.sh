@@ -19,7 +19,7 @@ if [ "$1" = release ]; then
   run m1 pnpm run test:m1
   run backup node --no-warnings --test test/backup.test.mjs test/browser-documents.test.mjs
 else
-  for milestone in m8 m7 m5 m4 m3 m2 m1; do run $milestone pnpm run test:$milestone; done
+  for milestone in m9 m8 m7 m5 m4 m3 m2 m1; do run $milestone pnpm run test:$milestone; done
   run diagnostics node --no-warnings --test $(git ls-files diagnostics | grep '\.test\.mjs$')
 fi
 cd ../perspectives-core || exit 1

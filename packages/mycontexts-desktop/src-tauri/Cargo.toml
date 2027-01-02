@@ -31,7 +31,14 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow"] }
 objc2-foundation = { version = "0.3", features = ["NSString", "NSURL"] }
 security-framework = "3.5"
+security-framework-sys = "2.17"
+semver = "1"
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }
 
 [dev-dependencies]
 tempfile = "3"
 tauri = { version = "2.13.1", features = ["test"] }
+
+# Checking an update takes many seconds without this.
+[profile.dev.package.minisign-verify]
+opt-level = 3

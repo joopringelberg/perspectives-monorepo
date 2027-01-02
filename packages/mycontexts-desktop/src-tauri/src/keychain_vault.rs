@@ -1,7 +1,13 @@
+use core_foundation::base::{OSStatus, TCFType};
 use security_framework::base::Error as KeychainError;
 use security_framework::os::macos::keychain::SecKeychain;
+use security_framework::os::macos::keychain_item::SecKeychainItem;
 use security_framework::os::macos::passwords::SecKeychainItemPassword;
-use std::fmt;
+use security_framework_sys::{
+    base::SecKeychainItemRef, keychain::SecKeychainFindGenericPassword,
+    keychain_item::SecKeychainItemDelete,
+};
+use std::{fmt, ptr::null_mut};
 
 const SERVICE: &str = "domains.perspectives.mycontexts.identity.v1";
 const MAX_ACCOUNT_BYTES: usize = 1024;
@@ -67,21 +73,62 @@ impl KeychainVault {
             .map_err(VaultError::Keychain)
     }
 
-    /// It is not an error if there is nothing to remove.
+    /// It is not an error if there is nothing to remove. This does not read the value, for which another
+    /// version of this application would need permission.
     pub fn remove(&self, account: &str) -> Result<(), VaultError> {
         validate_account(account)?;
-        match self
-            .keychain
-            .find_generic_password(&self.service, account)
-            .map_err(VaultError::Keychain)
-        {
-            Ok((_, item)) => {
-                item.delete();
-                Ok(())
-            }
-            Err(error) if Self::is_missing(&error) => Ok(()),
-            Err(error) => Err(error),
+        let mut item: SecKeychainItemRef = null_mut();
+        let found = unsafe {
+            SecKeychainFindGenericPassword(
+                self.keychain.as_CFTypeRef(),
+                self.service.len() as u32,
+                self.service.as_ptr().cast(),
+                account.len() as u32,
+                account.as_ptr().cast(),
+                null_mut(),
+                null_mut(),
+                &mut item,
+            )
+        };
+        match check(found) {
+            Err(error) if Self::is_missing(&error) => return Ok(()),
+            result => result?,
         }
+        let item = unsafe { SecKeychainItem::wrap_under_create_rule(item) };
+        check(unsafe { SecKeychainItemDelete(item.as_concrete_TypeRef()) })
+    }
+
+    /// Keeps a value for the next start, when adopt puts it in the place of the one from the previous version
+    /// of this application. That one cannot be read by this version without asking the user.
+    pub fn hand_over(&self, account: &str, value: &[u8]) -> Result<(), VaultError> {
+        let next = self.next();
+        next.remove(account)?;
+        next.write_once(account, value)
+    }
+
+    /// Can be interrupted at any moment: what was handed over goes last.
+    pub fn adopt(&self, account: &str) -> Result<(), VaultError> {
+        let next = self.next();
+        let value = match next.read(account) {
+            Ok(value) => value,
+            Err(error) => {
+                if !Self::is_missing(&error) {
+                    eprintln!("Could not use the keys from the previous version: {error}");
+                }
+                return Ok(());
+            }
+        };
+        self.remove(account)?;
+        self.write_once(account, &value)?;
+        next.remove(account)
+    }
+
+    fn next(&self) -> Self {
+        Self::for_service(self.keychain.clone(), &format!("{}.next", self.service))
+    }
+
+    pub fn service(&self) -> &str {
+        &self.service
     }
 
     pub fn read(&self, account: &str) -> Result<SecKeychainItemPassword, VaultError> {
@@ -90,6 +137,13 @@ impl KeychainVault {
             .find_generic_password(&self.service, account)
             .map(|(password, _)| password)
             .map_err(VaultError::Keychain)
+    }
+}
+
+fn check(status: OSStatus) -> Result<(), VaultError> {
+    match status {
+        0 => Ok(()),
+        _ => Err(VaultError::Keychain(KeychainError::from_code(status))),
     }
 }
 
@@ -150,6 +204,19 @@ mod tests {
         assert!(KeychainVault::is_missing(
             &vault.read("replaceable").err().unwrap()
         ));
+
+        vault.adopt("account").unwrap();
+        assert_eq!(vault.read("account").unwrap().as_ref(), original);
+        for value in [b"handed over", b"once more .."] as [&[u8]; 2] {
+            vault.hand_over("account", value).unwrap();
+        }
+        assert_eq!(vault.read("account").unwrap().as_ref(), original);
+        // As if it was interrupted after removing the old one.
+        vault.remove("account").unwrap();
+        vault.adopt("account").unwrap();
+        vault.adopt("account").unwrap();
+        assert_eq!(vault.read("account").unwrap().as_ref(), b"once more ..");
+        vault.replace("account", original).unwrap();
 
         let results = std::thread::scope(|scope| {
             let first = scope.spawn(|| vault.write_once("concurrent", b"first"));

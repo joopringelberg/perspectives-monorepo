@@ -20,6 +20,8 @@ mod sidecar_probe;
 mod single_copy;
 #[cfg(target_os = "macos")]
 mod test_driver;
+#[cfg(target_os = "macos")]
+mod updates;
 
 #[cfg(all(test, target_os = "macos"))]
 static KEYCHAIN_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -27,6 +29,14 @@ static KEYCHAIN_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some(updates::TAKE_KEYS) {
+        if let Err(error) = updates::take_keys() {
+            eprintln!("Could not take over the keys: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.invoke_handler(tauri::generate_handler![

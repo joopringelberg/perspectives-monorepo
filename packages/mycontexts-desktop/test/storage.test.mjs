@@ -227,7 +227,19 @@ test("a missing, foreign or damaged installation is refused and left as it was",
     const db = new DatabaseSync(copy);
     db.exec("PRAGMA user_version = 99");
     db.close();
-  }, /made by a newer version/);
+  }, /newerVersion/);
+  globalThis.__PDRVersion__ = "3.3.9";
+  t.after(() => { delete globalThis.__PDRVersion__; });
+  const usedBy = version => copy => {
+    const db = new DatabaseSync(copy);
+    db.prepare("INSERT OR REPLACE INTO keyval VALUES ('CurrentPDRVersion', ?)").run(JSON.stringify(version));
+    db.close();
+  };
+  await refused("newer-data", usedBy("3.3.10"), /newerVersion/);
+  for (const version of ["3.3.9", "3.2.20"]) {
+    usedBy(version)(path);
+    InstallationFile.open(path).close();
+  }
   await refused("shared", copy => chmod(copy, 0o644), /accessible to other users/);
 
   await symlink(path, `${path}-link`);

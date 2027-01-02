@@ -1,6 +1,12 @@
 {
   "productName": "MyContexts",
   "identifier": "domains.perspectives.mycontexts.desktop",
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://mycontexts.com/versions/latest.json"],
+      "requireSignedVersion": true
+    }
+  },
   "bundle": {
     "active": true,
     "category": "Productivity",

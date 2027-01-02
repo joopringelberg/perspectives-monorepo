@@ -1,7 +1,10 @@
 //! Lets the automated tests operate the windows. Only in debug builds started by a test.
 //! Each line on standard input is a command; each line on standard output is its answer.
 
-use crate::desktop::{status, test_setting};
+use crate::{
+    desktop::{status, test_setting},
+    updates,
+};
 use serde_json::{json, Value};
 use std::{
     io::{stdin, BufRead},
@@ -65,6 +68,12 @@ fn perform(app: &AppHandle, command: &Value) {
             }
             Err(error) => answer(json!({ "id": id, "error": error })),
         },
+        // As "Check for Updates" in the menu does.
+        (Some("checkForUpdates"), _) => {
+            let app = app.clone();
+            std::thread::spawn(move || updates::check(&app, true));
+            answer(json!({ "id": id }));
+        }
         // As the Quit command in the menu does.
         (Some("quit"), _) => {
             // Not from within the event handling of Tauri, which would then wait for itself.

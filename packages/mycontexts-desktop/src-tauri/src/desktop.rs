@@ -5,6 +5,7 @@ use crate::{
     frames::{read_frame, Assembler, Frame},
     keychain_vault::KeychainVault,
     single_copy::SingleCopy,
+    updates::{self, test_crash, Keys},
 };
 use objc2::{
     ffi::class_addMethod,
@@ -49,6 +50,9 @@ const INSTALLATION: &str = "installation.mycontexts";
 const INSTALLED: &str = "installed";
 /// The name of the key for backups in the keychain.
 const BACKUP_KEY: &str = "backup";
+/// What the installation file was before an update, if there are no backups. The host removes it when the new
+/// version works.
+const BEFORE_UPDATE: &str = "installation.mycontexts.before-update";
 const PIECE: usize = 1024 * 1024;
 /// After this time the user decides whether to go on waiting.
 const STOP_LIMIT: Duration = Duration::from_secs(30);
@@ -90,6 +94,8 @@ pub struct Desktop {
     backup_file: Mutex<Option<PathBuf>>,
     phase: Mutex<Phase>,
     phase_changed: Condvar,
+    /// Held while the PDR starts, and while the application is replaced, when it must not start.
+    starting: Mutex<()>,
     child: Mutex<Option<Child>>,
     // Never locked while holding another lock, because writing can take as long as the PDR is busy.
     // Only start() does, when nobody can write yet.
@@ -129,6 +135,7 @@ impl Desktop {
             backup_file: Mutex::new(None),
             phase: Mutex::new(Phase::Starting),
             phase_changed: Condvar::new(),
+            starting: Mutex::new(()),
             child: Mutex::new(None),
             input: Mutex::new(None),
             windows: Mutex::new(HashMap::new()),
@@ -144,7 +151,7 @@ impl Desktop {
         }
     }
 
-    fn wait_until_ready(&self) -> Result<(), String> {
+    pub fn wait_until_ready(&self) -> Result<(), String> {
         let phase = self
             .phase_changed
             .wait_while(self.phase.lock().unwrap(), |phase| {
@@ -187,6 +194,7 @@ impl Desktop {
 
     /// Starts the PDR and opens the installation. Windows wait for this.
     fn start(self: &Arc<Self>) {
+        let _starting = self.starting.lock().unwrap();
         loop {
             let reader = self.start_process();
             let result = reader
@@ -283,7 +291,11 @@ impl Desktop {
 
     /// Without the key the user has to set up backups again; the status tells that.
     fn use_backup_key(&self) {
-        let stored = match self.backup_keychain.lock().unwrap().read(BACKUP_KEY) {
+        let keychain = self.backup_keychain.lock().unwrap();
+        let stored = match keychain
+            .adopt(BACKUP_KEY)
+            .and_then(|_| keychain.read(BACKUP_KEY))
+        {
             Ok(key) => serde_json::from_slice::<Box<RawValue>>(key.as_ref())
                 .map_err(|error| error.to_string()),
             Err(error) if KeychainVault::is_missing(&error) => return,
@@ -307,7 +319,9 @@ impl Desktop {
     }
 
     fn stored_identity(&self, account: &str) -> Result<Option<Box<RawValue>>, String> {
-        match self.keychain.lock().unwrap().read(account) {
+        let keychain = self.keychain.lock().unwrap();
+        let stored = keychain.adopt(account).and_then(|_| keychain.read(account));
+        match stored {
             Ok(keys) => serde_json::from_slice(keys.as_ref())
                 .map(Some)
                 .map_err(|_| "The keys in the keychain are damaged".into()),
@@ -627,6 +641,155 @@ impl Desktop {
         answer
     }
 
+    /// Stops the PDR and lets install put another version in the place of this application, which then gets the
+    /// keys and is opened. If this fails before that, the PDR starts again and the user goes on.
+    pub fn replace_application(
+        &self,
+        install: impl FnOnce() -> Result<(), String>,
+        hand_over: impl FnOnce(&Keys) -> Result<(), String>,
+        open: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let starting = self.starting.lock().unwrap();
+        let runs = matches!(*self.phase.lock().unwrap(), Phase::Ready);
+        let account = if runs {
+            self.make_way()?
+        } else {
+            // This version cannot open the installation; perhaps the next one can.
+            self.kill();
+            self.keep_copy()?;
+            None
+        };
+        test_crash("prepared");
+        // Once it has been replaced, the keychain may no longer recognise this program.
+        let keys = self.keys_of(account);
+        install()?;
+        // From here on this program only ends. The PDR of the new version must not start in it.
+        std::mem::forget(starting);
+        self.stopping.store(true, Ordering::SeqCst);
+        if let Err(error) = hand_over(&keys) {
+            eprintln!("The user has to allow the use of the keys: {error}");
+        }
+        test_crash("handed over");
+        if QUITTING.load(Ordering::SeqCst) {
+            *self.phase.lock().unwrap() = Phase::Failed(STOPPED.into());
+            self.phase_changed.notify_all();
+            return Ok(());
+        }
+        self.copy.stop_listening();
+        if let Err(error) = open() {
+            eprintln!("Could not open the new version: {error}");
+        }
+        self.may_exit.store(true, Ordering::SeqCst);
+        if let Some(app) = APP.get() {
+            app.exit(0);
+        }
+        Ok(())
+    }
+
+    /// Lets the PDR save everything, make a backup and end. Returns the account.
+    fn make_way(&self) -> Result<Option<String>, String> {
+        #[derive(serde::Deserialize)]
+        struct Prepared {
+            backup: String,
+            account: Option<String>,
+        }
+        self.finish(None);
+        self.replacing.store(true, Ordering::SeqCst);
+        eprintln!("The PDR makes way for the new version");
+        let answer = self.question(Frame::new("prepareUpdate"))?;
+        let answer = loop {
+            match answer.recv_timeout(STOP_LIMIT) {
+                Ok(Ok(answer)) => break answer,
+                Ok(Err(reason)) => {
+                    self.replacing.store(false, Ordering::SeqCst);
+                    return Err(reason);
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    // When the PDR has ended after all, another one takes over.
+                    if !ask(&still_preparing()) {
+                        return Err(local(
+                            "MyContexts was still busy.",
+                            "MyContexts was nog bezig.",
+                        )
+                        .into());
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(STOPPED.into()),
+            }
+        };
+        let prepared: Prepared =
+            serde_json::from_str(answer.get()).map_err(|error| error.to_string())?;
+        self.wait_for_end();
+        match prepared.backup.as_str() {
+            "made" => {}
+            "none" => self.keep_copy()?,
+            _ => {
+                return Err(local(
+                    "First a backup has to be made, and that failed. You can see why in Settings, tab Backup.",
+                    "Eerst moet er een reservekopie worden gemaakt, en dat is mislukt. U ziet waarom in Settings, tabblad Reservekopie.",
+                )
+                .into())
+            }
+        }
+        Ok(prepared.account)
+    }
+
+    /// Nothing may have the installation file open.
+    fn keep_copy(&self) -> Result<(), String> {
+        let source = self.directory.join(INSTALLATION);
+        let copy = self.directory.join(BEFORE_UPDATE);
+        // No version has worked with the data since an earlier copy, so that one is the better one.
+        if copy.exists() || !source.exists() {
+            return Ok(());
+        }
+        let with = |path: &Path, end: &str| {
+            let mut path = path.as_os_str().to_owned();
+            path.push(end);
+            PathBuf::from(path)
+        };
+        let partial = with(&copy, ".partial");
+        let mut parts = vec![(source.clone(), partial.clone())];
+        let log = with(&source, "-wal");
+        if log.exists() {
+            parts.insert(0, (log, with(&copy, "-wal")));
+        }
+        for (from, to) in parts {
+            let output = Command::new("/bin/cp")
+                .arg("-c")
+                .args([from, to])
+                .output()
+                .map_err(|error| error.to_string())?;
+            if !output.status.success() {
+                let _ = fs::remove_file(&partial);
+                return Err(String::from_utf8_lossy(&output.stderr).into());
+            }
+        }
+        fs::rename(partial, copy).map_err(|error| error.to_string())
+    }
+
+    /// The keys that the next version needs to go on without questions.
+    fn keys_of(&self, account: Option<String>) -> Keys {
+        let mut keys = Keys::default();
+        let places = [
+            (&self.keychain, account),
+            (&self.backup_keychain, Some(BACKUP_KEY.into())),
+        ];
+        for (keychain, account) in places {
+            let keychain = keychain.lock().unwrap();
+            let Some(account) = account else { continue };
+            match keychain.read(&account) {
+                Ok(value) => {
+                    if let Ok(value) = serde_json::from_slice(value.as_ref()) {
+                        keys.0.insert(keychain.service().into(), (account, value));
+                    }
+                }
+                Err(error) if KeychainVault::is_missing(&error) => {}
+                Err(error) => eprintln!("Could not read a key for the next version: {error}"),
+            }
+        }
+        keys
+    }
+
     fn receive(self: &Arc<Self>, label: &str, piece: &[u8]) -> Result<(), String> {
         let (client, frames) = {
             let mut windows = self.windows.lock().unwrap();
@@ -727,10 +890,11 @@ fn not_saved(reason: &str) -> Question {
             "MyContexts kan uw wijzigingen niet opslaan",
         ),
         text: format!("{text}\n\n{reason}"),
-        buttons: [
+        buttons: vec![
             local("Try Again", "Probeer opnieuw"),
             local("Quit Anyway", "Stop toch"),
         ],
+        serious: true,
     }
 }
 
@@ -745,10 +909,30 @@ fn still_busy() -> Question {
             "Als u nu stopt, kunnen uw laatste wijzigingen verloren gaan.",
         )
         .into(),
-        buttons: [
+        buttons: vec![
             local("Keep Waiting", "Wacht nog even"),
             local("Quit Anyway", "Stop toch"),
         ],
+        serious: true,
+    }
+}
+
+fn still_preparing() -> Question {
+    Question {
+        title: local(
+            "MyContexts is still saving your work",
+            "MyContexts is nog bezig uw werk te bewaren",
+        ),
+        text: local(
+            "That has to be finished before the new version can be installed.",
+            "Dat moet klaar zijn voordat de nieuwe versie kan worden geïnstalleerd.",
+        )
+        .into(),
+        buttons: vec![
+            local("Keep Waiting", "Wacht nog even"),
+            local("Do Not Install", "Niet installeren"),
+        ],
+        serious: false,
     }
 }
 
@@ -804,10 +988,20 @@ pub fn test_setting(name: &str) -> Option<String> {
     }
 }
 
-fn open_keychain() -> Result<SecKeychain, Box<dyn std::error::Error>> {
+/// A debug build with everything in it is only made for tests. Without this check one that does not get its
+/// settings would open the development installation of this user.
+fn own_test_setting(name: &str) -> Result<Option<String>, String> {
+    let setting = test_setting(name);
+    if setting.is_none() && cfg!(debug_assertions) && own_resources().is_some() {
+        return Err(format!("A test application needs the setting {name}"));
+    }
+    Ok(setting)
+}
+
+pub fn open_keychain() -> Result<SecKeychain, Box<dyn std::error::Error>> {
     use security_framework::os::macos::keychain::CreateOptions;
     const TEST_PASSWORD: &str = "synthetic-test-password";
-    let Some(path) = test_setting("KEYCHAIN") else {
+    let Some(path) = own_test_setting("KEYCHAIN")? else {
         return Ok(SecKeychain::default()?);
     };
     // A test must fail instead of asking the user for a password that only the test knows.
@@ -821,6 +1015,8 @@ fn open_keychain() -> Result<SecKeychain, Box<dyn std::error::Error>> {
 }
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
+/// The user wants to quit.
+static QUITTING: AtomicBool = AtomicBool::new(false);
 
 /// Where this application has what it needs to work on every Mac. A development build does not have that.
 fn own_resources() -> Option<PathBuf> {
@@ -875,7 +1071,7 @@ fn log_to_file(app: &AppHandle) -> Result<PathBuf, Box<dyn std::error::Error>> {
 }
 
 pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let directory = match test_setting("DIRECTORY") {
+    let directory = match own_test_setting("DIRECTORY")? {
         Some(directory) => PathBuf::from(directory),
         None => app.path().app_data_dir()?,
     };
@@ -892,7 +1088,7 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     copy.listen(move || show(&shown))?;
 
     let launch = find_host()?;
-    let log = match test_setting("DRIVER") {
+    let log = match test_setting("DIRECTORY") {
         None if own_resources().is_some() => Some(log_to_file(app)?),
         _ => None,
     };
@@ -905,8 +1101,16 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let _ = APP.set(app.clone());
     decide_on_termination()?;
     thread::spawn(move || desktop.start());
+    updates::start(app)?;
 
     let menu = Menu::default(app)?;
+    if let (true, Some(MenuItemKind::Submenu(submenu))) =
+        (updates::is_available(app), menu.items()?.first())
+    {
+        // Below "About".
+        let item = MenuItem::with_id(app, "updates", "Check for Updates…", true, None::<&str>)?;
+        submenu.insert(&item, 1)?;
+    }
     for item in menu.items()? {
         if let MenuItemKind::Submenu(submenu) = item {
             if submenu.text()? == "File" {
@@ -929,6 +1133,9 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     app.on_menu_event(move |app, event| {
         if event.id() == "new-window" {
             open_window(app, "index.html");
+        } else if event.id() == "updates" {
+            let app = app.clone();
+            thread::spawn(move || updates::check(&app, true));
         } else if let (true, Some(log)) = (event.id() == "log", &log) {
             if let Err(error) = Command::new("/usr/bin/open").arg("-R").arg(log).status() {
                 eprintln!("Could not show the log: {error}");
@@ -953,7 +1160,7 @@ pub fn open_window(app: &AppHandle, page: &str) {
         .inner_size(1200.0, 800.0)
         .initialization_script(include_str!("../../dist/window/bridge.js"))
         // Tests must not leave anything in, or depend on, the window storage of this user.
-        .incognito(test_setting("DRIVER").is_some())
+        .incognito(test_setting("DIRECTORY").is_some())
         // Links to MyContexts open in a window of this application, other links in the browser.
         .on_new_window(move |url, _| {
             let app = opener.clone();
@@ -1056,7 +1263,6 @@ pub fn quit(app: &AppHandle) -> bool {
     if desktop.may_exit.load(Ordering::SeqCst) {
         return false;
     }
-    static QUITTING: AtomicBool = AtomicBool::new(false);
     if QUITTING.swap(true, Ordering::SeqCst) {
         return true;
     }

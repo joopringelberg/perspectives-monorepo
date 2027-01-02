@@ -21,13 +21,16 @@ const running = new Set();
 
 // The program to test, with its parameters. MYCONTEXTS_TEST_APP is an application that must have everything
 // in it. It therefore cannot read this repository, except for the tests, or the Node of this computer.
-function program() {
-  const app = process.env.MYCONTEXTS_TEST_APP;
-  if (!app) return [join(target, "debug", "mycontexts-desktop-spike"), []];
+// macOS does not pass settings on to what a program with these limits opens.
+function program(app = process.env.MYCONTEXTS_TEST_APP, limited = true) {
+  // Otherwise macOS asks whether to open the windows of a copy that a test has killed.
+  const withoutMemory = ["-ApplePersistenceIgnoreState", "YES"];
+  if (!app) return [join(target, "debug", "mycontexts-desktop-spike"), withoutMemory];
+  if (!limited) return [join(app, "Contents/MacOS/mycontexts-desktop-spike"), withoutMemory];
   const elsewhere = [fileURLToPath(new URL("../../..", import.meta.url)), dirname(dirname(process.execPath)), target]
     .map(path => `(subpath ${JSON.stringify(path.replace(/\/$/, ""))})`).join(" ");
   const rules = `(version 1) (allow default) (deny file-read-data process-exec ${elsewhere}) (allow file-read-data (subpath ${JSON.stringify(tests.slice(0, -1))}))`;
-  return ["/usr/bin/sandbox-exec", ["-p", rules, join(app, "Contents/MacOS/mycontexts-desktop-spike")]];
+  return ["/usr/bin/sandbox-exec", ["-p", rules, join(app, "Contents/MacOS/mycontexts-desktop-spike"), ...withoutMemory]];
 }
 
 export function killRemainingApps() {
@@ -35,11 +38,11 @@ export function killRemainingApps() {
 }
 
 // line is the connection of this installation to the network of test-network.mjs, if there is one.
-// settings are for test_setting in desktop.rs.
-export async function startApp({ directory, repository, line, settings = {} }) {
+// settings are for test_setting in desktop.rs. application is another one than MYCONTEXTS_TEST_APP.
+export async function startApp({ directory, repository, line, application, limited, settings = {} }) {
   const paths = { data: join(directory, "data"), keychain: join(directory, "test.keychain"), downloads: join(directory, "downloads") };
   await mkdir(paths.downloads, { recursive: true });
-  const child = spawn(...program(), {
+  const child = spawn(...program(application, limited), {
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME,
       MYCONTEXTS_TEST_DRIVER: "1",
@@ -109,6 +112,7 @@ export async function startApp({ directory, repository, line, settings = {} }) {
     window,
     windows: () => command({ type: "windows" }),
     status: () => command({ type: "status" }),
+    checkForUpdates: () => command({ type: "checkForUpdates" }),
     pid: child.pid,
     kill: () => child.kill("SIGKILL"),
     // The next question to the user, outside the windows.

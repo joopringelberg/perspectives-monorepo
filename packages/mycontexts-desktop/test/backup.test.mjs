@@ -166,7 +166,7 @@ test("a final backup can go on once, and what it was made from never again", asy
   backups.configure({ folder: moved, make: true });
   await backups.make();
   file.setAccess("retiring", "2026-01-01T00:00:00Z");
-  await backups.makeFinal();
+  await backups.makeLast("final");
   assert.equal(file.access, "retired");
   assert.throws(() => file.setAccess("writable", null), /stays as it is/);
   file.close();
