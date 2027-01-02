@@ -30,10 +30,16 @@ Belangrijk
 - Bewaar ook het MyContexts-paspoort dat u bij de installatie kunt downloaden.
 
 Een nieuwe versie
-Stop MyContexts, sleep de nieuwe versie naar Programma's en kies Vervang. Uw
-gegevens blijven staan. Doe daarna stap 2 en 3 opnieuw. macOS vraagt ook of
-MyContexts uw sleutels mag gebruiken: vul uw Mac-wachtwoord in en kies "Sta altijd
-toe". Dat kan twee keer gebeuren.
+Vanaf versie 0.1.4 werkt MyContexts zichzelf bij. Het vraagt u eerst of u dat wilt;
+daarna sluit het en opent het vanzelf weer. U kunt ook zelf kijken: menu MyContexts >
+Check for Updates. Staan uw reservekopieën in een map die macOS beschermt, zoals
+Documenten, dan kan macOS opnieuw vragen of MyContexts daar bij mag.
+
+Hebt u een oudere versie, of lukt het bijwerken niet? Stop MyContexts, sleep de
+nieuwe versie naar Programma's en kies Vervang. Uw gegevens blijven staan. Doe
+daarna stap 2 en 3 opnieuw. macOS vraagt ook of MyContexts uw sleutels mag
+gebruiken: vul uw Mac-wachtwoord in en kies "Sta altijd toe". Dat kan twee keer
+gebeuren.
 
 Als er iets misgaat
 Kies Help > Show Log en stuur dat bestand op. Kijk het eerst na: er kunnen stukjes
@@ -70,9 +76,15 @@ Important
 - Also keep the MyContexts passport that you can download during installation.
 
 A new version
-Quit MyContexts, drag the new version to Applications and choose Replace. Your data
-stays. Then do steps 2 and 3 again. macOS also asks whether MyContexts can use your
-keys: enter your Mac password and choose "Always Allow". This can happen twice.
+From version 0.1.4 MyContexts updates itself. It first asks whether you want that;
+then it closes and opens again by itself. You can also look yourself: menu MyContexts >
+Check for Updates. If your backups are in a folder that macOS protects, such as
+Documents, macOS can ask again whether MyContexts may use it.
+
+Do you have an older version, or does updating fail? Quit MyContexts, drag the new
+version to Applications and choose Replace. Your data stays. Then do steps 2 and 3
+again. macOS also asks whether MyContexts can use your keys: enter your Mac password
+and choose "Always Allow". This can happen twice.
 
 If something goes wrong
 Choose Help > Show Log and send that file. Look at it first: it can contain pieces of

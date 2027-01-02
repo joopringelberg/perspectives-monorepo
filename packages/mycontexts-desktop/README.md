@@ -22,6 +22,7 @@ pnpm --filter mycontexts-desktop run test:m4            # working with a browser
 pnpm --filter mycontexts-desktop run test:m5            # backups and moving to another computer
 pnpm --filter mycontexts-desktop run test:m7            # going on with a backup after losing the computer
 pnpm --filter mycontexts-desktop run test:m8            # moving from the browser to the desktop
+pnpm --filter mycontexts-desktop run test:m9            # updating the app, with the packaged app
 ```
 
 These scripts in `scripts/` save time and show only the results. If Rust is not installed for your user, set
@@ -71,7 +72,7 @@ them write to the same build directories.
 `test:m3` starts from `test/fixtures/made-by-m2.tar.xz`, an installation with a synthetic
 account that was made by the version of M2. It imitates sleep by suspending the processes.
 
-`test:m4`, `test:m5`, `test:m7` and `test:m8` also need Google Chrome and a running RabbitMQ on this computer with the web STOMP
+`test:m4`, `test:m5`, `test:m7`, `test:m8` and `test:m9` also need Google Chrome and a running RabbitMQ on this computer with the web STOMP
 plugin (port 15674), and `rabbitmqctl`. Chrome runs without a window, with a profile that is
 thrown away. `test/test-network.mjs` answers for `perspectives.domains`, `joopringelberg.nl`
 and `mycontexts.com`, so no real server is contacted and `/etc/hosts` does not matter. In
@@ -81,8 +82,9 @@ RabbitMQ the test uses its own virtual host; that and its accounts are named or 
 ## An app to give to someone
 
 ```sh
-pnpm --filter mycontexts-desktop run test:release  # M2 to M5, M7 and M8 with the packaged app
-pnpm --filter mycontexts-desktop run make:release  # makes dist/MyContexts-<version>.dmg
+pnpm --filter mycontexts-desktop run test:release     # M2 to M5 and M7 to M9 with the packaged app
+pnpm --filter mycontexts-desktop run make:release     # makes dist/MyContexts-<version>.dmg and dist/versions
+pnpm --filter mycontexts-desktop run publish:release  # puts dist/versions on the server
 ```
 
 The disk image has the app and a [read-me](release/read-me-first.txt) in Dutch and English. It
@@ -94,15 +96,86 @@ the app. `release/make.mjs` downloads an official build of Node with a fixed ver
   This is meant for a few people who get the file directly, not for publication.
 - **Next to the development app.** It has its own identifier, `domains.perspectives.mycontexts.desktop`,
   so its data and keys are separate. That identifier must stay the same.
-- **A new version.** Raise `version` in `src-tauri/tauri.conf.json` first. The user replaces the app;
-  the data stays. macOS asks for the Mac password before the new version can read the keys, because
-  without registration each version is another program to the Keychain.
+- **A new version.** Raise `version` in `src-tauri/tauri.conf.json` and tell in `release/news.json` what is new,
+  in English and Dutch. `make:release` signs it with [the signing key](#the-signing-key), so only the person who
+  has that can make it. The disk image is for new users and for versions before 0.1.4.
 - **Log.** `~/Library/Logs/domains.perspectives.mycontexts.desktop/MyContexts.log`, or Help > Show Log.
   It can contain parts of the user's data. A log over 10 MB is put aside at the next start.
 
 During `test:release` the app cannot read this repository or the installed Node, which shows that
 it does not depend on them. The app that is tested is a debug build with the development identifier,
-because a release build cannot be operated by tests.
+because a release build cannot be operated by tests. It refuses to start without a data directory and a
+keychain of the test, so that it never opens the development installation of the user.
+
+## Updates
+
+The app looks for a new version at the start, once a day, and with "Check for Updates" in its menu. `test:m9`
+covers this section. The [updater of Tauri](https://v2.tauri.app/plugin/updater/) gets, checks and places a
+version; `src-tauri/src/updates.rs` and `replace_application` in `desktop.rs` do the rest.
+
+- **On the server** there is `https://mycontexts.com/versions/`, with a file for each version and `latest.json`.
+  That says which version is the newest, where it is, what is new, which macOS it needs, and has the signature.
+  `publish:release` puts `latest.json` there last. Publishing MyContexts for the browser leaves this directory alone.
+- **Trust.** The app has our public key. It refuses what was not signed with the private key, is damaged, or is not
+  newer. The signature also covers the number of the version (`requireSignedVersion`), because `latest.json` is not
+  signed: otherwise somebody with access to the server could present an old version as a new one.
+- **Consent.** Nothing is fetched before the user agrees. Then the app fetches the version while the user works.
+- **Before installing** the PDR saves everything and ends, and a backup is made and verified. Without backups the app
+  keeps a copy of the installation file, `installation.mycontexts.before-update`, until the new version works. If any
+  of this fails, nothing is installed, the PDR starts again and the user goes on.
+- **Installing** exchanges the two versions in one step, so there is always a complete one. After a crash at any
+  moment the user has the old or the new version, with all data.
+- **What macOS asks: nothing**, as tested on macOS 26.6 with an app in Applications that had been downloaded and
+  approved. What an app fetches itself is not marked as downloaded. Each version is another program to the Keychain,
+  so the old version gives the keys to the new one, which stores them as its own. If the app crashes in the moment
+  before that, macOS asks for the password as after replacing the app by hand. macOS can ask again for access to
+  a protected folder with backups, such as Documents, and asks for an administrator if the user may not replace the app.
+- **An app on the disk image**, or one that has not been moved after downloading, cannot be replaced. It says so.
+- **Older versions.** The PDR records which version has upgraded the data (`CurrentPDRVersion`). A version with an
+  older PDR refuses those data, and backups and files from a browser with them, and leaves them as they are. It can
+  still be updated. Versions before 0.1.4 do not check this.
+
+If a new version does not work, the user can install a repaired one in the same way. To look at the data from before
+the update, open the last backup; the copy `before-update` is an installation file, which can be put in the place of
+`installation.mycontexts` while the app is closed, with the previous version of the app.
+
+### The signing key
+
+Installed apps only accept versions that were signed with the key that belongs to `release/updater.pub`. That file is
+public and is in the repository. The private key and its password are in the login keychain of whoever makes releases,
+under "MyContexts update signing key". They never come into the repository, a log, a command line or an environment
+variable, and never go to a tool or assistant: run these commands yourself, in Terminal.
+
+**Making it, once.** In `packages/mycontexts-desktop`:
+
+1. Make a password of at least 16 characters in your password manager and save it there.
+2. `node release/signing-key.mjs create`. It asks for the password twice and does not show it.
+3. macOS asks twice whether `security` can use the key. Give your Mac password and choose **Allow**. Do not choose
+   Always Allow: every program could then read the key unnoticed.
+4. Commit `release/updater.pub`, and nothing else.
+
+It refuses to replace an existing key. `make:release` asks the same two questions each time that it signs.
+
+**Backup.** Do this right away. Losing the key or its password means that no installed app can be updated any more.
+
+1. Connect a USB stick that you keep elsewhere, preferably an encrypted one.
+2. `node release/signing-key.mjs backup /Volumes/<name>`. It makes one file, which is locked with the password, and tries
+   it with the password that you type, so that you know that both are right.
+3. Do the same with a second stick in another place.
+4. Keep the password apart from the sticks: in the password manager, and for example on paper in a safe.
+
+Time Machine has the keychain as well, but that can only be used with your Mac password of that time.
+
+**Recovery**, on another Mac or after losing the keychain: get this repository, connect the stick and run
+`node release/signing-key.mjs restore "/Volumes/<name>/MyContexts update signing key (locked).txt"`. It only accepts
+the key that belongs to `release/updater.pub`. `node release/signing-key.mjs check` tries the key at any time.
+
+**If the key or the password is lost for good**, existing apps have to be replaced by hand once: remove
+`release/updater.pub` and what is left in the keychain, make a new key, and give everybody a new disk image.
+
+**If somebody else may have the key**, he still needs access to the server to do harm. Protect the server first. Then
+make a last version that is signed with the old key and has the new public key in it; `make:release` refuses that now,
+because it checks the signature against `release/updater.pub`, so it needs a change at that moment.
 
 ## Backups and moving
 
@@ -210,7 +283,7 @@ logging goes to standard error. Clients use the ordinary `perspectives-proxy`.
 - **Backups** are made by `backups.mjs` and `backup-worker.mjs`. The column `access` in the
   installation file says whether it is writable, read-only, retiring or retired.
 - **Versions.** A file of an older version is converted when it is opened (`UPGRADES` in
-  `installation-file.mjs`). A file of a newer version is refused and left as it is.
+  `installation-file.mjs`). A file of a newer version, or with data of a newer PDR, is refused and left as it is.
 
 ```sh
 pnpm --filter mycontexts-desktop run test:m1       # builds everything and runs all M1 tests

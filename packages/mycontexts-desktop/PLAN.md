@@ -24,7 +24,9 @@ order, this one applies.
   `test:m7` passed (30 tests, 8 of them with the real app as five computers, Chrome and RabbitMQ); commit 416a02d78
 - [x] ~~**M8 — Moving an existing browser installation to the desktop**~~ — reached 2027-01-01;
   `test:m8` passed (9 tests, 6 of them with Chrome, the real app and RabbitMQ); commit 4f1a07028
-- [ ] **M9 — The app updates itself**
+- [ ] **M9 — The app updates itself** — built; `test:m9` passed on 2027-01-02 (9 tests with the packaged app, 1 of
+  them with Chrome and RabbitMQ); commit 3eeb0ab7e. To be crossed off when Joop has made the signing key and the first
+  signed version is on the server; see "Needed from Joop" there
 - [ ] **M10 — Several profiles, side by side**
 - [ ] **M11 — Windows and Linux**
 
@@ -305,18 +307,21 @@ need nothing: the PDR already gets new patches of them from the repository.
   on the server. The private signing key never comes into this repository.
 
 **Done when** `test:m9` shows, with the packaged app and a local server, that:
-- [ ] an installation finds a newer version, installs it after consent and starts again with all data, settings,
+- [x] an installation finds a newer version, installs it after consent and starts again with all data, settings,
       keys and waiting messages, also when the new PDR upgrades the data;
-- [ ] an update that is damaged, not signed by us or older than the installed version is refused;
-- [ ] an update that is interrupted at any moment leaves a version that works, with its data;
-- [ ] when the PDR cannot stop or the backup fails, nothing is installed and the user can go on;
-- [ ] an older version refuses data and backups of a newer PDR with a clear message, and leaves them as they are;
-- [ ] without a connection, or when the server does not answer, the app works as usual.
+- [x] an update that is damaged, not signed by us or older than the installed version is refused;
+- [x] an update that is interrupted at any moment leaves a version that works, with its data;
+- [x] when the PDR cannot stop or the backup fails, nothing is installed and the user can go on;
+- [x] an older version refuses data and backups of a newer PDR with a clear message, and leaves them as they are;
+- [x] without a connection, or when the server does not answer, the app works as usual.
 
 **Not included:** going back to an older version after working in the new one, and updates without asking.
 
-**Needed from Joop:** a place on the server for the versions, and a safe place, with a copy, for the private
-signing key. When that is lost, existing installations can no longer be updated in this way.
+**Needed from Joop** (assistants never see the key or its password):
+1. make the signing key and two backups of it, as in "The signing key" in the [README](README.md), and commit
+   `release/updater.pub`;
+2. run `make:release` and `publish:release`. The versions are at `https://mycontexts.com/versions/`; the first
+   `publish:release` makes that directory.
 
 **To check by hand:** one real update on the Mac of a co-worker. Versions up to 0.1.3 have no updater and must be
 replaced by hand once more.
@@ -448,3 +453,9 @@ These matter, but the desktop milestones do not depend on them.
 | 2027-01-01 | Each open profile is a process of its own | Profiles are then as separate as two computers, and the present code for starting, stopping and crashing stays valid |
 | 2027-01-01 | The app updates itself before it gets profiles | The PDR and MyContexts go on changing, and every app that is given out without an updater has to be replaced by hand |
 | 2027-01-01 | Updates carry a signature of our own; an Apple Developer account is not needed for that | The app can then trust a version from the server. What macOS still asks has to be tested |
+| 2027-01-02 | The old version gives the keys to the new one during an update | Each version is another program to the Keychain, which would ask for the password twice. A program can always read what it has stored itself. With that, macOS asks nothing after an update |
+| 2027-01-02 | The user is asked before anything is fetched, not when it has been fetched | On a slow or expensive connection that is his decision as well |
+| 2027-01-02 | The signature also covers the number of the version | The description on the server is not signed. Without this, an old version with a known defect could be presented as a new one |
+| 2027-01-02 | Questions about updates are dialogs of the app, not of MyContexts | They are also possible when MyContexts cannot start, for example with data of a newer version, which an update solves |
+| 2027-01-02 | The signing key is in the login keychain without any trusted program, and is used within one process | Every program of the user could otherwise read it, from the keychain or from the parameters of another program |
+| 2027-01-02 | A packaged test app refuses to start without data and a keychain of its own | During the work on M9 a test without its settings opened the development installation of Joop |
